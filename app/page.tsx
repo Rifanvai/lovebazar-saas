@@ -155,7 +155,7 @@ function Hero() {
             Start Free with 25 Credits
           </a>
           <a
-            href="#demo"
+            href="/demo-store"
             className="w-full rounded-xl border-2 border-gray-300 bg-white px-7 py-3.5 text-base font-bold text-gray-800 transition hover:border-gray-400 hover:bg-gray-50 sm:w-auto"
           >
             View Live Demo Store
@@ -661,7 +661,7 @@ function Footer() {
               <li><a href="#how-it-works" className="hover:text-white">How it Works</a></li>
               <li><a href="#features" className="hover:text-white">Features</a></li>
               <li><a href="#pricing" className="hover:text-white">Pricing</a></li>
-              <li><a href="#demo" className="hover:text-white">Live Demo Store</a></li>
+              <li><a href="/demo-store" className="hover:text-white">Live Demo Store</a></li>
             </ul>
           </div>
 

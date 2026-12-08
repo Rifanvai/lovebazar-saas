@@ -292,7 +292,7 @@ export default function ProductLandingPage() {
       try {
         const sb = getSupabase();
         const { data: v, error: vErr } = await sb
-          .from("vendors")
+          .from("public_stores")
           .select(
             "id, store_name, store_slug, logo_url, phone, fb_pixel_id, tiktok_pixel_id, whatsapp_number, is_active"
           )

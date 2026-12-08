@@ -93,7 +93,7 @@ export default function VendorStorefrontPage() {
       try {
         const supabase = getSupabase();
         const { data: v, error: vErr } = await supabase
-          .from("vendors")
+          .from("public_stores")
           .select("id,store_name,store_slug,logo_url,whatsapp_number,is_active")
           .eq("store_slug", storeSlug)
           .eq("is_active", true)
