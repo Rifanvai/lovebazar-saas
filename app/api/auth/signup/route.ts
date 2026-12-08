@@ -175,14 +175,22 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (err) {
-    return NextResponse.json(
-      {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Could not create your store. Please try again.",
-      },
-      { status: 500 }
-    );
+    // PostgREST errors are plain objects { message, code, details, hint },
+    // NOT Error instances — so `err instanceof Error` is false for them
+    // and the real database error was swallowed into a generic message.
+    // Surface the real message/code so a failed signup can be diagnosed.
+    let message = "Could not create your store. Please try again.";
+    if (err instanceof Error) {
+      message = err.message;
+    } else if (err && typeof err === "object") {
+      const e = err as Record<string, unknown>;
+      const parts: string[] = [];
+      if (typeof e.message === "string" && e.message) parts.push(e.message);
+      if (typeof e.code === "string" && e.code) parts.push(`code ${e.code}`);
+      if (typeof e.details === "string" && e.details) parts.push(e.details);
+      if (typeof e.hint === "string" && e.hint) parts.push(`Hint: ${e.hint}`);
+      if (parts.length > 0) message = parts.join(" | ");
+    }
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 }
