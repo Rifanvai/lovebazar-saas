@@ -1,678 +1,744 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import getSupabase from "@/lib/supabase/client";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-/* ============================================================================
-   Love Bazar — Marketplace homepage (/)
-   Daraz-style: the WHOLE website is visible on entry, no login needed.
-   Header + search, banner, categories, and a product grid with products
-   from ALL active stores. Login / Sign up live in the header for sellers.
-   ========================================================================== */
-
+// ---------- Design tokens ----------
+const PINK = "#F51957";
 const ORANGE = "#F85606";
+const GREEN = "#008B74";
+const YELLOW = "#FFE66D";
+const CREAM = "#FFF8E6";
+const COIN_TEXT = "#D48806";
+const CANVAS = "#F4F4F6";
+const GOLD = "#FACA51";
+const PURPLE_DM = "#6C2BD9";
 
-type ProductRow = {
-  id: string;
+type Product = {
+  id: number;
   title: string;
-  slug: string;
-  regular_price: number;
-  offer_price: number | null;
-  stock_quantity: number;
-  images: string[] | null;
-  vendor_id: string;
+  price: number;
+  oldPrice: number;
+  discount: number;
+  rating: number;
+  reviews: number;
+  sold: string;
+  img: string;
+  aspect: string;
+  badges: ("FREE DELIVERY" | "VOUCHER MAX")[];
+  tags: ("12.12" | "dM" | "COINS")[];
+  coinSave?: number;
+  tab: "foryou" | "voucher" | "fast" | "daily";
 };
 
-type StoreRow = { id: string; store_name: string; store_slug: string };
-
-const CATEGORIES = [
-  "All Products",
-  "Fashion",
-  "Electronics",
-  "Home & Living",
-  "Beauty",
-  "Sports",
+const PLACEHOLDERS = [
+  "dual lens ip camera",
+  "cc camera mini wifi mobile",
+  "cctv camera wifi",
+  "smart watch",
 ];
+
+const PRODUCTS: Product[] = [
+  {
+    id: 1,
+    title: "Dual Lens Mini PTZ WiFi IP Camera 6MP (3MP+3MP)",
+    price: 2462,
+    oldPrice: 4476,
+    discount: 45,
+    rating: 4.8,
+    reviews: 118,
+    sold: "524 Sold",
+    img: "https://images.unsplash.com/photo-1557862921-37829c790f19?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[4/5]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    coinSave: 3,
+    tab: "foryou",
+  },
+  {
+    id: 2,
+    title: "Casual Comfort Leather Loafers for Men",
+    price: 1725,
+    oldPrice: 2537,
+    discount: 32,
+    rating: 4.6,
+    reviews: 5,
+    sold: "27 Sold",
+    img: "https://images.unsplash.com/photo-1614252369475-531eba835eb1?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-square",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["dM"],
+    tab: "foryou",
+  },
+  {
+    id: 3,
+    title: "Stainless Steel Electric Grinder & Blender 950W",
+    price: 636,
+    oldPrice: 1413,
+    discount: 55,
+    rating: 4.7,
+    reviews: 269,
+    sold: "1.7k Sold",
+    img: "https://images.unsplash.com/photo-1570222094114-9cf31b6a7a63?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[3/4]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    coinSave: 5,
+    tab: "foryou",
+  },
+  {
+    id: 4,
+    title: "22Pcs/set Boho Women Gold Knuckle Rings Set",
+    price: 178,
+    oldPrice: 302,
+    discount: 41,
+    rating: 4.5,
+    reviews: 49,
+    sold: "394 Sold",
+    img: "https://images.unsplash.com/photo-1611591437281-460bfbe1220a?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-square",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    tab: "foryou",
+  },
+  {
+    id: 5,
+    title: "14 Pcs Set Baby Girls Cute Rainbow Hair Clips",
+    price: 99,
+    oldPrice: 202,
+    discount: 51,
+    rating: 4.4,
+    reviews: 133,
+    sold: "991 Sold",
+    img: "https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[4/5]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    tab: "voucher",
+  },
+  {
+    id: 6,
+    title: "Lee Cooper Comfortable Summer Sandals for Men",
+    price: 662,
+    oldPrice: 1068,
+    discount: 38,
+    rating: 4.7,
+    reviews: 578,
+    sold: "2.2k Sold",
+    img: "https://images.unsplash.com/photo-1603487742131-4160ec999306?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[3/4]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12", "dM"],
+    tab: "fast",
+  },
+  {
+    id: 7,
+    title: "Silicone New Fashion Digital LED Sports Watch",
+    price: 85,
+    oldPrice: 218,
+    discount: 61,
+    rating: 4.5,
+    reviews: 566,
+    sold: "3.2k Sold",
+    img: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-square",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: [],
+    coinSave: 1,
+    tab: "daily",
+  },
+  {
+    id: 8,
+    title: "EPSON 057 Original Ink Bottle Full Set (6 Colors)",
+    price: 4132,
+    oldPrice: 4861,
+    discount: 15,
+    rating: 4.9,
+    reviews: 84,
+    sold: "310 Sold",
+    img: "https://images.unsplash.com/photo-1612815154858-60aa4c59eaa6?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[4/5]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    tab: "voucher",
+  },
+  {
+    id: 9,
+    title: "Premium Sports Trouser for Men (Stretchable)",
+    price: 300,
+    oldPrice: 500,
+    discount: 40,
+    rating: 4.1,
+    reviews: 152,
+    sold: "818 Sold",
+    img: "https://images.unsplash.com/photo-1594633312681-425c7b97ccd1?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[3/4]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    coinSave: 3,
+    tab: "fast",
+  },
+  {
+    id: 10,
+    title: "Winter Velvet Fur Long Cardigan Jacket for Women",
+    price: 299,
+    oldPrice: 650,
+    discount: 54,
+    rating: 4.6,
+    reviews: 92,
+    sold: "412 Sold",
+    img: "https://images.unsplash.com/photo-1576871337622-98d48d1cf531?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[4/5]",
+    badges: [],
+    tags: ["COINS"],
+    tab: "foryou",
+  },
+  {
+    id: 11,
+    title: "Victor-1 Pair (2 Pieces) Cotton Ankle Socks",
+    price: 35,
+    oldPrice: 70,
+    discount: 50,
+    rating: 4.4,
+    reviews: 879,
+    sold: "8k Sold",
+    img: "https://images.unsplash.com/photo-1586350977771-b3b0abd50c82?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-square",
+    badges: [],
+    tags: ["12.12"],
+    tab: "daily",
+  },
+  {
+    id: 12,
+    title: "TWS Wireless Bluetooth 5.3 Earbuds with LED Display",
+    price: 549,
+    oldPrice: 1569,
+    discount: 65,
+    rating: 4.7,
+    reviews: 1200,
+    sold: "5.4k Sold",
+    img: "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?auto=format&fit=crop&w=640&q=80",
+    aspect: "aspect-[4/5]",
+    badges: ["FREE DELIVERY", "VOUCHER MAX"],
+    tags: ["12.12"],
+    tab: "voucher",
+  },
+];
+
+const DAILY_DEALS = [
+  { id: 12, price: 475, off: 27, img: "https://images.unsplash.com/photo-1522771930-78848d9293e8?auto=format&fit=crop&w=400&q=80" },
+  { id: 13, price: 269, off: 36, img: "https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=400&q=80" },
+  { id: 14, price: 145, off: 66, img: "https://images.unsplash.com/photo-1602143407151-7111542de6e8?auto=format&fit=crop&w=400&q=80" },
+];
+
+const FLASH_ITEMS = [
+  { id: 10, price: 899, off: 59, img: "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?auto=format&fit=crop&w=400&q=80" },
+  { id: 3, price: 636, off: 64, img: "https://images.unsplash.com/photo-1570222094114-9cf31b6a7a63?auto=format&fit=crop&w=400&q=80" },
+  { id: 11, price: 749, off: 51, img: "https://images.unsplash.com/photo-1594213114663-d94db9b17125?auto=format&fit=crop&w=400&q=80" },
+];
+
+const RANKINGS = [
+  { cat: "Sports", img: "https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=300&q=80" },
+  { cat: "Fashion", img: "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?auto=format&fit=crop&w=300&q=80" },
+  { cat: "Smartwatch Screen Prot", img: "https://images.unsplash.com/photo-1546868871-7041f2a55e12?auto=format&fit=crop&w=300&q=80" },
+  { cat: "Home", img: "https://images.unsplash.com/photo-1570222094114-9cf31b6a7a63?auto=format&fit=crop&w=300&q=80" },
+];
+
+const QUICK_ACTIONS = [
+  { icon: "🎁", label: "Coins 99% Off", sub: "Shop Now >" },
+  { icon: "12.12", label: "12.12", sub: "Add To Cart Now" },
+  { icon: "CHOICE", label: "CHOICE", sub: "Everyday Low Price" },
+  { icon: "📱", label: "Official Mobile", sub: "Official Mobile" },
+  { icon: "👕", label: "DarazLook", sub: "DarazLook" },
+  { icon: "💄", label: "Beauty", sub: "Beauty Deals" },
+];
+
+const TABS = [
+  { key: "foryou", label: "🔥 For You" },
+  { key: "voucher", label: "🎟️ Voucher Max" },
+  { key: "fast", label: "🚚 Fast Delivery" },
+  { key: "daily", label: "⚡ Daily Deals" },
+] as const;
+
+type TabKey = (typeof TABS)[number]["key"];
 
 function formatTaka(n: number) {
   return "৳" + n.toLocaleString("en-US");
 }
 
-export default function MarketplaceHome() {
-  const [products, setProducts] = useState<ProductRow[]>([]);
-  const [stores, setStores] = useState<Record<string, StoreRow>>({});
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState<string | null>(null);
+export default function DarazCloneHomepage() {
+  const [view, setView] = useState<"mobile" | "desktop">("mobile");
   const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("All Products");
-  const [timeLeft, setTimeLeft] = useState({ h: 0, m: 0, s: 0 });
-  const [slide, setSlide] = useState(0);
+  const [phIdx, setPhIdx] = useState(0);
+  const [tab, setTab] = useState<TabKey>("foryou");
+  const [cart, setCart] = useState<Product[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [toast, setToast] = useState("");
+  const [collected, setCollected] = useState(false);
+  const [loginBar, setLoginBar] = useState(true);
+  const [countdown, setCountdown] = useState(15 * 3600 + 21 * 60 + 43);
+  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Banner carousel — 5 banners, seller first, auto-rotate every 5s.
-  const BANNERS = [
-    {
-      title: "Sell on Love Bazar",
-      sub: "Free Mini Store · Free Listing · Only 5 Credits Per Order",
-      cta: "Become a Seller",
-      href: "/signup",
-    },
-    {
-      title: "Flash Sale — Up to 50% Off",
-      sub: "Best deals on fashion, electronics & more. Limited time!",
-      cta: "Shop Now",
-      href: "#products",
-    },
-    {
-      title: "New Customer Offer",
-      sub: "৳50 Off Your First Order · Code: WELCOME50",
-      cta: "Claim Offer",
-      href: "/signup",
-    },
-    {
-      title: "Free Delivery in Dhaka",
-      sub: "On all orders over ৳500 · Fast & safe delivery",
-      cta: "Shop Now",
-      href: "#products",
-    },
-    {
-      title: "Phones & Gadgets",
-      sub: "Latest mobiles, smartwatches & accessories at best prices",
-      cta: "Explore",
-      href: "#products",
-    },
-  ];
-
+  // Rotating placeholder
   useEffect(() => {
-    const t = setInterval(() => setSlide((s) => (s + 1) % BANNERS.length), 5000);
+    const t = setInterval(() => setPhIdx((i) => (i + 1) % PLACEHOLDERS.length), 2500);
     return () => clearInterval(t);
   }, []);
 
-  // Flash Sale countdown — ends at midnight, like Daraz.
+  // Live countdown (to midnight)
   useEffect(() => {
-    const tick = () => {
-      const now = new Date();
-      const end = new Date(now);
-      end.setHours(24, 0, 0, 0);
-      const diff = Math.max(0, end.getTime() - now.getTime());
-      setTimeLeft({
-        h: Math.floor(diff / 3600000),
-        m: Math.floor((diff % 3600000) / 60000),
-        s: Math.floor((diff % 60000) / 1000),
-      });
-    };
-    tick();
-    const t = setInterval(tick, 1000);
+    const t = setInterval(() => setCountdown((c) => (c > 0 ? c - 1 : 15 * 3600 + 21 * 60 + 43)), 1000);
     return () => clearInterval(t);
   }, []);
 
-  const pad = (n: number) => String(n).padStart(2, "0");
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 2600);
+  };
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const supabase = getSupabase();
-        const [pRes, sRes] = await Promise.all([
-          supabase
-            .from("products")
-            .select("id,title,slug,regular_price,offer_price,stock_quantity,images,vendor_id")
-            .eq("is_active", true)
-            .order("created_at", { ascending: false }),
-          supabase.from("public_stores").select("id,store_name,store_slug"),
-        ]);
-        if (cancelled) return;
-        if (pRes.error) throw pRes.error;
-        if (sRes.error) throw sRes.error;
-        setProducts((pRes.data ?? []) as ProductRow[]);
-        const map: Record<string, StoreRow> = {};
-        ((sRes.data ?? []) as StoreRow[]).forEach((s) => {
-          map[s.id] = s;
-        });
-        setStores(map);
-      } catch (e) {
-        if (!cancelled) {
-          setLoadError("Products could not be loaded. Please try again.");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const hh = String(Math.floor(countdown / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((countdown % 3600) / 60)).padStart(2, "0");
+  const ss = String(countdown % 60).padStart(2, "0");
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return products.filter((p) =>
-      q ? p.title.toLowerCase().includes(q) : true
-    );
-  }, [products, query]);
+    let list = PRODUCTS.filter((p) => (tab === "foryou" ? true : p.tab === tab));
+    if (q) list = list.filter((p) => p.title.toLowerCase().includes(q));
+    return list;
+  }, [query, tab]);
 
-  return (
-    <div className="min-h-screen bg-gray-50">
-      {/* ---------- Header ---------- */}
-      <header className="sticky top-0 z-50 border-b border-gray-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <a href="/" className="flex shrink-0 items-center gap-2">
-            <span
-              className="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-extrabold text-white"
-              style={{ backgroundColor: ORANGE }}
-            >
-              LB
-            </span>
-            <span className="text-xl font-extrabold tracking-tight text-gray-900">
-              Love <span style={{ color: ORANGE }}>Bazar</span>
-            </span>
-          </a>
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-lg border-2 bg-white" style={{ borderColor: "#f85606" }}>
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search products, stores…"
-              className="min-w-0 flex-1 px-3 py-2.5 text-sm outline-none"
-            />
-            <button
-              aria-label="Search by image"
-              title="Search by image"
-              className="shrink-0 px-2 py-2 text-lg leading-none text-gray-500"
-            >
-              📷
-            </button>
-            <button
-              className="shrink-0 px-4 py-2.5 text-sm font-bold text-white"
-              style={{ backgroundColor: "#f85606" }}
-            >
-              Search
-            </button>
-          </div>
-          <a
-            href="/signup"
-            className="shrink-0 rounded-full px-4 py-2 text-sm font-bold text-white"
-            style={{ backgroundColor: ORANGE }}
-          >
-            Start Free
-          </a>
-        </div>
-      </header>
+  const addToCart = (p: Product) => {
+    setCart((c) => [...c, p]);
+    showToast(`Added to cart: ${p.title.slice(0, 28)}…`);
+  };
 
-      {/* ---------- Trust badges (Daraz-style, dark strip) ---------- */}
-      <div className="bg-gray-900 shadow-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-center gap-6 px-4 py-2.5 text-xs font-bold text-white sm:gap-10 sm:text-sm">
-          <span>🛡️ Safe Payment</span>
-          <span>🚚 Fast Delivery</span>
-          <span>↩️ Free Return</span>
+  const cartTotal = cart.reduce((s, p) => s + p.price, 0);
+
+  const collectVouchers = () => {
+    if (collected) return;
+    setCollected(true);
+    showToast("Vouchers collected! 15% OFF + Free Delivery applied.");
+  };
+
+  const productCard = (p: Product) => (
+    <article key={p.id} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
+      <div className={`relative w-full overflow-hidden ${p.aspect} bg-gray-100`}>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={p.img} alt={p.title} className="h-full w-full object-cover" loading="lazy" />
+        <div className="absolute bottom-0 left-0 flex">
+          {p.badges.includes("FREE DELIVERY") && (
+            <span className="px-1.5 py-0.5 text-[9px] font-bold text-white" style={{ backgroundColor: GREEN }}>
+              FREE DELIVERY
+            </span>
+          )}
+          {p.badges.includes("VOUCHER MAX") && (
+            <span className="border px-1.5 py-0.5 text-[9px] font-bold" style={{ backgroundColor: "#fff", color: PINK, borderColor: PINK }}>
+              VOUCHER MAX
+            </span>
+          )}
         </div>
       </div>
-
-      {/* ---------- Promo icons row (Daraz-style) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8">
-        <div className="flex gap-3 overflow-x-auto pb-1">
-          {[
-            { icon: "🪙", label: "Coins", sub: "99% Off" },
-            { icon: "🎉", label: "12.12", sub: "Grand Sale" },
-            { icon: "✅", label: "CHOICE", sub: "Low Price" },
-            { icon: "📱", label: "Official", sub: "Mobile" },
-            { icon: "👗", label: "DarazLook", sub: "Fashion" },
-            { icon: "💄", label: "Beauty", sub: "Top Picks" },
-          ].map((it) => (
-            <a
-              key={it.label}
-              href="#products"
-              className="flex min-w-[84px] shrink-0 flex-col items-center rounded-2xl border border-gray-200 bg-white px-2 py-3 text-center shadow-sm"
-            >
-              <span className="text-2xl leading-none">{it.icon}</span>
-              <span className="mt-1.5 text-xs font-bold text-gray-900">{it.label}</span>
-              <span className="text-[11px] text-gray-500">{it.sub}</span>
-            </a>
-          ))}
-        </div>
-      </section>
-
-      {/* ---------- Banner carousel (5 banners, seller first) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pt-4 sm:px-6 lg:px-8">
-        <div
-          className="relative overflow-hidden rounded-2xl text-white shadow-sm"
-          style={{ background: `linear-gradient(120deg, ${ORANGE}, #ff7a3d)` }}
+      <div className="rounded-b-lg bg-white p-2">
+        <h3 className="text-[12px] leading-snug text-[#212121] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
+          {p.tags.includes("12.12") && (
+            <span className="mr-1 rounded px-1 text-[9px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
+              12.12
+            </span>
+          )}
+          {p.tags.includes("dM") && (
+            <span className="mr-1 rounded px-1 text-[9px] font-bold text-white" style={{ backgroundColor: PURPLE_DM }}>
+              dM
+            </span>
+          )}
+          {p.tags.includes("COINS") && (
+            <span className="mr-1 rounded px-1 py-0.5 text-[9px] font-bold" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
+              🪙 COINS
+            </span>
+          )}
+          {p.title}
+        </h3>
+        <p className="mt-1 flex items-baseline gap-1.5">
+          <span className="text-[15px] font-bold" style={{ color: ORANGE }}>
+            {formatTaka(p.price)}
+          </span>
+          <span className="text-[11px] text-[#757575]">-{p.discount}%</span>
+        </p>
+        {p.coinSave !== undefined && (
+          <span className="mt-1 inline-block rounded px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
+            Coins save {formatTaka(p.coinSave)}
+          </span>
+        )}
+        <p className="mt-1 flex items-center text-[10px] text-[#757575]">
+          <span style={{ color: GOLD }}>★</span>&nbsp;{p.rating} ({p.reviews})&nbsp;·&nbsp;{p.sold}
+        </p>
+        <button
+          onClick={() => addToCart(p)}
+          className="mt-2 w-full rounded-full py-1.5 text-[12px] font-bold text-white"
+          style={{ backgroundColor: ORANGE }}
         >
-          <div className="px-6 py-8 sm:px-10">
-            <h1 className="text-2xl font-extrabold sm:text-3xl">
-              {BANNERS[slide].title}
-            </h1>
-            <p className="mt-2 text-sm text-white/90 sm:text-base">
-              {BANNERS[slide].sub}
-            </p>
-            <a
-              href={BANNERS[slide].href}
-              className="mt-4 inline-block rounded-full bg-white px-5 py-2.5 text-sm font-bold"
-              style={{ color: ORANGE }}
-            >
-              {BANNERS[slide].cta}
-            </a>
-          </div>
-          <button
-            aria-label="Previous banner"
-            onClick={() => setSlide((slide - 1 + BANNERS.length) % BANNERS.length)}
-            className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-black/20 px-3 py-2 text-white"
-          >
-            ‹
-          </button>
-          <button
-            aria-label="Next banner"
-            onClick={() => setSlide((slide + 1) % BANNERS.length)}
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-black/20 px-3 py-2 text-white"
-          >
-            ›
-          </button>
-          <div className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-1.5">
-            {BANNERS.map((_, i) => (
-              <button
-                key={i}
-                aria-label={`Go to banner ${i + 1}`}
-                onClick={() => setSlide(i)}
-                className={`h-2 rounded-full transition-all ${i === slide ? "w-6 bg-white" : "w-2 bg-white/50"}`}
+          + Cart
+        </button>
+      </div>
+    </article>
+  );
+
+  return (
+    <div className="min-h-screen" style={{ backgroundColor: CANVAS }}>
+      {/* Desktop view toggle */}
+      <div className="fixed right-3 top-3 z-[60] hidden sm:block">
+        <button
+          onClick={() => setView(view === "mobile" ? "desktop" : "mobile")}
+          className="rounded-full bg-white px-3 py-1.5 text-[12px] font-bold shadow-lg"
+          style={{ color: PINK }}
+        >
+          {view === "mobile" ? "Full Desktop View (1200px)" : "Mobile App View (480px)"}
+        </button>
+      </div>
+
+      <div
+        className="mx-auto min-h-screen bg-white"
+        style={
+          view === "mobile"
+            ? { maxWidth: 480, boxShadow: "0 0 40px rgba(0,0,0,0.12)" }
+            : { maxWidth: 1200 }
+        }
+      >
+        {/* ===== Section A: Sticky Search Header ===== */}
+        <header className="sticky top-0 z-50 bg-white px-3 py-2">
+          <div className="flex items-center gap-2">
+            <div className="flex h-[38px] flex-1 items-center overflow-hidden rounded-lg bg-white" style={{ border: `1.5px solid ${PINK}` }}>
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={PLACEHOLDERS[phIdx]}
+                className="min-w-0 flex-1 px-3 text-[13px] outline-none placeholder:text-gray-400"
               />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ---------- Voucher strip (Daraz-style) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8">
-        <div className="rounded-2xl border-2 border-pink-300 bg-white px-5 py-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-base font-extrabold text-gray-900">
-              Welcome: 15% OFF + Free Delivery
-            </p>
-            <span className="text-sm font-bold" style={{ color: ORANGE }}>More Voucher ›</span>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-4">
-            <div className="flex-1 border-r border-gray-200 pr-4">
-              <p className="text-base font-extrabold text-pink-600">Up to ৳100</p>
-              <p className="text-xs text-gray-500">New User Exclusive</p>
+              <button
+                aria-label="Search by image"
+                onClick={() => showToast("Visual Search: Upload an image to find matching products")}
+                className="shrink-0 px-2 text-lg leading-none text-gray-400"
+              >
+                📷
+              </button>
+              <button
+                className="m-[2px] shrink-0 rounded-md px-[14px] py-[7px] text-[13px] font-bold text-white"
+                style={{ backgroundColor: PINK }}
+              >
+                Search
+              </button>
             </div>
-            <div className="flex-1 pr-4">
-              <p className="text-base font-extrabold text-pink-600">৳95</p>
-              <p className="text-xs text-gray-500">Save on Delivery</p>
+            <div className="flex h-[38px] w-[38px] shrink-0 flex-col items-center justify-center rounded-lg text-[8px] font-extrabold leading-tight text-white" style={{ backgroundColor: ORANGE }}>
+              <span>DIGITAL</span>
+              <span>GOODS</span>
             </div>
-            <a
-              href="/signup"
-              className="rounded-full px-5 py-2.5 text-sm font-bold text-white"
-              style={{ backgroundColor: ORANGE }}
-            >
-              Collect All
-            </a>
           </div>
-        </div>
-      </section>
+        </header>
 
-      {/* ---------- Categories ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:px-8">
-        <div className="flex gap-2 overflow-x-auto pb-1">
-          {CATEGORIES.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCategory(c)}
-              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold ${
-                category === c
-                  ? "border-transparent text-white"
-                  : "border-gray-200 bg-white text-gray-700"
-              }`}
-              style={category === c ? { backgroundColor: ORANGE } : undefined}
-            >
-              {c}
+        {/* ===== Section B: Trust Strip ===== */}
+        <div className="flex h-[28px] items-center justify-evenly text-[11px] text-white" style={{ backgroundColor: "#2E2E2E" }}>
+          <span>🛡️ Safe Payment</span>
+          <span className="opacity-40">|</span>
+          <span>🚚 Fast Delivery</span>
+          <span className="opacity-40">|</span>
+          <span>↩️ Free Return</span>
+        </div>
+
+        {/* ===== Section C: Quick-Action Icon Strip ===== */}
+        <div className="flex gap-1 overflow-x-auto bg-white px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {QUICK_ACTIONS.map((a) => (
+            <button key={a.label} className="flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center">
+              <span
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
+                style={{
+                  backgroundColor: a.label === "12.12" || a.label === "CHOICE" ? YELLOW : a.label === "Coins 99% Off" ? "#E6F7F3" : "#FFF0F3",
+                  color: a.label === "12.12" || a.label === "CHOICE" ? "#111" : PINK,
+                }}
+              >
+                {a.icon}
+              </span>
+              <span className="text-[11px] font-bold text-gray-800">{a.label}</span>
+              <span className="text-[9px] text-gray-500">{a.sub}</span>
             </button>
           ))}
         </div>
-      </section>
 
-      {/* ---------- Daily Deals (Daraz-style) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-extrabold text-gray-900">Daily Deals</h2>
-          <a href="#products" className="text-sm font-bold" style={{ color: ORANGE }}>
-            Shop Now | Free Gift! ›
-          </a>
-        </div>
-        <div className="mt-3 grid grid-cols-3 gap-3">
-          {filtered.slice(0, 3).map((p) => {
-            const store = stores[p.vendor_id];
-            const img = p.images?.[0];
-            const price = p.offer_price ?? p.regular_price;
-            const off = p.offer_price && p.regular_price > p.offer_price ? Math.round((1 - p.offer_price / p.regular_price) * 100) : 0;
-            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
-            return (
-              <a key={p.id} href={href} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-                <div className="aspect-square w-full overflow-hidden bg-gray-100">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={img} alt={p.title} className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-3xl text-gray-300">🛍️</div>
-                  )}
-                </div>
-                <div className="flex items-center justify-between p-2">
-                  <span className="text-sm font-extrabold text-gray-900">{formatTaka(price)}</span>
-                  {off > 0 && (
-                    <span className="rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-bold text-yellow-700">-{off}%</span>
-                  )}
-                </div>
-              </a>
-            );
-          })}
-        </div>
-      </section>
+        {/* ===== Section D: New User Voucher Box ===== */}
+        <section className="mx-[10px] my-2 rounded-[10px] bg-white p-[10px]" style={{ border: "1.5px solid #FF85A1" }}>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[13px] font-bold text-gray-900">
+              Welcome: 15% OFF + Free Delivery{" "}
+              <span className="ml-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
+                12.12
+              </span>
+            </p>
+            <button className="shrink-0 text-[11px] font-bold" style={{ color: PINK }}>
+              More Voucher ›
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <div className="flex flex-1 items-center">
+              <div className="flex-1">
+                <p className="text-[15px] font-bold" style={{ color: PINK }}>
+                  Up to ৳ 100
+                </p>
+                <p className="text-[10px] text-gray-500">New User Exclusive</p>
+              </div>
+              <div className="mx-2 h-8 border-l border-dashed border-gray-300" />
+              <div className="flex-1">
+                <p className="text-[15px] font-bold" style={{ color: GREEN }}>
+                  ৳95
+                </p>
+                <p className="text-[10px] text-gray-500">Save on Delivery</p>
+              </div>
+            </div>
+            <button
+              onClick={collectVouchers}
+              className="shrink-0 rounded-full px-4 py-2 text-[12px] font-bold text-white"
+              style={{
+                background: collected ? GREEN : `linear-gradient(90deg, ${ORANGE}, ${PINK})`,
+              }}
+            >
+              {collected ? "Collected ✓" : "Collect All"}
+            </button>
+          </div>
+        </section>
 
-      {/* ---------- Flash Sale + Products ---------- */}
-      <main id="products" className="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-xl font-extrabold text-gray-900">
-            ⚡ Flash Sale
-            <span className="flex items-center gap-1 text-base font-bold">
-              <span className="rounded-md px-2 py-0.5 text-white" style={{ backgroundColor: ORANGE }}>{pad(timeLeft.h)}</span>
-              <span>:</span>
-              <span className="rounded-md px-2 py-0.5 text-white" style={{ backgroundColor: ORANGE }}>{pad(timeLeft.m)}</span>
-              <span>:</span>
-              <span className="rounded-md px-2 py-0.5 text-white" style={{ backgroundColor: ORANGE }}>{pad(timeLeft.s)}</span>
+        {/* ===== Section E: Mega Campaign Hero Banner ===== */}
+        <section className="mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="text-[18px] font-extrabold leading-tight">12.12 GRAND YEAR END SALE</p>
+              <span className="mt-2 inline-block rounded-full bg-black px-3 py-1 text-[10px] font-bold text-white">
+                CAMPAIGN STARTS @ 11 DEC (8PM)
+              </span>
+            </div>
+            <div className="shrink-0 text-center">
+              <div className="text-4xl">🛍️</div>
+              <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: PINK }}>
+                ADD TO CART
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* ===== Section F: Daily Shera Deals ===== */}
+        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+          <div className="flex items-center justify-between">
+            <p className="text-[15px] font-bold text-gray-900">
+              Daily Shera Deals{" "}
+              <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
+                CHOICE
+              </span>
+            </p>
+            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
+              12.12 Shop Now | Free Gift! ›
             </span>
-          </h2>
-          <span className="text-sm text-gray-500">
-            {query ? `Results for "${query}"` : `${filtered.length} product${filtered.length === 1 ? "" : "s"}`}
-          </span>
-        </div>
-
-        {loading && (
-          <p className="py-10 text-center text-sm text-gray-500">Loading products…</p>
-        )}
-        {loadError && !loading && (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-center">
-            <p className="text-sm font-medium text-red-700">{loadError}</p>
           </div>
-        )}
-        {!loading && !loadError && filtered.length === 0 && (
-          <div className="rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm">
-            <p className="text-sm text-gray-600">No products found. Try another search.</p>
-          </div>
-        )}
-
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-          {filtered.map((p) => {
-            const store = stores[p.vendor_id];
-            const img = p.images?.[0];
-            const price = p.offer_price ?? p.regular_price;
-            const off =
-              p.offer_price && p.regular_price > p.offer_price
-                ? Math.round((1 - p.offer_price / p.regular_price) * 100)
-                : 0;
-            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
-            return (
-              <a
-                key={p.id}
-                href={href}
-                className="group overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md"
-              >
-                <div className="relative aspect-square w-full overflow-hidden bg-gray-100">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={img}
-                      alt={p.title}
-                      className="h-full w-full object-cover transition group-hover:scale-105"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-4xl text-gray-300">
-                      🛍️
-                    </div>
-                  )}
-                  {off > 0 && (
-                    <span
-                      className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-xs font-bold text-white"
-                      style={{ backgroundColor: ORANGE }}
-                    >
-                      -{off}%
-                    </span>
-                  )}
-                  {/* Daraz-style badges on image bottom */}
-                  <div className="absolute inset-x-0 bottom-0 flex">
-                    <span className="bg-green-600 px-2 py-0.5 text-[10px] font-bold text-white">FREE DELIVERY</span>
-                    <span className="bg-pink-600 px-2 py-0.5 text-[10px] font-bold text-white">VOUCHER MAX</span>
-                  </div>
-                </div>
-                <div className="p-3">
-                  <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">
-                    {p.title}
-                  </p>
-                  <p className="mt-1 text-base font-extrabold" style={{ color: ORANGE }}>
-                    {formatTaka(price)}
-                    {p.offer_price && (
-                      <span className="ml-2 text-xs font-normal text-gray-400 line-through">
-                        {formatTaka(p.regular_price)}
-                      </span>
-                    )}
-                  </p>
-                  <p className="mt-1 truncate text-xs text-gray-500">
-                    {store ? store.store_name : "Love Bazar"} ·{" "}
-                    {p.stock_quantity > 0 ? "In stock" : "Out of stock"}
-                  </p>
-                  <span
-                    className="mt-2 block rounded-full py-2 text-center text-sm font-bold text-white"
-                    style={{ backgroundColor: ORANGE }}
-                  >
-                    Order Now
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {DAILY_DEALS.map((d) => (
+              <div key={d.id}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={d.img} alt="Daily deal" className="aspect-square w-full rounded-md object-cover" loading="lazy" />
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-[13px] font-bold text-gray-900">{formatTaka(d.price)}</span>
+                  <span className="rounded px-1 py-0.5 text-[10px] font-extrabold text-[#111]" style={{ backgroundColor: YELLOW }}>
+                    -{d.off}%
                   </span>
                 </div>
-              </a>
-            );
-          })}
-        </div>
-      </main>
+              </div>
+            ))}
+          </div>
+        </section>
 
-      {/* ---------- Top Ranking (Daraz-style) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-extrabold text-gray-900">
-            Top <span style={{ color: ORANGE }}>Ranking</span>
-          </h2>
-          <a href="#products" className="text-sm font-bold" style={{ color: ORANGE }}>
-            Discover More Rankings ›
-          </a>
-        </div>
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-          {["Sports", "Fashion", "Electronics", "Home"].map((c, i) => (
+        {/* ===== Section G: Flash Sale ===== */}
+        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+          <div className="flex items-center justify-between">
+            <p className="text-[15px] font-bold text-gray-900">
+              Fla⚡h Sale{" "}
+              <span className="ml-1 inline-flex items-center gap-0.5 text-[13px] font-bold" style={{ color: PINK }}>
+                <span className="rounded bg-pink-100 px-1.5 py-0.5">{hh}</span>:
+                <span className="rounded bg-pink-100 px-1.5 py-0.5">{mm}</span>:
+                <span className="rounded bg-pink-100 px-1.5 py-0.5">{ss}</span>
+              </span>
+            </p>
+            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
+              12.12 Shop More ›
+            </span>
+          </div>
+          <div className="mt-2 grid grid-cols-3 gap-2">
+            {FLASH_ITEMS.map((f) => (
+              <div key={f.id}>
+                <div className="relative">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={f.img} alt="Flash sale" className="aspect-square w-full rounded-md object-cover" loading="lazy" />
+                  <span className="absolute left-1 top-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-white" style={{ backgroundColor: PINK }}>
+                    -{f.off}%
+                  </span>
+                </div>
+                <p className="mt-1 text-[13px] font-bold text-gray-900">{formatTaka(f.price)}</p>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* ===== Section H: Top Ranking ===== */}
+        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+          <div className="flex items-center justify-between">
+            <p className="text-[15px] font-bold text-gray-900">Top Ranking</p>
+            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
+              12.12 Discover More Rankings ›
+            </span>
+          </div>
+          <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {RANKINGS.map((r, i) => (
+              <div key={r.cat} className="w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-100">
+                <p className="bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.cat}</p>
+                <div className="relative">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={r.img} alt={r.cat} className="aspect-square w-full object-cover" loading="lazy" />
+                  <span className="absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-yellow-400 text-[11px] font-extrabold text-black shadow">
+                    #{i + 1}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        {/* ===== Section I: Sticky Filter Tabs + Masonry Feed ===== */}
+        <div className="sticky top-[54px] z-40 flex gap-1 overflow-x-auto bg-white px-2 py-2 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {TABS.map((t) => (
             <button
-              key={c}
-              onClick={() => setCategory("All Products")}
-              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold ${i === 0 ? "border-transparent text-white" : "border-gray-200 bg-white text-gray-700"}`}
-              style={i === 0 ? { backgroundColor: ORANGE } : undefined}
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${tab === t.key ? "border-b-2" : "text-gray-500"}`}
+              style={tab === t.key ? { color: PINK, borderColor: PINK } : undefined}
             >
-              {c}
+              {t.label}
             </button>
           ))}
         </div>
-        <div className="mt-3 grid grid-cols-4 gap-3">
-          {filtered.slice(0, 4).map((p, i) => {
-            const store = stores[p.vendor_id];
-            const img = p.images?.[0];
-            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
-            return (
-              <a key={p.id} href={href} className="relative overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-                <span className="absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-yellow-400 text-sm font-extrabold text-yellow-900">
-                  {i + 1}
-                </span>
-                <div className="aspect-square w-full overflow-hidden bg-gray-100">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={img} alt={p.title} className="h-full w-full object-cover" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-3xl text-gray-300">🛍️</div>
-                  )}
-                </div>
-                <p className="line-clamp-1 p-2 text-xs font-medium text-gray-900">{p.title}</p>
-              </a>
-            );
-          })}
-        </div>
-      </section>
 
-      {/* ---------- Live Shopping (demo, like Daraz Live) ---------- */}
-      <section className="mx-auto max-w-7xl px-4 pb-2 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-xl font-extrabold text-gray-900">
-            <span className="relative flex h-3 w-3">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
-              <span className="relative inline-flex h-3 w-3 rounded-full bg-red-600" />
+        <main className="columns-2 gap-2 px-[10px] pb-[110px] pt-2" style={{ backgroundColor: CANVAS }}>
+          {filtered.length === 0 && (
+            <p className="col-span-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500">
+              No products match “{query}”. Try another search.
+            </p>
+          )}
+          {filtered.map((p) => productCard(p))}
+
+          {/* DarazMall promo card inside masonry */}
+          <div className="mb-2 break-inside-avoid overflow-hidden rounded-lg p-4 text-white shadow-sm" style={{ background: "linear-gradient(135deg, #2563EB, #FACC15)" }}>
+            <p className="text-[15px] font-extrabold leading-snug">DarazMall BRAND DAY</p>
+            <p className="mt-1 text-[12px] font-bold">BEST DEALS ARE LIVE!! 40% OFF</p>
+            <button
+              onClick={() => showToast("DarazMall Brand Day — 40% OFF deals are live!")}
+              className="mt-3 rounded-full bg-white px-4 py-1.5 text-[12px] font-extrabold"
+              style={{ color: PINK }}
+            >
+              Shop Now
+            </button>
+          </div>
+        </main>
+
+        {/* ===== Section J: Floating Login Bar ===== */}
+        {loginBar && (
+          <div className="fixed bottom-[56px] left-1/2 z-45 flex w-[min(460px,calc(100%-16px))] -translate-x-1/2 items-center justify-between gap-2 rounded-full px-3 py-2" style={{ backgroundColor: "rgba(28,28,28,0.94)" }}>
+            <span className="text-[12px] text-white">Easy login with Facebook / Google.</span>
+            <span className="flex shrink-0 items-center gap-1">
+              <button
+                onClick={() => showToast("Login with Facebook / Google — coming from Account.")}
+                className="rounded-full px-3 py-1.5 text-[11px] font-bold text-white"
+                style={{ backgroundColor: ORANGE }}
+              >
+                LOG IN NOW
+              </button>
+              <button onClick={() => setLoginBar(false)} className="px-1 text-[16px] leading-none text-white" aria-label="Dismiss">
+                ×
+              </button>
             </span>
-            Live Shopping
-          </h2>
-          <span className="text-sm text-gray-500">Daily 8 PM · Next live soon</span>
-        </div>
-        <div className="mt-3 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
-          <div className="flex flex-col sm:flex-row">
-            <div className="flex aspect-video flex-1 items-center justify-center bg-gray-900 text-white sm:aspect-auto sm:min-h-[220px]">
-              <div className="text-center">
-                <p className="text-lg font-extrabold">🔴 LIVE — Demo Stream</p>
-                <p className="mt-1 text-sm text-white/70">Live shopping coming soon. Watch sellers demo products live.</p>
-                <button
-                  onClick={() => alert("Live stream coming soon — a real Facebook/YouTube live link is needed to go live.")}
-                  className="mt-3 rounded-full px-5 py-2 text-sm font-bold text-white"
-                  style={{ backgroundColor: ORANGE }}
-                >
-                  ▶ Watch Live
+          </div>
+        )}
+
+        {/* ===== Fixed Bottom Navigation ===== */}
+        <nav className="fixed bottom-0 left-1/2 z-50 flex h-[54px] w-[min(480px,100%)] -translate-x-1/2 items-center justify-around border-t border-gray-200 bg-white">
+          <a href="/" className="flex flex-col items-center text-[10px] font-bold" style={{ color: ORANGE }}>
+            <span className="text-lg leading-none">🏠</span>Home
+          </a>
+          <a href="/account" className="flex flex-col items-center text-[10px] text-gray-500">
+            <span className="text-lg leading-none">💬</span>Messages
+          </a>
+          <button
+            onClick={() => showToast("Today's top deal — 12.12 Grand Year End Sale is live!")}
+            className="relative -mt-6 h-12 w-12 overflow-hidden rounded-xl border-2 border-white shadow-lg"
+            aria-label="Today's deal"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="https://images.unsplash.com/photo-1590658268037-6bf12165a8df?auto=format&fit=crop&w=120&q=80" alt="Deal" className="h-full w-full object-cover" />
+          </button>
+          <button onClick={() => setCartOpen(true)} className="relative flex flex-col items-center text-[10px] text-gray-500">
+            <span className="text-lg leading-none">🛒</span>Cart
+            <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+              {cart.length}
+            </span>
+          </button>
+          <a href="/account" className="flex flex-col items-center text-[10px] text-gray-500">
+            <span className="text-lg leading-none">👤</span>Account
+          </a>
+        </nav>
+
+        {/* ===== Cart Drawer ===== */}
+        {cartOpen && (
+          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40" onClick={() => setCartOpen(false)}>
+            <div className="w-[min(480px,100%)] rounded-t-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <p className="text-[15px] font-bold">Your Cart ({cart.length})</p>
+                <button onClick={() => setCartOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close cart">
+                  ×
                 </button>
               </div>
-            </div>
-            <div className="flex-1 p-4">
-              <p className="text-sm font-bold text-gray-900">Today&apos;s live picks</p>
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                {filtered.slice(0, 4).map((p) => {
-                  const store = stores[p.vendor_id];
-                  const price = p.offer_price ?? p.regular_price;
-                  return (
-                    <a key={p.id} href={store ? `/${store.store_slug}/${p.slug}` : "#"} className="rounded-xl border border-gray-200 p-2 hover:shadow-sm">
-                      <p className="line-clamp-1 text-sm font-medium text-gray-900">{p.title}</p>
-                      <p className="mt-0.5 text-sm font-extrabold" style={{ color: ORANGE }}>{formatTaka(price)}</p>
-                      <span className="mt-1 inline-block rounded-full px-3 py-1 text-xs font-bold text-white" style={{ backgroundColor: ORANGE }}>Buy Now</span>
-                    </a>
-                  );
-                })}
-              </div>
+              {cart.length === 0 ? (
+                <p className="py-6 text-center text-[13px] text-gray-500">Your cart is empty. Tap “+ Cart” on a product to add it.</p>
+              ) : (
+                <>
+                  <div className="mt-3 max-h-[50vh] space-y-2 overflow-y-auto">
+                    {cart.map((c, i) => (
+                      <div key={`${c.id}-${i}`} className="flex items-center gap-2 rounded-lg border border-gray-100 p-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={c.img} alt={c.title} className="h-12 w-12 rounded object-cover" />
+                        <p className="min-w-0 flex-1 text-[12px] leading-snug">{c.title}</p>
+                        <span className="text-[13px] font-bold" style={{ color: ORANGE }}>
+                          {formatTaka(c.price)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 flex items-center justify-between border-t pt-3">
+                    <span className="text-[13px] font-bold">Total</span>
+                    <span className="text-[16px] font-extrabold" style={{ color: ORANGE }}>
+                      {formatTaka(cartTotal)}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => showToast("Checkout is COD — place your order from the product page.")}
+                    className="mt-3 w-full rounded-full py-2.5 text-[14px] font-bold text-white"
+                    style={{ backgroundColor: ORANGE }}
+                  >
+                    Checkout (COD)
+                  </button>
+                </>
+              )}
             </div>
           </div>
-        </div>
-      </section>
+        )}
 
-      {/* ---------- Trending Products ---------- */}
-      <section className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
-        <h2 className="mb-3 text-xl font-extrabold text-gray-900">🔥 Trending Products</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-          {filtered.slice(0, 4).map((p) => {
-            const store = stores[p.vendor_id];
-            const img = p.images?.[0];
-            const price = p.offer_price ?? p.regular_price;
-            const off = p.offer_price && p.regular_price > p.offer_price ? Math.round((1 - p.offer_price / p.regular_price) * 100) : 0;
-            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
-            return (
-              <a key={p.id} href={href} className="group overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md">
-                <div className="relative aspect-square w-full overflow-hidden bg-gray-100">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={img} alt={p.title} className="h-full w-full object-cover transition group-hover:scale-105" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-4xl text-gray-300">🛍️</div>
-                  )}
-                  {off > 0 && (
-                    <span className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-xs font-bold text-white" style={{ backgroundColor: ORANGE }}>-{off}%</span>
-                  )}
-                </div>
-                <div className="p-3">
-                  <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">{p.title}</p>
-                  <p className="mt-1 text-base font-extrabold" style={{ color: ORANGE }}>
-                    {formatTaka(price)}
-                    {p.offer_price && <span className="ml-2 text-xs font-normal text-gray-400 line-through">{formatTaka(p.regular_price)}</span>}
-                  </p>
-                  <p className="mt-1 truncate text-xs text-gray-500">{store ? store.store_name : "Love Bazar"} · {p.stock_quantity > 0 ? "In stock" : "Out of stock"}</p>
-                </div>
-              </a>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ---------- Just For You ---------- */}
-      <section className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
-        <h2 className="mb-3 text-xl font-extrabold text-gray-900">✨ Just For You</h2>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4">
-          {filtered.map((p) => {
-            const store = stores[p.vendor_id];
-            const img = p.images?.[0];
-            const price = p.offer_price ?? p.regular_price;
-            const off = p.offer_price && p.regular_price > p.offer_price ? Math.round((1 - p.offer_price / p.regular_price) * 100) : 0;
-            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
-            return (
-              <a key={p.id} href={href} className="group overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition hover:shadow-md">
-                <div className="relative aspect-square w-full overflow-hidden bg-gray-100">
-                  {img ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={img} alt={p.title} className="h-full w-full object-cover transition group-hover:scale-105" />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-4xl text-gray-300">🛍️</div>
-                  )}
-                  {off > 0 && (
-                    <span className="absolute left-2 top-2 rounded-full px-2 py-0.5 text-xs font-bold text-white" style={{ backgroundColor: ORANGE }}>-{off}%</span>
-                  )}
-                </div>
-                <div className="p-3">
-                  <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">{p.title}</p>
-                  <p className="mt-1 text-base font-extrabold" style={{ color: ORANGE }}>
-                    {formatTaka(price)}
-                    {p.offer_price && <span className="ml-2 text-xs font-normal text-gray-400 line-through">{formatTaka(p.regular_price)}</span>}
-                  </p>
-                  <p className="mt-1 truncate text-xs text-gray-500">{store ? store.store_name : "Love Bazar"} · {p.stock_quantity > 0 ? "In stock" : "Out of stock"}</p>
-                  <span className="mt-2 block rounded-full py-2 text-center text-sm font-bold text-white" style={{ backgroundColor: ORANGE }}>Order Now</span>
-                </div>
-              </a>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* ---------- Footer ---------- */}
-      <footer className="border-t border-gray-200 bg-white pb-20">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-6 text-sm text-gray-600 sm:px-6 lg:px-8">
-          <span>
-            <strong className="text-gray-900">Love Bazar</strong> — Sell online in minutes. Cash on Delivery available.
-          </span>
-          <span className="flex gap-4">
-            <a href="/demo-store" className="font-semibold" style={{ color: ORANGE }}>
-              View Demo Store
-            </a>
-            <a href="/signup" className="font-semibold" style={{ color: ORANGE }}>
-              Create your own store
-            </a>
-            <a href="/login" className="font-semibold" style={{ color: ORANGE }}>
-              Login
-            </a>
-          </span>
-        </div>
-      </footer>
-
-      {/* ---------- Bottom nav (Daraz-style, mobile) ---------- */}
-      <nav className="fixed inset-x-0 bottom-0 z-50 border-t border-gray-200 bg-white shadow-[0_-2px_10px_rgba(0,0,0,0.06)]">
-        <div className="mx-auto grid max-w-7xl grid-cols-4 text-center text-xs font-semibold text-gray-600">
-          <a href="/" className="flex flex-col items-center gap-0.5 py-2.5" style={{ color: ORANGE }}>
-            <span className="text-lg leading-none">🏠</span> Home
-          </a>
-          <a href="/account" className="flex flex-col items-center gap-0.5 py-2.5">
-            <span className="text-lg leading-none">💬</span> Messages
-          </a>
-          <a href="/demo-store" className="flex flex-col items-center gap-0.5 py-2.5">
-            <span className="text-lg leading-none">🛒</span> Cart
-          </a>
-          <a href="/account" className="flex flex-col items-center gap-0.5 py-2.5">
-            <span className="text-lg leading-none">👤</span> Account
-          </a>
-        </div>
-      </nav>
+        {/* ===== Toast ===== */}
+        {toast && (
+          <div className="fixed bottom-[120px] left-1/2 z-[80] w-[min(440px,calc(100%-32px))] -translate-x-1/2 rounded-lg bg-gray-900 px-4 py-2.5 text-center text-[12px] text-white shadow-xl">
+            {toast}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
