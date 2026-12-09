@@ -7,7 +7,11 @@ import getSupabase from "@/lib/supabase/client";
 /* ============================================================================
    Love Bazar — My Account Authentication Hub (/account)
    Redesigned per Md's spec (2026-12-09): role switcher (Customer / Seller
-   Center), inline login + signup forms, Track Order modal, Google button.
+   Center), inline login + signup forms, Track Order modal.
+   NOTE: Google sign-in button REMOVED 2026-12-09 — Supabase Google
+   provider is not enabled, so the button sent users to a raw Supabase
+   error page ("Unsupported provider: provider is not enabled"). Re-add
+   it only after Google OAuth is set up in Supabase + Google Cloud.
    - Seller login/signup use REAL Supabase auth (same as /login + /signup).
    - Customer login/signup also use real Supabase auth; a customer is an
      auth user with NO vendor row (customers order by COD, no store).
@@ -86,47 +90,53 @@ export default function AccountPage() {
 
     const applyUser = async (user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null) => {
       if (cancelled) return;
-      if (!user) {
-        setEmail(null);
-        setDisplayName(null);
-        setDisplayPhone(null);
-        setUserRole(null);
-        setStoreName(null);
-        setCreditBalance(null);
-        setLoading(false);
-        return;
-      }
-      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-      const role = meta.role === "seller" ? "seller" : "customer";
-      setEmail(user.email ?? null);
-      setDisplayName(typeof meta.full_name === "string" ? meta.full_name : null);
-      setDisplayPhone(typeof meta.phone === "string" ? meta.phone : null);
-      setUserRole(role);
-      // store_name: prefer metadata, fall back to the vendor row.
-      if (typeof meta.store_name === "string" && meta.store_name) {
-        setStoreName(meta.store_name);
-      }
-      if (role === "seller") {
-        try {
-          const { data: v } = await supabase
-            .from("vendors")
-            .select("store_name, credit_balance")
-            .eq("id", user.id)
-            .single();
-          if (cancelled || !v) return;
-          const row = v as { store_name?: string; credit_balance?: number };
-          if (row.store_name) setStoreName(row.store_name);
-          if (typeof row.credit_balance === "number") setCreditBalance(row.credit_balance);
-          else if (typeof meta.credits === "number") setCreditBalance(meta.credits);
-        } catch {
-          if (typeof meta.credits === "number") setCreditBalance(meta.credits);
+      try {
+        if (!user) {
+          setEmail(null);
+          setDisplayName(null);
+          setDisplayPhone(null);
+          setUserRole(null);
+          setStoreName(null);
+          setCreditBalance(null);
+          return;
         }
+        const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+        const role = meta.role === "seller" ? "seller" : "customer";
+        setEmail(user.email ?? null);
+        setDisplayName(typeof meta.full_name === "string" ? meta.full_name : null);
+        setDisplayPhone(typeof meta.phone === "string" ? meta.phone : null);
+        setUserRole(role);
+        // store_name: prefer metadata, fall back to the vendor row.
+        if (typeof meta.store_name === "string" && meta.store_name) {
+          setStoreName(meta.store_name);
+        }
+        if (role === "seller") {
+          try {
+            const { data: v } = await supabase
+              .from("vendors")
+              .select("store_name, credit_balance")
+              .eq("id", user.id)
+              .single();
+            if (cancelled || !v) return;
+            const row = v as { store_name?: string; credit_balance?: number };
+            if (row.store_name) setStoreName(row.store_name);
+            if (typeof row.credit_balance === "number") setCreditBalance(row.credit_balance);
+            else if (typeof meta.credits === "number") setCreditBalance(meta.credits);
+          } catch {
+            if (typeof meta.credits === "number") setCreditBalance(meta.credits);
+          }
+        }
+      } finally {
+        // Loading must ALWAYS resolve — even if the vendor row is missing
+        // or the query fails. Otherwise the page sticks on "Loading…" forever.
+        if (!cancelled) setLoading(false);
       }
-      setLoading(false);
     };
 
     supabase.auth.getSession().then(({ data }) => {
       applyUser(data.session?.user ?? null);
+    }).catch(() => {
+      if (!cancelled) setLoading(false);
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -295,19 +305,6 @@ export default function AccountPage() {
       setError(err instanceof Error ? err.message : "Something went wrong. Please try again.");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleGoogle = async () => {
-    try {
-      const supabase = getSupabase();
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: "google",
-        options: { redirectTo: `${window.location.origin}/account` },
-      });
-      if (error) throw error;
-    } catch {
-      showToast("Google sign-in is not set up yet — please use email or phone.");
     }
   };
 
@@ -640,7 +637,7 @@ export default function AccountPage() {
                           <p className="mt-1.5 rounded-lg bg-orange-50 px-2.5 py-1.5 text-[12px] text-gray-600">
                             Your store link:{" "}
                             <span className="font-bold" style={{ color: ORANGE }}>
-                              lovebazar.com/shop/{storeSlugPreview}
+                              {process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app"}/{storeSlugPreview}
                             </span>
                           </p>
                         )}
@@ -655,7 +652,7 @@ export default function AccountPage() {
                         <input
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
-                          placeholder="017XXXXXXXX or email@example.com"
+                          placeholder="017XXXXXXXXX or email"
                           inputMode="email"
                           className="w-full px-3.5 py-3 text-[14px] outline-none"
                         />
@@ -704,21 +701,6 @@ export default function AccountPage() {
                     style={{ backgroundColor: ORANGE }}
                   >
                     {busy ? "Please wait…" : submitLabel}
-                  </button>
-
-                  <div className="mt-5 flex items-center gap-3">
-                    <span className="h-px flex-1 bg-gray-200" />
-                    <span className="text-[12px] text-gray-400">Or continue with</span>
-                    <span className="h-px flex-1 bg-gray-200" />
-                  </div>
-                  <button
-                    onClick={handleGoogle}
-                    className="mt-3 flex h-[46px] w-full items-center justify-center gap-2 rounded-full border border-gray-300 bg-white text-[14px] font-bold text-gray-800"
-                  >
-                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-white text-[15px] font-extrabold">
-                      <span style={{ color: "#4285F4" }}>G</span>
-                    </span>
-                    Continue with Google
                   </button>
                 </>
               )}

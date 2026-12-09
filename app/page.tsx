@@ -408,13 +408,13 @@ export default function DarazCloneHomepage() {
           <div className="fixed bottom-[56px] left-1/2 z-45 flex w-[min(460px,calc(100%-16px))] -translate-x-1/2 items-center justify-between gap-2 rounded-full px-3 py-2" style={{ backgroundColor: "rgba(28,28,28,0.94)" }}>
             <span className="text-[12px] text-white">Easy login with Facebook / Google.</span>
             <span className="flex shrink-0 items-center gap-1">
-              <button
-                onClick={() => showToast("Login with Facebook / Google — coming from Account.")}
+              <a
+                href="/account"
                 className="rounded-full px-3 py-1.5 text-[11px] font-bold text-white"
                 style={{ backgroundColor: ORANGE }}
               >
                 LOG IN NOW
-              </button>
+              </a>
               <button onClick={() => setLoginBar(false)} className="px-1 text-[16px] leading-none text-white" aria-label="Dismiss">
                 ×
               </button>

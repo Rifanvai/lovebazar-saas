@@ -321,7 +321,7 @@ export default function SignupPage() {
                   </span>
                   <div className="mt-1 flex items-center overflow-hidden rounded-lg border border-gray-300">
                     <span className="shrink-0 bg-gray-50 px-3 py-2.5 text-sm text-gray-500">
-                      lovebazar.com/
+                      {process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app"}/
                     </span>
                     <input
                       value={storeSlug}

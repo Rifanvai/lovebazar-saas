@@ -44,7 +44,7 @@ const PRODUCTS: Product[] = [
     rating: 4.8,
     reviews: 118,
     sold: "524 Sold",
-    img: "https://images.unsplash.com/photo-1557862921-37829c790f19?auto=format&fit=crop&w=640&q=80",
+    img: "https://computercareglobal.com/wp-content/uploads/2025/07/CCTV-1.png",
     aspect: "aspect-[4/5]",
     badges: ["FREE DELIVERY", "VOUCHER MAX"],
     tags: ["12.12"],
