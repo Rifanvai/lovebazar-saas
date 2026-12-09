@@ -165,26 +165,27 @@ export default function MarketplaceHome() {
               Love <span style={{ color: ORANGE }}>Bazar</span>
             </span>
           </a>
-          <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-full border-2 bg-white" style={{ borderColor: ORANGE }}>
+          <div className="flex min-w-0 flex-1 items-center overflow-hidden rounded-lg border-2 bg-white" style={{ borderColor: "#f85606" }}>
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search products, stores…"
-              className="min-w-0 flex-1 px-4 py-2 text-sm outline-none"
+              className="min-w-0 flex-1 px-3 py-2.5 text-sm outline-none"
             />
             <button
-              className="shrink-0 px-4 py-2 text-sm font-bold text-white"
-              style={{ backgroundColor: ORANGE }}
+              aria-label="Search by image"
+              title="Search by image"
+              className="shrink-0 px-2 py-2 text-lg leading-none text-gray-500"
+            >
+              📷
+            </button>
+            <button
+              className="shrink-0 px-4 py-2.5 text-sm font-bold text-white"
+              style={{ backgroundColor: "#f85606" }}
             >
               Search
             </button>
           </div>
-          <a
-            href="/login"
-            className="hidden shrink-0 rounded-full border px-4 py-2 text-sm font-semibold text-gray-800 sm:block"
-          >
-            Login
-          </a>
           <a
             href="/signup"
             className="shrink-0 rounded-full px-4 py-2 text-sm font-bold text-white"
@@ -195,14 +196,38 @@ export default function MarketplaceHome() {
         </div>
       </header>
 
-      {/* ---------- Trust badges (Daraz-style) ---------- */}
-      <div className="bg-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-center gap-6 px-4 py-2.5 text-xs font-bold text-gray-700 sm:gap-10 sm:text-sm">
+      {/* ---------- Trust badges (Daraz-style, dark strip) ---------- */}
+      <div className="bg-gray-900 shadow-sm">
+        <div className="mx-auto flex max-w-7xl items-center justify-center gap-6 px-4 py-2.5 text-xs font-bold text-white sm:gap-10 sm:text-sm">
           <span>🛡️ Safe Payment</span>
           <span>🚚 Fast Delivery</span>
           <span>↩️ Free Return</span>
         </div>
       </div>
+
+      {/* ---------- Promo icons row (Daraz-style) ---------- */}
+      <section className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8">
+        <div className="flex gap-3 overflow-x-auto pb-1">
+          {[
+            { icon: "🪙", label: "Coins", sub: "99% Off" },
+            { icon: "🎉", label: "12.12", sub: "Grand Sale" },
+            { icon: "✅", label: "CHOICE", sub: "Low Price" },
+            { icon: "📱", label: "Official", sub: "Mobile" },
+            { icon: "👗", label: "DarazLook", sub: "Fashion" },
+            { icon: "💄", label: "Beauty", sub: "Top Picks" },
+          ].map((it) => (
+            <a
+              key={it.label}
+              href="#products"
+              className="flex min-w-[84px] shrink-0 flex-col items-center rounded-2xl border border-gray-200 bg-white px-2 py-3 text-center shadow-sm"
+            >
+              <span className="text-2xl leading-none">{it.icon}</span>
+              <span className="mt-1.5 text-xs font-bold text-gray-900">{it.label}</span>
+              <span className="text-[11px] text-gray-500">{it.sub}</span>
+            </a>
+          ))}
+        </div>
+      </section>
 
       {/* ---------- Banner carousel (5 banners, seller first) ---------- */}
       <section className="mx-auto max-w-7xl px-4 pt-4 sm:px-6 lg:px-8">
@@ -254,20 +279,30 @@ export default function MarketplaceHome() {
 
       {/* ---------- Voucher strip (Daraz-style) ---------- */}
       <section className="mx-auto max-w-7xl px-4 pt-3 sm:px-6 lg:px-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-dashed bg-white px-5 py-4 shadow-sm" style={{ borderColor: ORANGE }}>
-          <div>
+        <div className="rounded-2xl border-2 border-pink-300 bg-white px-5 py-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-base font-extrabold text-gray-900">
               Welcome: 15% OFF + Free Delivery
             </p>
-            <p className="text-sm text-gray-500">New user exclusive · Up to ৳100 off your first order</p>
+            <span className="text-sm font-bold" style={{ color: ORANGE }}>More Voucher ›</span>
           </div>
-          <a
-            href="/signup"
-            className="rounded-full px-5 py-2.5 text-sm font-bold text-white"
-            style={{ backgroundColor: ORANGE }}
-          >
-            Collect All
-          </a>
+          <div className="mt-3 flex flex-wrap items-center gap-4">
+            <div className="flex-1 border-r border-gray-200 pr-4">
+              <p className="text-base font-extrabold text-pink-600">Up to ৳100</p>
+              <p className="text-xs text-gray-500">New User Exclusive</p>
+            </div>
+            <div className="flex-1 pr-4">
+              <p className="text-base font-extrabold text-pink-600">৳95</p>
+              <p className="text-xs text-gray-500">Save on Delivery</p>
+            </div>
+            <a
+              href="/signup"
+              className="rounded-full px-5 py-2.5 text-sm font-bold text-white"
+              style={{ backgroundColor: ORANGE }}
+            >
+              Collect All
+            </a>
+          </div>
         </div>
       </section>
 
@@ -288,6 +323,43 @@ export default function MarketplaceHome() {
               {c}
             </button>
           ))}
+        </div>
+      </section>
+
+      {/* ---------- Daily Deals (Daraz-style) ---------- */}
+      <section className="mx-auto max-w-7xl px-4 pt-5 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-extrabold text-gray-900">Daily Deals</h2>
+          <a href="#products" className="text-sm font-bold" style={{ color: ORANGE }}>
+            Shop Now | Free Gift! ›
+          </a>
+        </div>
+        <div className="mt-3 grid grid-cols-3 gap-3">
+          {filtered.slice(0, 3).map((p) => {
+            const store = stores[p.vendor_id];
+            const img = p.images?.[0];
+            const price = p.offer_price ?? p.regular_price;
+            const off = p.offer_price && p.regular_price > p.offer_price ? Math.round((1 - p.offer_price / p.regular_price) * 100) : 0;
+            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
+            return (
+              <a key={p.id} href={href} className="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+                <div className="aspect-square w-full overflow-hidden bg-gray-100">
+                  {img ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={img} alt={p.title} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-3xl text-gray-300">🛍️</div>
+                  )}
+                </div>
+                <div className="flex items-center justify-between p-2">
+                  <span className="text-sm font-extrabold text-gray-900">{formatTaka(price)}</span>
+                  {off > 0 && (
+                    <span className="rounded-full bg-yellow-100 px-2 py-0.5 text-xs font-bold text-yellow-700">-{off}%</span>
+                  )}
+                </div>
+              </a>
+            );
+          })}
         </div>
       </section>
 
@@ -360,6 +432,11 @@ export default function MarketplaceHome() {
                       -{off}%
                     </span>
                   )}
+                  {/* Daraz-style badges on image bottom */}
+                  <div className="absolute inset-x-0 bottom-0 flex">
+                    <span className="bg-green-600 px-2 py-0.5 text-[10px] font-bold text-white">FREE DELIVERY</span>
+                    <span className="bg-pink-600 px-2 py-0.5 text-[10px] font-bold text-white">VOUCHER MAX</span>
+                  </div>
                 </div>
                 <div className="p-3">
                   <p className="line-clamp-2 min-h-[2.5rem] text-sm font-medium text-gray-900">
@@ -389,6 +466,53 @@ export default function MarketplaceHome() {
           })}
         </div>
       </main>
+
+      {/* ---------- Top Ranking (Daraz-style) ---------- */}
+      <section className="mx-auto max-w-7xl px-4 py-4 sm:px-6 lg:px-8">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-extrabold text-gray-900">
+            Top <span style={{ color: ORANGE }}>Ranking</span>
+          </h2>
+          <a href="#products" className="text-sm font-bold" style={{ color: ORANGE }}>
+            Discover More Rankings ›
+          </a>
+        </div>
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {["Sports", "Fashion", "Electronics", "Home"].map((c, i) => (
+            <button
+              key={c}
+              onClick={() => setCategory("All Products")}
+              className={`shrink-0 rounded-full border px-4 py-2 text-sm font-semibold ${i === 0 ? "border-transparent text-white" : "border-gray-200 bg-white text-gray-700"}`}
+              style={i === 0 ? { backgroundColor: ORANGE } : undefined}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+        <div className="mt-3 grid grid-cols-4 gap-3">
+          {filtered.slice(0, 4).map((p, i) => {
+            const store = stores[p.vendor_id];
+            const img = p.images?.[0];
+            const href = store ? `/${store.store_slug}/${p.slug}` : "#";
+            return (
+              <a key={p.id} href={href} className="relative overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+                <span className="absolute left-2 top-2 z-10 flex h-7 w-7 items-center justify-center rounded-full bg-yellow-400 text-sm font-extrabold text-yellow-900">
+                  {i + 1}
+                </span>
+                <div className="aspect-square w-full overflow-hidden bg-gray-100">
+                  {img ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={img} alt={p.title} className="h-full w-full object-cover" />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-3xl text-gray-300">🛍️</div>
+                  )}
+                </div>
+                <p className="line-clamp-1 p-2 text-xs font-medium text-gray-900">{p.title}</p>
+              </a>
+            );
+          })}
+        </div>
+      </section>
 
       {/* ---------- Live Shopping (demo, like Daraz Live) ---------- */}
       <section className="mx-auto max-w-7xl px-4 pb-2 sm:px-6 lg:px-8">
@@ -538,13 +662,13 @@ export default function MarketplaceHome() {
           <a href="/" className="flex flex-col items-center gap-0.5 py-2.5" style={{ color: ORANGE }}>
             <span className="text-lg leading-none">🏠</span> Home
           </a>
-          <a href="/login" className="flex flex-col items-center gap-0.5 py-2.5">
+          <a href="/account" className="flex flex-col items-center gap-0.5 py-2.5">
             <span className="text-lg leading-none">💬</span> Messages
           </a>
           <a href="/demo-store" className="flex flex-col items-center gap-0.5 py-2.5">
             <span className="text-lg leading-none">🛒</span> Cart
           </a>
-          <a href="/login" className="flex flex-col items-center gap-0.5 py-2.5">
+          <a href="/account" className="flex flex-col items-center gap-0.5 py-2.5">
             <span className="text-lg leading-none">👤</span> Account
           </a>
         </div>
