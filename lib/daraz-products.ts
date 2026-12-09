@@ -29,9 +29,9 @@ export type Product = {
 
 const PLACEHOLDERS = [
   "dual lens ip camera",
-  "cc camera mini wifi mobile",
-  "cctv camera wifi",
+  "stainless steel blender",
   "smart watch",
+  "wifi router",
 ];
 
 const PRODUCTS: Product[] = [
@@ -44,7 +44,7 @@ const PRODUCTS: Product[] = [
     rating: 4.8,
     reviews: 118,
     sold: "524 Sold",
-    img: "https://computercareglobal.com/wp-content/uploads/2025/07/CCTV-1.png",
+    img: "https://codkala.com/wp-content/uploads/2025/03/camera.png.webp",
     aspect: "aspect-[4/5]",
     badges: ["FREE DELIVERY", "VOUCHER MAX"],
     tags: ["12.12"],

@@ -47,13 +47,28 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
   // Form state (checkout)
   const [custName, setCustName] = useState("");
   const [custPhone, setCustPhone] = useState("");
-  const [district, setDistrict] = useState<"dhaka" | "outside">("dhaka");
-  const [custAddress, setCustAddress] = useState("");
+  const [altPhone, setAltPhone] = useState("");
+  const [district, setDistrict] = useState("Dhaka City");
+  const [city, setCity] = useState("");
+  const [village, setVillage] = useState("");
+  const [location, setLocation] = useState<"home" | "office">("home");
   const [payment, setPayment] = useState<"COD" | "bKash" | "Nagad" | "Card">("COD");
   const [voucher, setVoucher] = useState("");
   const [voucherApplied, setVoucherApplied] = useState(false);
   const [formError, setFormError] = useState("");
   const [copiedOrder, setCopiedOrder] = useState(false);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [senderNumber, setSenderNumber] = useState("");
+  const [trxId, setTrxId] = useState("");
+  const [copiedSeller, setCopiedSeller] = useState(false);
+  const [trackOpen, setTrackOpen] = useState(false);
+
+  const DISTRICTS = [
+    "Dhaka City", "Jhenaidah", "Jashore", "Kushtia", "Khulna", "Chattogram",
+    "Sylhet", "Rajshahi", "Rangpur", "Barishal", "Mymensingh", "Cumilla",
+    "Gazipur", "Narayanganj",
+  ];
+  const SELLER_NUMBER = "01712-345678";
 
   // Reset per-product state when the product changes (related click).
   useEffect(() => {
@@ -100,7 +115,8 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
 
   // Checkout pricing.
   const subtotal = unitPrice * qty;
-  const deliveryFee = hasFreeDelivery ? 0 : district === "dhaka" ? 60 : 120;
+  const isDhaka = district === "Dhaka City";
+  const deliveryFee = hasFreeDelivery ? 0 : isDhaka ? 60 : 120;
   const voucherDiscount = voucherApplied ? 100 : 0;
   const grandTotal = Math.max(0, subtotal + deliveryFee - voucherDiscount);
 
@@ -138,9 +154,27 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
     if (!/^01[3-9]\d{8}$/.test(custPhone.replace(/[^0-9]/g, ""))) {
       return setFormError("Please enter a valid Bangladesh mobile number (01XXXXXXXXX).");
     }
-    if (!custAddress.trim()) return setFormError("Please enter your full street address.");
+    if (!city.trim()) return setFormError("Please enter your City / Upazila / Thana.");
+    if (!village.trim()) return setFormError("Please enter your Village / Area / Road & House No.");
+    if (payment === "bKash" || payment === "Nagad") {
+      if (!/^01[3-9]\d{8}$/.test(senderNumber.replace(/[^0-9]/g, ""))) {
+        return setFormError(`Please enter your ${payment} sender number (01XXXXXXXXX).`);
+      }
+      if (!trxId.trim()) return setFormError("Please enter your Transaction ID (TrxID).");
+    }
     const orderId = `LB-${Math.floor(10000 + Math.random() * 89999)}`;
-    setOrder({ id: orderId, total: grandTotal, district: district === "dhaka" ? "Dhaka City" : "Outside Dhaka" });
+    setOrder({ id: orderId, total: grandTotal, district });
+  };
+
+  const copySellerNumber = async () => {
+    try {
+      await navigator.clipboard.writeText(SELLER_NUMBER.replace("-", ""));
+    } catch {
+      /* clipboard unavailable — still show feedback */
+    }
+    setCopiedSeller(true);
+    showToast("Seller number copied!");
+    setTimeout(() => setCopiedSeller(false), 2000);
   };
 
   const copyOrderId = async () => {
@@ -164,10 +198,10 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
 
   return (
     <div ref={topRef} className="min-h-screen" style={{ backgroundColor: CANVAS }}>
-      {/* Dual-view toggle */}
+      {/* Dual-view toggle — desktop only, never overlaps the mobile header */}
       <button
         onClick={() => setView(view === "mobile" ? "desktop" : "mobile")}
-        className="fixed right-3 top-3 z-[70] rounded-full bg-gray-900/85 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg"
+        className="fixed right-3 top-3 z-[70] hidden rounded-full bg-gray-900/85 px-3 py-1.5 text-[11px] font-bold text-white shadow-lg lg:flex"
       >
         {view === "mobile" ? "🖥️ Full Desktop View" : "📱 Mobile App View"}
       </button>
@@ -213,13 +247,13 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
             </button>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <span className="flex h-[38px] w-[38px] flex-col items-center justify-center rounded-md text-[7px] font-extrabold leading-[1.1] text-white" style={{ background: `linear-gradient(135deg, ${PINK}, ${ORANGE})` }}>
+            <span className="flex h-[36px] w-[36px] flex-col items-center justify-center rounded-md text-[7px] font-extrabold leading-[1.1] text-white" style={{ background: `linear-gradient(135deg, ${PINK}, ${ORANGE})` }}>
               <span>DIGITAL</span>
               <span>GOODS</span>
             </span>
             <button
               onClick={() => showToast(cartCount === 0 ? "Your cart is empty." : `${cartCount} item(s) in your cart.`)}
-              className="relative flex h-[38px] w-[38px] items-center justify-center rounded-md border border-gray-200 bg-white text-[18px]"
+              className="relative flex h-[36px] w-[36px] items-center justify-center rounded-md border border-gray-200 bg-white text-[18px]"
               aria-label="Cart"
             >
               🛒
@@ -407,6 +441,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
             <div className="mt-2 space-y-1.5 text-[13px] text-gray-700">
               <p>📍 Standard Delivery (Dhaka / All Bangladesh) · <span className="font-bold">2 - 4 Days</span> · <span className="font-bold" style={{ color: GREEN }}>{hasFreeDelivery ? "FREE" : formatTaka(deliveryFee)}</span></p>
               <p>💵 Cash on Delivery Available</p>
+              <p>✅ Open Box Check Available</p>
               <p>↩️ 7 Days Happy Return</p>
               <p>🛡️ 1 Year Brand Warranty</p>
             </div>
@@ -424,7 +459,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                 <p className="text-[11px] text-gray-500">Active 5 minutes ago · Dhaka, Bangladesh</p>
               </div>
               <Link
-                href="/demo-store"
+                href="/store/gadget-zone-bd"
                 className="shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-bold"
                 style={{ color: ORANGE, borderColor: ORANGE }}
               >
@@ -447,7 +482,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
             </div>
           </section>
 
-          {/* 5. Highlights, specs, reviews */}
+          {/* 5. Highlights, description, specs, box, warranty, reviews */}
           <section className="mt-2 bg-white p-3">
             <p className="text-[14px] font-bold text-gray-900">Highlights</p>
             <ul className="mt-2 list-disc space-y-1 pl-5 text-[13px] leading-relaxed text-gray-700">
@@ -455,6 +490,30 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                 <li key={h}>{h}</li>
               ))}
             </ul>
+          </section>
+          <section className="mt-2 bg-white p-3">
+            <p className="text-[14px] font-bold text-gray-900">Product Description</p>
+            <div className={`mt-2 space-y-2.5 ${descExpanded ? "" : "[display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:4] overflow-hidden"}`}>
+              {details.description.map((para, i) => (
+                <p key={i} className="text-[13px] leading-relaxed text-gray-700">
+                  {para}
+                </p>
+              ))}
+            </div>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={details.showcaseImage}
+              alt={product.title}
+              className="mt-3 w-full rounded-xl object-cover"
+              loading="lazy"
+            />
+            <button
+              onClick={() => setDescExpanded((e) => !e)}
+              className="mt-3 w-full rounded-full border py-2 text-[13px] font-bold"
+              style={{ color: ORANGE, borderColor: ORANGE }}
+            >
+              {descExpanded ? "Show Less ▲" : "View More ▼"}
+            </button>
           </section>
           <section className="mt-2 bg-white p-3">
             <p className="text-[14px] font-bold text-gray-900">Specifications</p>
@@ -468,6 +527,40 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                 ))}
               </tbody>
             </table>
+          </section>
+          <section className="mt-2 bg-white p-3">
+            <p className="text-[14px] font-bold text-gray-900">What&apos;s in the Box</p>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              {details.boxContents.map((b, i) => (
+                <div key={b} className="flex items-center gap-2 rounded-xl border border-gray-100 bg-gray-50 px-3 py-3">
+                  <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold text-white" style={{ backgroundColor: ORANGE }}>
+                    {i + 1}
+                  </span>
+                  <span className="text-[12px] font-semibold leading-snug text-gray-800">{b}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="mt-2 bg-white p-3">
+            <p className="text-[14px] font-bold text-gray-900">Warranty & Returns</p>
+            <p className="mt-2 text-[13px] leading-relaxed text-gray-700">{details.warranty}</p>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-gray-50 py-3">
+                <p className="text-[17px]">↩️</p>
+                <p className="mt-1 text-[11px] font-bold text-gray-800">7-Day Return</p>
+                <p className="text-[10px] text-gray-500">Easy return</p>
+              </div>
+              <div className="rounded-xl bg-gray-50 py-3">
+                <p className="text-[17px]">🛡️</p>
+                <p className="mt-1 text-[11px] font-bold text-gray-800">Buyer Protection</p>
+                <p className="text-[10px] text-gray-500">Full refund if damaged</p>
+              </div>
+              <div className="rounded-xl bg-gray-50 py-3">
+                <p className="text-[17px]">💵</p>
+                <p className="mt-1 text-[11px] font-bold text-gray-800">Cash on Delivery</p>
+                <p className="text-[10px] text-gray-500">Pay after checking</p>
+              </div>
+            </div>
           </section>
           <section className="mt-2 bg-white p-3">
             <p className="text-[14px] font-bold text-gray-900">Ratings & Reviews</p>
@@ -596,7 +689,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
 
         {/* ===== PART 4: Fixed bottom bar ===== */}
         <div className="fixed bottom-0 left-1/2 z-50 flex h-[58px] w-[min(480px,100%)] -translate-x-1/2 items-center gap-2 border-t border-gray-200 bg-white px-3 shadow-[0_-2px_12px_rgba(0,0,0,0.08)]" style={view === "desktop" ? { width: "min(1200px,100%)" } : undefined}>
-          <Link href="/demo-store" className="flex w-[52px] shrink-0 flex-col items-center text-[11px] font-bold text-gray-700">
+          <Link href="/store/gadget-zone-bd" className="flex w-[52px] shrink-0 flex-col items-center text-[11px] font-bold text-gray-700">
             <span className="text-[17px] leading-none">🏪</span>Store
           </Link>
           <button
@@ -653,17 +746,31 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                         #{order.id}
                       </span>
                     </p>
+                    <div className="mt-3 rounded-xl bg-gray-50 p-3 text-[13px] leading-relaxed text-gray-700">
+                      <p className="font-bold text-gray-900">Delivery Address</p>
+                      <p className="mt-1">{custName}</p>
+                      <p>{custPhone}</p>
+                      <p>{village}, {city}</p>
+                      <p>{order.district}</p>
+                      <p>{location === "home" ? "🏠 Home (বাড়ি)" : "🏢 Office (অফিস)"}</p>
+                    </div>
+                    <p className="mt-3 flex items-center justify-between text-[13px] text-gray-600">
+                      <span>Payment</span>
+                      <span className="font-bold">
+                        {payment === "COD"
+                          ? "Cash on Delivery"
+                          : `Paid Directly to Seller via ${payment} • TrxID: ${trxId}`}
+                      </span>
+                    </p>
                     <p className="mt-2 flex items-center justify-between text-[13px] text-gray-600">
-                      <span>Delivery to</span>
-                      <span className="font-bold">{order.district}</span>
+                      <span>Payment status</span>
+                      <span className="font-bold" style={{ color: GREEN }}>
+                        {payment === "COD" ? "Pay on delivery" : "Payment sent — verifying"}
+                      </span>
                     </p>
                     <p className="mt-2 flex items-center justify-between text-[13px] text-gray-600">
                       <span>Estimated delivery</span>
-                      <span className="font-bold">{district === "dhaka" ? "2 - 3 days" : "3 - 5 days"}</span>
-                    </p>
-                    <p className="mt-2 flex items-center justify-between text-[13px] text-gray-600">
-                      <span>Payment</span>
-                      <span className="font-bold">{payment === "COD" ? "Cash on Delivery" : payment}</span>
+                      <span className="font-bold">{isDhaka ? "2 - 3 days" : "3 - 5 days"}</span>
                     </p>
                     <p className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3 text-[15px]">
                       <span className="font-bold text-gray-800">Total Payable</span>
@@ -677,6 +784,13 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                       style={{ color: ORANGE, borderColor: ORANGE }}
                     >
                       {copiedOrder ? "✓ Order ID Copied!" : "Copy Order ID"}
+                    </button>
+                    <button
+                      onClick={() => setTrackOpen(true)}
+                      className="mt-2 w-full rounded-full border py-2 text-[13px] font-bold text-gray-700"
+                      style={{ borderColor: "#D1D5DB" }}
+                    >
+                      📦 Track My Order
                     </button>
                   </div>
                   <button
@@ -693,43 +807,102 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                 </div>
               ) : (
                 <div className="px-4 py-4">
-                  {/* Shipping address */}
+                  {/* Shipping address — structured Bangladeshi fields */}
                   <h2 className="text-[15px] font-extrabold text-gray-900">Shipping Address</h2>
-                  <div className="mt-3 space-y-3">
-                    <input
-                      value={custName}
-                      onChange={(e) => setCustName(e.target.value)}
-                      placeholder="Full Name"
-                      className="w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
-                    />
-                    <div className="flex overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
-                      <span className="flex items-center border-r border-gray-200 bg-gray-50 px-2.5 text-[13px] font-semibold text-gray-700">
-                        🇧🇩 +880
-                      </span>
+                  <div className="mt-3 space-y-4">
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">পূর্ণ নাম (Full Name)</label>
+                      <div className="flex h-[46px] items-center overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
+                        <span className="flex h-full items-center border-r border-gray-200 bg-gray-50 px-3 text-[15px] text-gray-500">👤</span>
+                        <input
+                          value={custName}
+                          onChange={(e) => setCustName(e.target.value)}
+                          placeholder="Enter your full name"
+                          className="h-full w-full px-3.5 text-[14px] outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">মোবাইল নাম্বার (Mobile Number)</label>
+                      <div className="flex h-[46px] items-center overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
+                        <span className="flex h-full shrink-0 items-center border-r border-gray-200 bg-gray-50 px-2.5 text-[13px] font-semibold text-gray-700">
+                          🇧🇩 +880
+                        </span>
+                        <input
+                          value={custPhone}
+                          onChange={(e) => setCustPhone(e.target.value)}
+                          placeholder="17XXXXXXXX"
+                          inputMode="tel"
+                          className="h-full w-full px-3.5 text-[14px] outline-none"
+                        />
+                      </div>
+                      <div className="mt-2 flex h-[46px] items-center overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
+                        <span className="flex h-full shrink-0 items-center border-r border-gray-200 bg-gray-50 px-2.5 text-[13px] font-semibold text-gray-700">
+                          🇧🇩 +880
+                        </span>
+                        <input
+                          value={altPhone}
+                          onChange={(e) => setAltPhone(e.target.value)}
+                          placeholder="Alternative Mobile Number (optional)"
+                          inputMode="tel"
+                          className="h-full w-full px-3.5 text-[14px] outline-none"
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">জেলা (District)</label>
+                      <select
+                        value={district}
+                        onChange={(e) => setDistrict(e.target.value)}
+                        className="h-[46px] w-full rounded-xl border border-gray-300 bg-white px-3.5 text-[14px] outline-none focus:border-[#F85606]"
+                        aria-label="District"
+                      >
+                        {DISTRICTS.map((d) => (
+                          <option key={d} value={d}>
+                            {d} — Delivery {hasFreeDelivery ? "FREE" : d === "Dhaka City" ? "৳60" : "৳120"}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">শহর / উপজেলা / থানা (City / Upazila / Thana)</label>
                       <input
-                        value={custPhone}
-                        onChange={(e) => setCustPhone(e.target.value)}
-                        placeholder="17XXXXXXXX"
-                        inputMode="tel"
-                        className="w-full px-3.5 py-3 text-[14px] outline-none"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                        placeholder="e.g., Harinakunda, Dhanmondi, Savar"
+                        className="h-[46px] w-full rounded-xl border border-gray-300 px-3.5 text-[14px] outline-none focus:border-[#F85606]"
                       />
                     </div>
-                    <select
-                      value={district}
-                      onChange={(e) => setDistrict(e.target.value as "dhaka" | "outside")}
-                      className="w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
-                      aria-label="District"
-                    >
-                      <option value="dhaka">Dhaka City — Delivery {hasFreeDelivery ? "FREE" : "৳60"}</option>
-                      <option value="outside">Outside Dhaka — Delivery {hasFreeDelivery ? "FREE" : "৳120"}</option>
-                    </select>
-                    <textarea
-                      value={custAddress}
-                      onChange={(e) => setCustAddress(e.target.value)}
-                      placeholder="Full Street Address (House, Road, Area)"
-                      rows={2}
-                      className="w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
-                    />
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">গ্রাম / এলাকা / বাড়ি ও রোড নং (Village / Area / Road & House No.)</label>
+                      <input
+                        value={village}
+                        onChange={(e) => setVillage(e.target.value)}
+                        placeholder="e.g., Village/Area name, House #12, Road #5"
+                        className="h-[46px] w-full rounded-xl border border-gray-300 px-3.5 text-[14px] outline-none focus:border-[#F85606]"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1.5 block text-[13px] font-bold text-gray-800">Delivery Location</label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setLocation("home")}
+                          className={`h-[46px] flex-1 rounded-xl border text-[14px] font-bold ${location === "home" ? "text-white" : "text-gray-700"}`}
+                          style={location === "home" ? { backgroundColor: ORANGE, borderColor: ORANGE } : { borderColor: "#D1D5DB" }}
+                        >
+                          🏠 Home (বাড়ি)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLocation("office")}
+                          className={`h-[46px] flex-1 rounded-xl border text-[14px] font-bold ${location === "office" ? "text-white" : "text-gray-700"}`}
+                          style={location === "office" ? { backgroundColor: ORANGE, borderColor: ORANGE } : { borderColor: "#D1D5DB" }}
+                        >
+                          🏢 Office (অফিস)
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Package summary */}
@@ -799,16 +972,16 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                   <div className="mt-3 space-y-2">
                     {(
                       [
-                        ["COD", "💵 Cash on Delivery (COD)", "Recommended"],
-                        ["bKash", "📱 bKash Payment", ""],
-                        ["Nagad", "🔥 Nagad Payment", ""],
-                        ["Card", "💳 Visa / Mastercard", ""],
+                        ["COD", "💵 Cash on Delivery (COD)", "Pay with cash upon receiving your parcel", "Recommended"],
+                        ["bKash", "📱 bKash (Direct to Seller)", "Pay directly to the seller's bKash number", ""],
+                        ["Nagad", "🔥 Nagad (Direct to Seller)", "Pay directly to the seller's Nagad number", ""],
+                        ["Card", "💳 Visa / Mastercard", "Pay securely with your card", ""],
                       ] as const
-                    ).map(([key, label, tag]) => (
+                    ).map(([key, label, subtitle, tag]) => (
                       <button
                         key={key}
                         onClick={() => setPayment(key)}
-                        className={`flex w-full items-center gap-2 rounded-xl border px-3.5 py-3 text-left text-[14px] font-bold ${payment === key ? "bg-orange-50" : "bg-white"}`}
+                        className={`flex w-full items-center gap-2 rounded-xl border px-3.5 py-3 text-left ${payment === key ? "bg-orange-50" : "bg-white"}`}
                         style={payment === key ? { borderColor: ORANGE } : { borderColor: "#E5E7EB" }}
                       >
                         <span
@@ -817,7 +990,10 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                         >
                           {payment === key && <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: ORANGE }} />}
                         </span>
-                        <span className="flex-1">{label}</span>
+                        <span className="flex-1">
+                          <span className="block text-[14px] font-bold text-gray-900">{label}</span>
+                          <span className="block text-[12px] font-normal text-gray-500">{subtitle}</span>
+                        </span>
                         {tag && (
                           <span className="rounded-full px-2 py-0.5 text-[10px] font-extrabold text-white" style={{ backgroundColor: GREEN }}>
                             {tag}
@@ -827,6 +1003,76 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                     ))}
                   </div>
 
+                  {/* Direct-to-seller instruction card (bKash / Nagad) */}
+                  {(payment === "bKash" || payment === "Nagad") && (
+                    <div
+                      className="mt-3 rounded-2xl border p-4"
+                      style={
+                        payment === "bKash"
+                          ? { backgroundColor: "#FFF5F7", borderColor: PINK }
+                          : { backgroundColor: "#FFF7ED", borderColor: ORANGE }
+                      }
+                    >
+                      <p className="text-[13px] font-bold leading-relaxed text-gray-800">
+                        ℹ️ Direct Seller Payment: Your payment goes directly to the seller&apos;s personal/merchant account. Love Bazar does not hold your funds.
+                      </p>
+                      <div className="mt-3 flex items-center gap-3 rounded-xl bg-white p-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold text-white" style={{ backgroundColor: ORANGE }}>
+                          GZ
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-1.5 text-[13px] font-bold text-gray-900">
+                            {details.sellerName}
+                            <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: GREEN }}>
+                              ✓ Verified Seller
+                            </span>
+                          </p>
+                          <p className="text-[13px] font-bold text-gray-800">
+                            {SELLER_NUMBER} <span className="font-normal text-gray-500">(Personal)</span>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={copySellerNumber}
+                          className="shrink-0 rounded-full border px-3 py-1.5 text-[12px] font-bold"
+                          style={{ color: payment === "bKash" ? PINK : ORANGE, borderColor: payment === "bKash" ? PINK : ORANGE }}
+                        >
+                          {copiedSeller ? "✓ Copied!" : "Copy Number"}
+                        </button>
+                      </div>
+                      <p className="mt-3 text-[13px] leading-relaxed text-gray-700">
+                        <span className="font-bold">Step 1:</span> Send Money <span className="font-extrabold" style={{ color: ORANGE }}>{formatTaka(grandTotal)}</span> to the seller&apos;s number above.{" "}
+                        <span className="font-bold">Step 2:</span> Enter your Sender Number &amp; Transaction ID (TrxID) below.
+                      </p>
+                      <div className="mt-3 space-y-2">
+                        <div>
+                          <label className="mb-1 block text-[12px] font-bold text-gray-800">Your Sender Number (আপনার বিকাশ/নগদ নাম্বার)</label>
+                          <div className="flex h-[46px] items-center overflow-hidden rounded-xl border border-gray-300 bg-white focus-within:border-[#F85606]">
+                            <span className="flex h-full shrink-0 items-center border-r border-gray-200 bg-gray-50 px-2.5 text-[13px] font-semibold text-gray-700">
+                              🇧🇩 +880
+                            </span>
+                            <input
+                              value={senderNumber}
+                              onChange={(e) => setSenderNumber(e.target.value)}
+                              placeholder="01XXXXXXXXX"
+                              inputMode="tel"
+                              className="h-full w-full px-3.5 text-[14px] outline-none"
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[12px] font-bold text-gray-800">Transaction ID (TrxID) (ট্রানজেকশন আইডি)</label>
+                          <input
+                            value={trxId}
+                            onChange={(e) => setTrxId(e.target.value)}
+                            placeholder="e.g., 9H7K2L8M1P"
+                            className="h-[46px] w-full rounded-xl border border-gray-300 bg-white px-3.5 text-[14px] outline-none focus:border-[#F85606]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Price breakdown */}
                   <h2 className="mt-6 text-[15px] font-extrabold text-gray-900">Price Breakdown</h2>
                   <div className="mt-3 space-y-1.5 rounded-2xl border border-gray-200 p-4 text-[14px]">
@@ -835,7 +1081,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                       <span>{formatTaka(subtotal)}</span>
                     </p>
                     <p className="flex justify-between text-gray-700">
-                      <span>Delivery Fee ({district === "dhaka" ? "Dhaka City" : "Outside Dhaka"})</span>
+                      <span>Delivery Fee ({district})</span>
                       <span>{deliveryFee === 0 ? "FREE" : formatTaka(deliveryFee)}</span>
                     </p>
                     {voucherApplied && (
@@ -853,18 +1099,77 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                   {formError && (
                     <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] font-semibold text-red-700">{formError}</p>
                   )}
-                  <button
-                    onClick={placeOrder}
-                    className="mt-4 h-[48px] w-full rounded-full text-[15px] font-bold text-white"
-                    style={{ backgroundColor: ORANGE }}
-                  >
-                    Place Order — {formatTaka(grandTotal)}
-                  </button>
-                  <p className="mt-2 text-center text-[11px] text-gray-400">
-                    By placing this order you agree to Love Bazar&apos;s 7-day return policy.
-                  </p>
+                  <div className="sticky bottom-0 -mx-4 mt-4 border-t border-gray-100 bg-white px-4 py-3">
+                    <button
+                      onClick={placeOrder}
+                      className="h-[48px] w-full rounded-full text-[15px] font-bold text-white"
+                      style={{ backgroundColor: ORANGE }}
+                    >
+                      Place Order — {formatTaka(grandTotal)}
+                    </button>
+                    <p className="mt-2 text-center text-[11px] text-gray-400">
+                      By placing this order you agree to Love Bazar&apos;s 7-day return policy.
+                    </p>
+                  </div>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Track Order timeline modal */}
+        {trackOpen && order && (
+          <div className="fixed inset-0 z-[90] flex items-end justify-center bg-black/40" onClick={() => setTrackOpen(false)}>
+            <div className="w-[min(480px,100%)] rounded-t-2xl bg-white p-5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <p className="text-[15px] font-extrabold text-gray-900">📦 Track Order #{order.id}</p>
+                <button onClick={() => setTrackOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close tracking">
+                  ×
+                </button>
+              </div>
+              <p className="mt-1 text-[12px] text-gray-500">
+                {details.sellerName} · {isDhaka ? "2 - 3 days" : "3 - 5 days"} delivery
+              </p>
+              <div className="mt-5">
+                {[
+                  { label: "Order Placed", sub: "Your order is confirmed", done: true, current: false },
+                  { label: "Packed by Seller", sub: "Seller is packing your parcel", done: false, current: true },
+                  { label: "Shipped via Courier", sub: "On the way to you", done: false, current: false },
+                  { label: "Delivered", sub: "Parcel delivered to you", done: false, current: false },
+                ].map((step, i, arr) => (
+                  <div key={step.label} className="flex gap-3">
+                    <div className="flex flex-col items-center">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
+                        style={{ backgroundColor: step.done ? GREEN : step.current ? ORANGE : "#D1D5DB" }}
+                      >
+                        {step.done ? "✓" : i + 1}
+                      </span>
+                      {i < arr.length - 1 && (
+                        <span className="w-0.5 flex-1" style={{ backgroundColor: step.done ? GREEN : "#E5E7EB", minHeight: 28 }} />
+                      )}
+                    </div>
+                    <div className="pb-5">
+                      <p className={`text-[13px] font-bold ${step.done || step.current ? "text-gray-900" : "text-gray-400"}`}>
+                        {step.label}
+                        {step.current && (
+                          <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: ORANGE }}>
+                            In progress
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-[12px] text-gray-500">{step.sub}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <button
+                onClick={() => setTrackOpen(false)}
+                className="mt-2 h-[44px] w-full rounded-full text-[14px] font-bold text-white"
+                style={{ backgroundColor: ORANGE }}
+              >
+                Close
+              </button>
             </div>
           </div>
         )}

@@ -1,3 +1,5 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap");
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -10,6 +12,25 @@ html {
 }
 
 body {
+  font-family: "Inter", "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
+
+/* Micro-interactions: tactile press on every button, smooth card lift. */
+button {
+  transition: transform 0.12s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+button:active {
+  transform: scale(0.95);
+}
+
+article {
+  transition: box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+article:hover {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+}
+

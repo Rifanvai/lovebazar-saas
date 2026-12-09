@@ -34,6 +34,13 @@ export default function DarazCloneHomepage() {
   const [collected, setCollected] = useState(false);
   const [loginBar, setLoginBar] = useState(true);
   const [countdown, setCountdown] = useState(15 * 3600 + 21 * 60 + 43);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatMessages, setChatMessages] = useState<{ from: "me" | "seller" | "support"; text: string }[]>([
+    { from: "support", text: "Assalamu Alaikum! Welcome to Love Bazar Support. How can we help you today?" },
+    { from: "seller", text: "Hi! This is Gadget Zone BD. Ask us anything about our products." },
+  ]);
+  const [chatInput, setChatInput] = useState("");
+  const feedRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Rotating placeholder
@@ -76,6 +83,24 @@ export default function DarazCloneHomepage() {
     if (collected) return;
     setCollected(true);
     showToast("Vouchers collected! 15% OFF + Free Delivery applied.");
+  };
+
+  const isSearching = query.trim().length > 0;
+
+  const sendChat = () => {
+    const text = chatInput.trim();
+    if (!text) return;
+    setChatMessages((m) => [...m, { from: "me", text }]);
+    setChatInput("");
+    setTimeout(() => {
+      setChatMessages((m) => [...m, { from: "support", text: "Thanks for your message! Our support team will reply within a few minutes." }]);
+    }, 900);
+  };
+
+  const goToDeals = () => {
+    setTab("daily");
+    setQuery("");
+    feedRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
   const productCard = (p: Product) => (
@@ -146,8 +171,8 @@ export default function DarazCloneHomepage() {
 
   return (
     <div className="min-h-screen" style={{ backgroundColor: CANVAS }}>
-      {/* Desktop view toggle */}
-      <div className="fixed right-3 top-3 z-[60] hidden sm:block">
+      {/* Desktop view toggle — desktop only, never overlaps the mobile header */}
+      <div className="fixed right-3 top-3 z-[60] hidden lg:flex">
         <button
           onClick={() => setView(view === "mobile" ? "desktop" : "mobile")}
           className="rounded-full bg-white px-3 py-1.5 text-[12px] font-bold shadow-lg"
@@ -224,6 +249,9 @@ export default function DarazCloneHomepage() {
           ))}
         </div>
 
+        {/* ===== Sections D–H: hidden while searching (instant live search view) ===== */}
+        {!isSearching && (
+          <>
         {/* ===== Section D: New User Voucher Box ===== */}
         <section className="mx-[10px] my-2 rounded-[10px] bg-white p-[10px]" style={{ border: "1.5px solid #FF85A1" }}>
           <div className="flex items-center justify-between gap-2">
@@ -366,9 +394,23 @@ export default function DarazCloneHomepage() {
             ))}
           </div>
         </section>
+          </>
+        )}
+
+        {/* Search Results header — shown instantly at the top while typing */}
+        {isSearching && (
+          <div className="mx-[10px] mt-2 flex items-center justify-between rounded-[10px] bg-white p-3" style={{ border: "1px solid #EAEAEA" }}>
+            <p className="text-[14px] font-extrabold text-gray-900">
+              Search Results for “{query.trim()}”
+            </p>
+            <span className="rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ backgroundColor: ORANGE }}>
+              {filtered.length} found
+            </span>
+          </div>
+        )}
 
         {/* ===== Section I: Sticky Filter Tabs + Masonry Feed ===== */}
-        <div className="sticky top-[54px] z-40 flex gap-1 overflow-x-auto bg-white px-2 py-2 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div ref={feedRef} className="sticky top-[54px] z-40 flex gap-1 overflow-x-auto bg-white px-2 py-2 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -403,6 +445,73 @@ export default function DarazCloneHomepage() {
           </div>
         </main>
 
+        {/* ===== Become a Seller Banner (above footer) ===== */}
+        <section className="mx-[10px] mb-3 overflow-hidden rounded-[14px] p-5 text-white" style={{ background: "linear-gradient(120deg, #F85606 0%, #F51957 100%)" }}>
+          <p className="text-[17px] font-extrabold leading-snug">
+            আমাদের সাথে যোগ দিন — আপনার অনলাইন ব্যবসা শুরু করুন একদম ফ্রিতে!
+          </p>
+          <p className="mt-1 text-[12px] font-semibold text-white/90">
+            Join Love Bazar Seller Community • 0% Sales Commission
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ ২৫টি ফ্রি ক্রেডিট</span>
+            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ সরাসরি বিকাশ/নগদ পেমেন্ট</span>
+            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ নিজস্ব শপ লিংক</span>
+          </div>
+          <Link
+            href="/account"
+            className="mt-4 inline-block rounded-full bg-white px-5 py-2.5 text-[13px] font-extrabold"
+            style={{ color: ORANGE }}
+          >
+            ফ্রি দোকান খুলুন (Join Now) →
+          </Link>
+        </section>
+
+        {/* ===== Enterprise Trust Footer ===== */}
+        <footer className="bg-white pb-[75px] pt-5" style={{ borderTop: "1px solid #EAEAEA" }}>
+          <div className="px-4">
+            <p className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg text-[13px] font-extrabold text-white" style={{ backgroundColor: ORANGE }}>
+                LB
+              </span>
+              Love Bazar
+            </p>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+              বাংলাদেশের বিশ্বস্ত মাল্টি-ভেন্ডর অনলাইন মার্কেটপ্লেস
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-4">
+              <div>
+                <p className="text-[13px] font-extrabold text-gray-900">Customer Care</p>
+                <ul className="mt-2 space-y-1.5 text-[12px] text-gray-600">
+                  <li><Link href="/account" className="hover:text-[#F85606]">Track My Order</Link></li>
+                  <li><span>7-Day Easy Return</span></li>
+                  <li><span>Open Box Delivery Policy</span></li>
+                  <li><span>Help Center</span></li>
+                </ul>
+              </div>
+              <div>
+                <p className="text-[13px] font-extrabold text-gray-900">Earn With Love Bazar</p>
+                <ul className="mt-2 space-y-1.5 text-[12px] text-gray-600">
+                  <li><Link href="/account" className="hover:text-[#F85606]">Become a Seller (0% Commission)</Link></li>
+                  <li><span>Reseller Program</span></li>
+                  <li><span>Seller Guidelines</span></li>
+                </ul>
+              </div>
+            </div>
+            <p className="mt-4 text-[12px] font-bold text-gray-700">We accept</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {["bKash", "Nagad", "Rocket", "Cash on Delivery", "Visa / Mastercard"].map((pay) => (
+                <span key={pay} className="rounded-full border border-gray-200 bg-gray-50 px-3 py-1.5 text-[11px] font-bold text-gray-700">
+                  {pay}
+                </span>
+              ))}
+            </div>
+          </div>
+          <p className="mt-5 border-t border-gray-100 px-4 pt-3 text-center text-[11px] text-gray-400">
+            © 2026 Love Bazar Bangladesh. All Rights Reserved.
+          </p>
+        </footer>
+
         {/* ===== Section J: Floating Login Bar ===== */}
         {loginBar && (
           <div className="fixed bottom-[56px] left-1/2 z-45 flex w-[min(460px,calc(100%-16px))] -translate-x-1/2 items-center justify-between gap-2 rounded-full px-3 py-2" style={{ backgroundColor: "rgba(28,28,28,0.94)" }}>
@@ -427,11 +536,11 @@ export default function DarazCloneHomepage() {
           <a href="/" className="flex flex-col items-center text-[10px] font-bold" style={{ color: ORANGE }}>
             <span className="text-lg leading-none">🏠</span>Home
           </a>
-          <a href="/account" className="flex flex-col items-center text-[10px] text-gray-500">
+          <button onClick={() => setChatOpen(true)} className="flex flex-col items-center text-[10px] text-gray-500">
             <span className="text-lg leading-none">💬</span>Messages
-          </a>
+          </button>
           <button
-            onClick={() => showToast("Today's top deal — 12.12 Grand Year End Sale is live!")}
+            onClick={goToDeals}
             className="relative -mt-6 h-12 w-12 overflow-hidden rounded-xl border-2 border-white shadow-lg"
             aria-label="Today's deal"
           >
@@ -490,6 +599,60 @@ export default function DarazCloneHomepage() {
                   </button>
                 </>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* ===== Chat Drawer (Messages) ===== */}
+        {chatOpen && (
+          <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/40" onClick={() => setChatOpen(false)}>
+            <div
+              className="flex h-[70vh] w-[min(480px,100%)] flex-col rounded-t-2xl bg-white"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
+                <p className="text-[15px] font-extrabold text-gray-900">💬 Messages — Seller & Support Chat</p>
+                <button onClick={() => setChatOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close chat">
+                  ×
+                </button>
+              </div>
+              <div className="flex-1 space-y-2 overflow-y-auto bg-gray-50 px-4 py-3">
+                {chatMessages.map((m, i) => (
+                  <div key={i} className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
+                        m.from === "me" ? "rounded-br-sm bg-[#F85606] text-white" : "rounded-bl-sm bg-white text-gray-800 shadow-sm"
+                      }`}
+                    >
+                      {m.from !== "me" && (
+                        <p className="mb-0.5 text-[10px] font-bold" style={{ color: m.from === "seller" ? ORANGE : GREEN }}>
+                          {m.from === "seller" ? "Gadget Zone BD (Seller)" : "Love Bazar Support"}
+                        </p>
+                      )}
+                      {m.text}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center gap-2 border-t border-gray-100 p-3">
+                <input
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") sendChat();
+                  }}
+                  placeholder="Type your message..."
+                  className="h-[44px] flex-1 rounded-full border border-gray-300 px-4 text-[13px] outline-none focus:border-[#F85606]"
+                />
+                <button
+                  onClick={sendChat}
+                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full text-[16px] text-white"
+                  style={{ backgroundColor: ORANGE }}
+                  aria-label="Send message"
+                >
+                  ➤
+                </button>
+              </div>
             </div>
           </div>
         )}

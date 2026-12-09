@@ -761,17 +761,66 @@ export default function AccountPage() {
               <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-[13px] font-semibold text-red-700">{trackError}</p>
             )}
             {trackResult && (
-              <div className="mt-4 rounded-xl border border-green-200 bg-green-50 p-4">
-                <p className="text-[14px] font-bold text-gray-900">
-                  Order LB-{trackResult.order_number} — <span style={{ color: "#008B74" }}>{trackResult.status}</span>
-                </p>
-                <p className="mt-1 text-[13px] text-gray-700">{trackResult.product_title}</p>
-                <p className="mt-1 text-[13px] text-gray-600">
-                  Qty {trackResult.quantity} · Total ৳{trackResult.total.toLocaleString("en-US")}
-                </p>
-                <p className="mt-1 text-[12px] text-gray-400">
-                  Placed {new Date(trackResult.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
-                </p>
+              <div className="mt-4">
+                <div className="rounded-xl border border-green-200 bg-green-50 p-4">
+                  <p className="text-[14px] font-bold text-gray-900">
+                    Order LB-{trackResult.order_number} — <span style={{ color: "#008B74" }}>{trackResult.status}</span>
+                  </p>
+                  <p className="mt-1 text-[13px] text-gray-700">{trackResult.product_title}</p>
+                  <p className="mt-1 text-[13px] text-gray-600">
+                    Qty {trackResult.quantity} · Total ৳{trackResult.total.toLocaleString("en-US")}
+                  </p>
+                  <p className="mt-1 text-[12px] text-gray-400">
+                    Placed {new Date(trackResult.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+                  </p>
+                </div>
+                {/* 4-step delivery timeline */}
+                <div className="mt-4">
+                  {(() => {
+                    const status = (trackResult.status || "pending").toLowerCase();
+                    const stepIdx =
+                      status === "delivered" ? 4
+                      : status === "shipped" ? 3
+                      : status === "confirmed" ? 2
+                      : 1;
+                    const steps = [
+                      { label: "Order Placed", sub: "Your order is confirmed" },
+                      { label: "Packed by Seller", sub: "Seller is packing your parcel" },
+                      { label: "Shipped via Courier", sub: "On the way to you" },
+                      { label: "Delivered", sub: "Parcel delivered to you" },
+                    ];
+                    return steps.map((step, i) => {
+                      const done = i < stepIdx;
+                      const current = i === stepIdx && stepIdx < 4;
+                      return (
+                        <div key={step.label} className="flex gap-3">
+                          <div className="flex flex-col items-center">
+                            <span
+                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
+                              style={{ backgroundColor: done ? "#008B74" : current ? "#F85606" : "#D1D5DB" }}
+                            >
+                              {done ? "✓" : i + 1}
+                            </span>
+                            {i < steps.length - 1 && (
+                              <span className="w-0.5 flex-1" style={{ backgroundColor: done ? "#008B74" : "#E5E7EB", minHeight: 26 }} />
+                            )}
+                          </div>
+                          <div className="pb-4">
+                            <p className={`text-[13px] font-bold ${done || current ? "text-gray-900" : "text-gray-400"}`}>
+                              {step.label}
+                              {current && (
+                                <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: "#F85606" }}>
+                                  In progress
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-[12px] text-gray-500">{step.sub}</p>
+                          </div>
+                        </div>
+                      );
+                    });
+                  })()}
+                </div>
               </div>
             )}
           </div>
