@@ -793,6 +793,61 @@ export default function ProductLandingPage() {
           </section>
         )}
 
+        {/* Highlights */}
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Highlights</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-gray-700">
+            <li>100% genuine product — quality checked before dispatch.</li>
+            <li>Fast delivery across Bangladesh with cash on delivery.</li>
+            <li>Easy 7-day return if the product has any defect.</li>
+            <li>Best price guaranteed — save {product.offer_price ? Math.round((1 - product.offer_price / product.regular_price) * 100) : 0}% today.</li>
+          </ul>
+        </section>
+
+        {/* Specifications */}
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Specifications</h2>
+          <table className="mt-2 w-full text-sm">
+            <tbody>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
+                <td className="py-2 text-gray-800">{product.title}</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Price</td>
+                <td className="py-2 text-gray-800">
+                  ৳{product.offer_price ?? product.regular_price}
+                  {product.offer_price && <span className="ml-2 text-gray-400 line-through">৳{product.regular_price}</span>}
+                </td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Stock</td>
+                <td className="py-2 text-gray-800">{inStock ? `${product.stock_quantity} in stock` : "Out of stock"}</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Inside Dhaka</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_inside_dhaka} · 24–48 hours</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Outside Dhaka</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_outside_dhaka} · 48–72 hours</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Payment</td>
+                <td className="py-2 text-gray-800">Cash on Delivery (COD)</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Return</td>
+                <td className="py-2 text-gray-800">7-day easy return</td>
+              </tr>
+              <tr>
+                <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
+                <td className="py-2 text-gray-800">7-day replacement warranty</td>
+              </tr>
+            </tbody>
+          </table>
+        </section>
+
         {product.review_images && product.review_images.filter(Boolean).length > 0 && (
           <section className="mt-6">
             <h2 className="text-lg font-extrabold">What Customers Say</h2>
