@@ -1,630 +1,930 @@
 "use client";
 
 /**
- * Love Bazar SaaS — Part 5: Vendor Order Manager
+ * Love Bazar Seller Dashboard — Orders page.
  * Route: app/dashboard/orders/page.tsx
  *
- * The logged-in vendor is the Supabase Auth user (auth.uid() = vendors.id).
- * Lists ONLY that vendor's orders (RLS), with the product title joined.
+ * Data comes from the shared DashboardProvider (see _lib/data.tsx) —
+ * real orders only, never seeded or invented. Test orders created with
+ * "Test New Order" show with a TEST badge and never count in the tab
+ * totals (counts use d.realOrders).
  *
- *  - Filter tabs: All / Locked (New) / Unlocked (Confirmed) / Shipped /
- *    Delivered / Cancelled, each with a count badge.
- *  - Fraud Checker badge from orders.customer_success_rate, shown BEFORE
- *    the vendor unlocks (green >= 70, amber 50–69, red < 50; neutral
- *    "Not checked yet" when null — a rate is never invented).
- *  - Locked orders: phone masked (01712-***890), address blurred, and a
- *    prominent "Unlock Order (1 Credit)" button that calls the
- *    RPC unlock_vendor_order(). Balance < 1 shows the insufficient
- *    credits popup with a direct Recharge Credits button.
- *  - Unlocked orders: full name, clickable tel: phone, full address,
- *    "1-Click Copy for Courier" (Name / Phone / Address / COD Amount)
- *    and a status dropdown (Confirmed / Shipped / Delivered / Cancelled).
+ *  - Filter tabs: All / Locked-New / Pending / Confirmed / Shipped /
+ *    Delivered / Cancelled / Returned, each with a count. The initial
+ *    filter is read from ?filter= (the bell notification links here
+ *    with ?filter=locked).
+ *  - Locked orders: masked phone, blurred address, pulsing Unlock
+ *    button (1 Credit / ৳5). Insufficient credits is handled by the
+ *    provider (toast + recharge modal).
+ *  - Test orders: no unlock button — a note says no credit is needed;
+ *    their (simulated) details are shown, since the vendor generated
+ *    them themself.
+ *  - Unlocked orders: full phone + Call, full address, tracking line
+ *    when shipped, "1-Click Copy for Courier" (Name / Phone / Address /
+ *    COD amount incl. delivery), status dropdown, Courier / Print
+ *    Invoice / In-App Chat actions.
+ *  - Courier modal: the vendor picks a courier and pastes the REAL
+ *    tracking ID from the courier's own app. A tracking ID is never
+ *    generated or invented — shipping without one is done via the
+ *    status dropdown instead.
+ *  - Every card expands to an order timeline (Placed → Confirmed →
+ *    Shipped → Delivered) plus payment / delivery / tracking details.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { createBrowserClient } from "@supabase/ssr";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Copy,
+  Crown,
+  FlaskConical,
+  Lock,
+  MapPin,
+  MessageCircle,
+  Package,
+  Phone,
+  Printer,
+  Send,
+  Truck,
+  Unlock,
+  Wallet,
+  X,
+} from "lucide-react";
+import { maskPhone, useDashboard, type DashboardContextValue } from "../_lib/data";
+import {
+  COURIERS,
+  CREDIT_PRICE_BDT,
+  UNLOCK_COST_CREDITS,
+  type OrderRow,
+  type OrderStatus,
+} from "../_lib/types";
+import { formatBdt, formatDate, timeAgo } from "../_lib/helpers";
+import {
+  BtnOutline,
+  BtnPrimary,
+  Card,
+  EmptyState,
+  Field,
+  FraudBadge,
+  Modal,
+  PageHeader,
+  StatusPill,
+  inputCls,
+} from "../_lib/ui";
+import { cn } from "../../../lib/utils/cn";
 
 /* ------------------------------------------------------------------ */
-/* Config                                                              */
+/* Tabs & constants                                                    */
 /* ------------------------------------------------------------------ */
-
-// Unlocking one order costs 1 credit (NEW MODEL: 1 credit = ৳5, decided 2026-12-10).
-const UNLOCK_COST = 1;
-
-let supabaseClient: SupabaseClient | null = null;
-
-/** Lazy browser Supabase client (anon key).
- * Cookie-based (@supabase/ssr) — the session is shared with the
- * middleware, so the /dashboard guard sees a logged-in vendor.
- * (The plain supabase-js client keeps its session in localStorage,
- * which the middleware cannot read.) */
-function getSupabase(): SupabaseClient {
-  if (supabaseClient) return supabaseClient;
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-  if (!url || !key) {
-    throw new Error(
-      "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
-    );
-  }
-  supabaseClient = createBrowserClient(url, key);
-  return supabaseClient;
-}
-
-/* ------------------------------------------------------------------ */
-/* Types                                                               */
-/* ------------------------------------------------------------------ */
-
-type OrderRow = {
-  id: string;
-  order_number: number;
-  vendor_id: string;
-  product_id: string;
-  quantity: number;
-  customer_name: string;
-  customer_phone: string;
-  customer_address: string;
-  delivery_zone: string;
-  delivery_charge: number;
-  total_amount: number;
-  payment_method: string;
-  customer_success_rate: number | null;
-  order_status: string;
-  is_unlocked: boolean;
-  courier_tracking_id: string | null;
-  created_at: string;
-  products: { title: string } | null;
-};
 
 type TabId =
   | "all"
   | "locked"
-  | "unlocked"
+  | "pending"
+  | "confirmed"
   | "shipped"
   | "delivered"
-  | "cancelled";
+  | "cancelled"
+  | "returned";
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: "all", label: "All Orders" },
-  { id: "locked", label: "Locked (New)" },
-  { id: "unlocked", label: "Unlocked (Confirmed)" },
+  { id: "all", label: "All" },
+  { id: "locked", label: "Locked-New" },
+  { id: "pending", label: "Pending" },
+  { id: "confirmed", label: "Confirmed" },
   { id: "shipped", label: "Shipped" },
   { id: "delivered", label: "Delivered" },
   { id: "cancelled", label: "Cancelled" },
+  { id: "returned", label: "Returned" },
 ];
 
-const STATUS_OPTIONS = ["confirmed", "shipped", "delivered", "cancelled"];
+const TAB_IDS: TabId[] = TABS.map((t) => t.id);
 
-const STATUS_LABELS: Record<string, string> = {
+function isTabId(v: string | null): v is TabId {
+  return v !== null && (TAB_IDS as string[]).includes(v);
+}
+
+const STATUS_OPTIONS: OrderStatus[] = [
+  "pending",
+  "confirmed",
+  "shipped",
+  "delivered",
+  "cancelled",
+  "returned",
+];
+
+const STATUS_LABELS: Record<OrderStatus, string> = {
   pending: "Pending",
   confirmed: "Confirmed",
   shipped: "Shipped",
   delivered: "Delivered",
   cancelled: "Cancelled",
+  returned: "Returned",
+};
+
+const QUICK_REPLIES = [
+  "Your order is confirmed! We will ship it today.",
+  "Your parcel is on the way. Tracking will be shared soon.",
+  "Thank you for shopping with us!",
+];
+
+const TIMELINE_STEPS = ["Placed", "Confirmed", "Shipped", "Delivered"] as const;
+
+const EMPTY_COPY: Record<TabId, { title: string; body: string }> = {
+  all: {
+    title: "No orders yet",
+    body: "New orders from your store will appear here as soon as a customer places one. Share your store link to get your first order.",
+  },
+  locked: {
+    title: "No locked orders",
+    body: "Locked orders are brand-new orders waiting for you to unlock them. When a customer orders, it will wait here first.",
+  },
+  pending: {
+    title: "No pending orders",
+    body: "No orders are waiting for confirmation right now.",
+  },
+  confirmed: {
+    title: "No confirmed orders",
+    body: "Confirmed orders will show up here after you unlock them.",
+  },
+  shipped: {
+    title: "Nothing shipped yet",
+    body: "Orders you send to a courier will appear here with their tracking ID.",
+  },
+  delivered: {
+    title: "No delivered orders yet",
+    body: "Delivered orders will appear here once couriers complete delivery.",
+  },
+  cancelled: {
+    title: "No cancelled orders",
+    body: "Good news — no orders have been cancelled.",
+  },
+  returned: {
+    title: "No returned orders",
+    body: "Good news — no orders have been returned.",
+  },
 };
 
 /* ------------------------------------------------------------------ */
-/* Helpers                                                             */
+/* Small helpers                                                       */
 /* ------------------------------------------------------------------ */
 
-function formatTaka(n: number): string {
-  return `৳${Number(n ?? 0).toLocaleString("en-IN")}`;
-}
-
-function formatDateTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString("en-GB", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  });
-}
-
-/** Mask a phone as 01712-***890 (first 5 digits, "***", last 3 digits). */
-function maskPhone(phone: string): string {
-  const digits = (phone ?? "").replace(/\D/g, "");
-  if (digits.length < 8) return "***********";
-  return `${digits.slice(0, 5)}-***${digits.slice(-3)}`;
-}
-
-/** Fraud badge for a delivery success rate (null = not checked yet). */
-function fraudBadge(rate: number | null): {
-  label: string;
-  className: string;
-} {
-  if (rate === null || rate === undefined) {
-    return {
-      label: "Not checked yet",
-      className: "bg-slate-100 text-slate-600",
-    };
-  }
-  if (rate >= 70) {
-    return {
-      label: `${rate}% Success Rate`,
-      className: "bg-green-100 text-green-700",
-    };
-  }
-  if (rate >= 50) {
-    return {
-      label: `${rate}% Medium Risk`,
-      className: "bg-amber-100 text-amber-700",
-    };
-  }
-  return {
-    label: `${rate}% High Return Risk`,
-    className: "bg-red-100 text-red-700",
-  };
-}
-
-function statusPillClass(status: string): string {
-  switch (status) {
-    case "delivered":
-      return "bg-green-100 text-green-700";
-    case "shipped":
-      return "bg-blue-100 text-blue-700";
-    case "confirmed":
-      return "bg-emerald-100 text-emerald-700";
-    case "cancelled":
-      return "bg-red-100 text-red-700";
+function matchesTab(o: OrderRow, tab: TabId): boolean {
+  switch (tab) {
+    case "all":
+      return true;
+    case "locked":
+      return !o.is_unlocked;
     default:
-      return "bg-amber-100 text-amber-700";
+      return o.order_status === tab;
+  }
+}
+
+/** "Rana Mahmud" -> "Rana M." — locked cards never show the full name. */
+function shortName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? "Customer";
+  const lastInitial = parts[parts.length - 1][0] ?? "";
+  return `${parts[0]} ${lastInitial.toUpperCase()}.`;
+}
+
+function statusStepIndex(status: OrderStatus): number {
+  switch (status) {
+    case "pending":
+      return 0;
+    case "confirmed":
+      return 1;
+    case "shipped":
+      return 2;
+    case "delivered":
+      return 3;
+    default:
+      return 0; // cancelled / returned — handled separately
   }
 }
 
 /* ------------------------------------------------------------------ */
-/* Page                                                                */
+/* Order details (expanded timeline + payment/delivery/tracking)       */
 /* ------------------------------------------------------------------ */
 
-export default function VendorOrdersPage() {
-  const [vendorId, setVendorId] = useState<string | null>(null);
-  const [creditBalance, setCreditBalance] = useState<number>(0);
-  const [orders, setOrders] = useState<OrderRow[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<TabId>("all");
+function OrderDetails({ order }: { order: OrderRow }) {
+  const idx = statusStepIndex(order.order_status);
+  const closed = order.order_status === "cancelled" || order.order_status === "returned";
+  return (
+    <div
+      className="mt-3 rounded-xl bg-gray-50 p-3 sm:p-4"
+      style={{ border: "1px solid #EAEAEA" }}
+    >
+      <p className="text-[12px] font-extrabold text-gray-700">Order Timeline</p>
+      {closed ? (
+        <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-[12px] font-bold text-red-600">
+          This order was {order.order_status}. Placed on {formatDate(order.created_at)}.
+        </p>
+      ) : (
+        <div className="relative mt-4">
+          <div
+            className="absolute left-[12.5%] right-[12.5%] top-3 h-0.5 bg-gray-200"
+            aria-hidden="true"
+          />
+          <ol className="relative grid grid-cols-4">
+            {TIMELINE_STEPS.map((label, i) => {
+              const done = i <= idx;
+              return (
+                <li key={label} className="flex flex-col items-center text-center">
+                  <span
+                    className={cn(
+                      "flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-extrabold",
+                      done ? "bg-[#008B74] text-white" : "bg-gray-200 text-gray-500"
+                    )}
+                  >
+                    {done ? <Check size={13} /> : i + 1}
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-1.5 text-[10px] font-bold leading-tight",
+                      done ? "text-gray-800" : "text-gray-400"
+                    )}
+                  >
+                    {label}
+                  </span>
+                  {i === 0 && (
+                    <span className="mt-0.5 text-[10px] text-gray-400">
+                      {formatDate(order.created_at)}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
 
+      <dl className="mt-4 space-y-1.5 border-t border-gray-200 pt-3 text-[12px]">
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">Order ID</dt>
+          <dd className="font-bold text-gray-800">#LB-{order.order_number}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">Payment</dt>
+          <dd className="font-bold text-gray-800">
+            {order.payment_method}
+            {order.trx_id ? ` • TrxID: ${order.trx_id}` : ""}
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">Delivery</dt>
+          <dd className="font-bold text-gray-800">
+            {order.delivery_zone} • {formatBdt(order.delivery_charge)}
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">COD to collect</dt>
+          <dd className="font-extrabold text-[#F85606]">
+            {formatBdt(order.total_amount + order.delivery_charge)}
+          </dd>
+        </div>
+        {order.courier_tracking_id && (
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-gray-500">Courier</dt>
+            <dd className="font-bold text-gray-800">
+              {order.courier_name ?? "Courier"} • {order.courier_tracking_id}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Order card                                                          */
+/* ------------------------------------------------------------------ */
+
+type OrderCardProps = {
+  order: OrderRow;
+  vip: boolean;
+  d: DashboardContextValue;
+  expanded: boolean;
+  onToggleExpand: () => void;
+  unlocking: boolean;
+  onUnlock: (o: OrderRow) => void;
+  onOpenCourier: (o: OrderRow) => void;
+  onCopyForCourier: (o: OrderRow) => void;
+  onStatusChange: (o: OrderRow, s: OrderStatus) => void;
+};
+
+function OrderCard({
+  order: o,
+  vip,
+  d,
+  expanded,
+  onToggleExpand,
+  unlocking,
+  onUnlock,
+  onOpenCourier,
+  onCopyForCourier,
+  onStatusChange,
+}: OrderCardProps) {
+  // Test orders are simulations the vendor generated themself — their
+  // details are shown without spending a credit. Real orders stay
+  // locked until unlocked.
+  const locked = !o.is_unlocked && !o.is_test;
+  const revealed = o.is_unlocked || o.is_test;
+  const trackingId = o.courier_tracking_id;
+  const courierCopied = d.copiedKey === `courier-${o.id}`;
+  const trackingCopied = d.copiedKey === `track-${o.id}`;
+
+  return (
+    <Card className="p-4 transition hover:shadow-md sm:p-5">
+      {/* Header: order no, badges, status, date */}
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
+            <span>#LB-{o.order_number}</span>
+            {o.is_test && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-extrabold text-violet-700">
+                <FlaskConical size={11} /> TEST
+              </span>
+            )}
+            {vip && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
+                <Crown size={11} /> VIP
+              </span>
+            )}
+          </p>
+          <p className="mt-1 flex items-center gap-1 text-[11px] text-gray-400">
+            <Clock size={11} /> {formatDate(o.created_at)} • {timeAgo(o.minutes_ago)}
+          </p>
+        </div>
+        <StatusPill status={o.order_status} />
+      </div>
+
+      {/* Product */}
+      <div className="mt-3 flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={o.product_img}
+          alt={o.product_title}
+          className="h-14 w-14 shrink-0 rounded-lg object-cover"
+        />
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[13px] font-bold text-gray-900">{o.product_title}</p>
+          <p className="mt-0.5 text-[12px] text-gray-500">
+            {o.variant} • Qty {o.quantity}
+          </p>
+          <p className="mt-0.5 text-[14px] font-extrabold text-[#F85606]">
+            {formatBdt(o.total_amount)}
+          </p>
+        </div>
+      </div>
+
+      {/* Meta chips: zone, payment, fraud */}
+      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+        <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] font-semibold text-gray-600">
+          {o.delivery_zone} • {formatBdt(o.delivery_charge)}
+        </span>
+        <span className="rounded-full bg-gray-100 px-2 py-1 text-[11px] font-semibold text-gray-600">
+          {o.payment_method === "COD"
+            ? "COD"
+            : `${o.payment_method}${o.trx_id ? ` • TrxID: ${o.trx_id}` : ""}`}
+        </span>
+        <FraudBadge rate={o.customer_success_rate} />
+      </div>
+
+      {/* ---- LOCKED ---- */}
+      {locked && (
+        <div
+          className="mt-3 rounded-xl bg-gray-50 p-3"
+          style={{ border: "1px dashed #D1D5DB" }}
+        >
+          <p className="flex items-center gap-1.5 text-[13px] font-bold text-gray-700">
+            <Lock size={13} className="shrink-0 text-gray-400" />
+            {shortName(o.customer_name)} • {maskPhone(o.customer_phone)}
+          </p>
+          <p className="mt-1.5 flex items-start gap-1.5 text-[12px] text-gray-500">
+            <MapPin size={13} className="mt-0.5 shrink-0 text-gray-400" />
+            <span className="select-none blur-sm" aria-hidden="true">
+              {o.customer_address}
+            </span>
+          </p>
+          <p className="mt-1 text-[11px] font-semibold text-gray-400">
+            Address locked — unlock to view
+          </p>
+          <BtnPrimary
+            onClick={() => onUnlock(o)}
+            disabled={unlocking}
+            className="mt-3 w-full animate-pulse py-3"
+          >
+            <Unlock size={15} />
+            {unlocking
+              ? "Unlocking…"
+              : `Tap to Unlock • ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)})`}
+          </BtnPrimary>
+          <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
+            Check the delivery success rate above first — only spend credits on orders
+            that look real.
+          </p>
+        </div>
+      )}
+
+      {/* ---- UNLOCKED / TEST ---- */}
+      {revealed && (
+        <div
+          className="mt-3 rounded-xl bg-emerald-50 p-3"
+          style={{ border: "1px solid #A7F3D0" }}
+        >
+          {o.is_test && (
+            <p className="mb-2 flex items-center gap-1.5 rounded-lg bg-violet-100 px-2.5 py-1.5 text-[11px] font-bold text-violet-700">
+              <FlaskConical size={13} className="shrink-0" />
+              Test order — no credit needed. This is a simulation, not a real sale.
+            </p>
+          )}
+          <p className="text-[13px] font-bold text-gray-900">{o.customer_name}</p>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-gray-700">
+            <Phone size={13} className="shrink-0 text-gray-400" />
+            <span className="font-semibold">{o.customer_phone}</span>
+            <a
+              href={`tel:${o.customer_phone.replace(/\D/g, "")}`}
+              className="rounded-full bg-[#008B74] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#007362]"
+            >
+              Call
+            </a>
+          </p>
+          <p className="mt-1 flex items-start gap-1.5 text-[12px] leading-relaxed text-gray-600">
+            <MapPin size={13} className="mt-0.5 shrink-0 text-gray-400" />
+            {o.customer_address}
+          </p>
+          {trackingId && (
+            <p
+              className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-white px-2.5 py-2 text-[12px] font-bold text-gray-700"
+              style={{ border: "1px solid #EAEAEA" }}
+            >
+              <Truck size={13} className="shrink-0 text-[#F85606]" />
+              <span>
+                {o.courier_name ?? "Courier"} • Tracking: {trackingId}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  void d.handleCopy(`track-${o.id}`, trackingId, "Tracking ID copied!")
+                }
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full bg-gray-100 px-2 py-1 text-[10px] font-extrabold text-gray-600 transition hover:bg-gray-200"
+              >
+                {trackingCopied ? <Check size={11} /> : <Copy size={11} />}
+                {trackingCopied ? "Copied" : "Copy"}
+              </button>
+            </p>
+          )}
+
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <BtnPrimary onClick={() => onOpenCourier(o)} className="py-2.5 text-[12px]">
+              <Truck size={14} /> Courier
+            </BtnPrimary>
+            <BtnOutline onClick={() => d.printInvoice(o)} className="py-2.5 text-[12px]">
+              <Printer size={14} /> Print Invoice
+            </BtnOutline>
+            <BtnOutline onClick={() => d.chat.open(o)} className="py-2.5 text-[12px]">
+              <MessageCircle size={14} /> In-App Chat
+            </BtnOutline>
+            <div className="relative">
+              <select
+                value={o.order_status}
+                onChange={(e) => onStatusChange(o, e.target.value as OrderStatus)}
+                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
+                aria-label="Update order status"
+              >
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={14}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onCopyForCourier(o)}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-full bg-gray-900 py-2.5 text-[12px] font-bold text-white transition hover:bg-gray-800 active:scale-[0.98]"
+          >
+            {courierCopied ? <Check size={14} /> : <Copy size={14} />}
+            {courierCopied ? "Copied!" : "1-Click Copy for Courier"}
+          </button>
+        </div>
+      )}
+
+      {/* Details toggle + expanded timeline */}
+      <button
+        type="button"
+        onClick={onToggleExpand}
+        aria-expanded={expanded}
+        className="mt-3 flex w-full items-center justify-center gap-1 rounded-full bg-gray-50 py-2 text-[12px] font-bold text-gray-600 transition hover:bg-gray-100"
+      >
+        {expanded ? "Hide Order Details" : "Order Details"}
+        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+      </button>
+      {expanded && <OrderDetails order={o} />}
+    </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Page content (inside <Suspense> — uses useSearchParams)             */
+/* ------------------------------------------------------------------ */
+
+function OrdersContent() {
+  const d = useDashboard();
+  const router = useRouter();
+  const searchParams = useSearchParams();
+
+  const [activeTab, setActiveTab] = useState<TabId>(() => {
+    const f = searchParams.get("filter");
+    return isTabId(f) ? f : "all";
+  });
   const [unlockingId, setUnlockingId] = useState<string | null>(null);
-  const [unlockError, setUnlockError] = useState<string | null>(null);
-  const [showInsufficient, setShowInsufficient] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [statusSavingId, setStatusSavingId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [trackingId, setTrackingId] = useState("");
+  const chatScrollRef = useRef<HTMLDivElement>(null);
 
-  /** Load the vendor's credit balance + all of their orders. */
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const supabase = getSupabase();
-      const { data: auth } = await supabase.auth.getUser();
-      const uid = auth.user?.id ?? null;
-      if (!uid) {
-        setError("Please sign in to view your orders.");
-        setLoading(false);
-        return;
-      }
-      setVendorId(uid);
-
-      const { data: vendor, error: vErr } = await supabase
-        .from("vendors")
-        .select("credit_balance")
-        .eq("id", uid)
-        .single();
-      if (vErr) throw vErr;
-      setCreditBalance(vendor?.credit_balance ?? 0);
-
-      const { data: rows, error: oErr } = await supabase
-        .from("orders")
-        .select("*, products(title)")
-        .eq("vendor_id", uid)
-        .order("created_at", { ascending: false });
-      if (oErr) throw oErr;
-      setOrders((rows ?? []) as OrderRow[]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load orders.");
-    } finally {
-      setLoading(false);
+  /* ---- Repeat buyers = VIP (real data: a phone with 2+ real orders) ---- */
+  const repeatPhones = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const o of d.realOrders) {
+      counts.set(o.customer_phone, (counts.get(o.customer_phone) ?? 0) + 1);
     }
-  }, []);
+    return new Set(
+      [...counts.entries()].filter(([, n]) => n > 1).map(([phone]) => phone)
+    );
+  }, [d.realOrders]);
 
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  /* ---- Tab counts + filtering ------------------------------------ */
+  /* ---- Counts use real orders only (test orders never inflate them) ---- */
   const counts = useMemo(() => {
     const c: Record<TabId, number> = {
-      all: orders.length,
+      all: 0,
       locked: 0,
-      unlocked: 0,
+      pending: 0,
+      confirmed: 0,
       shipped: 0,
       delivered: 0,
       cancelled: 0,
+      returned: 0,
     };
-    for (const o of orders) {
+    for (const o of d.realOrders) {
+      c.all += 1;
       if (!o.is_unlocked) c.locked += 1;
-      if (o.is_unlocked) c.unlocked += 1;
+      if (o.order_status === "pending") c.pending += 1;
+      if (o.order_status === "confirmed") c.confirmed += 1;
       if (o.order_status === "shipped") c.shipped += 1;
       if (o.order_status === "delivered") c.delivered += 1;
       if (o.order_status === "cancelled") c.cancelled += 1;
+      if (o.order_status === "returned") c.returned += 1;
     }
     return c;
-  }, [orders]);
+  }, [d.realOrders]);
 
-  const visibleOrders = useMemo(() => {
-    switch (activeTab) {
-      case "locked":
-        return orders.filter((o) => !o.is_unlocked);
-      case "unlocked":
-        return orders.filter((o) => o.is_unlocked);
-      case "shipped":
-        return orders.filter((o) => o.order_status === "shipped");
-      case "delivered":
-        return orders.filter((o) => o.order_status === "delivered");
-      case "cancelled":
-        return orders.filter((o) => o.order_status === "cancelled");
-      default:
-        return orders;
-    }
-  }, [orders, activeTab]);
+  /* ---- Visible list includes test orders (with TEST badge) ---- */
+  const visibleOrders = useMemo(
+    () => d.orders.filter((o) => matchesTab(o, activeTab)),
+    [d.orders, activeTab]
+  );
 
-  /* ---- Unlock (1 credit) ----------------------------------------- */
+  /* ---- Chat auto-scroll to the newest message ---- */
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [d.chat.msgs, d.chat.order]);
+
+  function changeTab(tab: TabId) {
+    setActiveTab(tab);
+    router.replace(`/dashboard/orders?filter=${tab}`, { scroll: false });
+  }
+
   async function handleUnlock(order: OrderRow) {
-    if (!vendorId) return;
-    setUnlockError(null);
-
-    // Client-side balance gate: never call the RPC without 1 credit.
-    if (creditBalance < UNLOCK_COST) {
-      setShowInsufficient(true);
-      return;
-    }
-
     setUnlockingId(order.id);
     try {
-      const supabase = getSupabase();
-      const { data, error } = await supabase.rpc("unlock_vendor_order", {
-        p_order_id: order.id,
-        p_vendor_id: vendorId,
-      });
-      if (error) throw new Error(error.message);
-
-      // RPC returns { new_balance, ... } — refresh from it, then reload.
-      const newBalance =
-        (data as { new_balance?: number } | null)?.new_balance;
-      if (typeof newBalance === "number") setCreditBalance(newBalance);
-      await loadData();
-    } catch (e) {
-      setUnlockError(
-        e instanceof Error ? e.message : "Could not unlock this order."
-      );
+      await d.unlockOrder(order);
     } finally {
       setUnlockingId(null);
     }
   }
 
-  /* ---- Copy for courier ------------------------------------------- */
-  async function handleCopyCourier(order: OrderRow) {
+  function handleStatusChange(order: OrderRow, status: OrderStatus) {
+    if (status === order.order_status) return;
+    void d.changeOrderStatus(order, status);
+  }
+
+  /** COD amount = product total + delivery charge (what the courier
+   * actually collects from the customer — same figure as the invoice). */
+  function copyForCourier(order: OrderRow) {
+    const cod = order.total_amount + order.delivery_charge;
     const text = [
       `Name: ${order.customer_name}`,
       `Phone: ${order.customer_phone}`,
       `Address: ${order.customer_address}`,
-      `COD Amount: ${formatTaka(order.total_amount)}`,
+      `COD Amount: ${formatBdt(cod)} (incl. delivery)`,
     ].join("\n");
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(order.id);
-      window.setTimeout(() => setCopiedId((cur) => (cur === order.id ? null : cur)), 2000);
-    } catch {
-      setUnlockError("Could not copy — please copy the details manually.");
-    }
+    void d.handleCopy(`courier-${order.id}`, text, "Courier details copied!");
   }
 
-  /* ---- Status change (unlocked orders only) ------------------------ */
-  async function handleStatusChange(order: OrderRow, next: string) {
-    if (next === order.order_status) return;
-    setStatusSavingId(order.id);
-    try {
-      const supabase = getSupabase();
-      const { error } = await supabase
-        .from("orders")
-        .update({ order_status: next })
-        .eq("id", order.id)
-        .eq("vendor_id", vendorId ?? "");
-      if (error) throw new Error(error.message);
-      setOrders((prev) =>
-        prev.map((o) =>
-          o.id === order.id ? { ...o, order_status: next } : o
-        )
-      );
-    } catch (e) {
-      setUnlockError(
-        e instanceof Error ? e.message : "Could not update the status."
-      );
-    } finally {
-      setStatusSavingId(null);
-    }
+  function openCourier(order: OrderRow) {
+    d.courier.setChoice("steadfast");
+    setTrackingId("");
+    d.courier.setOrder(order);
   }
 
-  /* ---- Render ------------------------------------------------------ */
+  function closeCourier() {
+    d.courier.setOrder(null);
+    setTrackingId("");
+  }
+
+  /** Ship with the REAL tracking ID the vendor pasted from the courier's
+   * own app. The button stays disabled until an ID is entered — a
+   * tracking ID is never generated or invented. */
+  async function handleShip() {
+    const order = d.courier.order;
+    const id = trackingId.trim();
+    if (!order || !id) return;
+    await d.shipOrder(order, d.courier.choice, id);
+    d.courier.setOrder(null);
+    setTrackingId("");
+  }
+
+  const courierOrder = d.courier.order;
+  const courierLabel =
+    COURIERS.find((c) => c.id === d.courier.choice)?.label ?? "Steadfast";
+  const chatOrder = d.chat.order;
+  const empty = EMPTY_COPY[activeTab];
+
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-6 sm:px-6">
-      <div className="mx-auto max-w-5xl">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">My Orders</h1>
-            <p className="mt-1 text-sm text-slate-500">
-              Unlock new orders for {UNLOCK_COST} credits each to see the
-              customer&apos;s phone and address.
-            </p>
-          </div>
-          <div className="rounded-xl bg-white px-4 py-2 shadow-sm ring-1 ring-slate-200">
-            <span className="text-xs font-medium uppercase tracking-wide text-slate-500">
-              Credit Balance
+    <div className="space-y-4 px-3 sm:px-0">
+      <PageHeader
+        title="Orders"
+        subtitle={`Unlock new orders for ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)}) each to see the customer's phone and address. Check the delivery success rate before you spend a credit.`}
+        actions={
+          <>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-2 text-[12px] font-extrabold text-[#F85606]">
+              <Wallet size={14} /> {d.credits} Credits
             </span>
-            <p className="text-xl font-bold text-orange-600">
-              {creditBalance} Credits
-            </p>
-          </div>
-        </div>
+            <BtnOutline onClick={() => d.recharge.setOpen(true)} className="py-2">
+              Recharge
+            </BtnOutline>
+          </>
+        }
+      />
 
-        {error && (
-          <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
-            {error}
-          </p>
-        )}
-        {unlockError && (
-          <p className="mt-4 rounded-lg bg-red-50 px-4 py-3 text-sm text-red-700">
-            {unlockError}
-          </p>
-        )}
-
-        {/* Filter tabs */}
-        <div className="mt-6 flex gap-2 overflow-x-auto pb-1">
-          {TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setActiveTab(tab.id)}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-semibold ${
-                activeTab === tab.id
-                  ? "bg-orange-600 text-white"
-                  : "bg-white text-slate-700 ring-1 ring-slate-200"
-              }`}
+      {/* Filter tabs */}
+      <div className="flex gap-1.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            onClick={() => changeTab(t.id)}
+            className={cn(
+              "shrink-0 rounded-full px-3 py-2 text-[12px] font-bold transition",
+              activeTab === t.id
+                ? "bg-[#F85606] text-white shadow-sm"
+                : "border border-[#EAEAEA] bg-white text-gray-600 hover:bg-gray-50"
+            )}
+          >
+            {t.label}{" "}
+            <span
+              className={cn(
+                "ml-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-extrabold",
+                activeTab === t.id ? "bg-white/25 text-white" : "bg-gray-100 text-gray-500"
+              )}
             >
-              {tab.label}{" "}
-              <span
-                className={`ml-1 rounded-full px-2 py-0.5 text-xs ${
-                  activeTab === tab.id
-                    ? "bg-white/25 text-white"
-                    : "bg-slate-100 text-slate-600"
-                }`}
-              >
-                {counts[tab.id]}
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {/* Orders list */}
-        {loading ? (
-          <p className="mt-8 text-center text-sm text-slate-500">
-            Loading your orders…
-          </p>
-        ) : visibleOrders.length === 0 ? (
-          <div className="mt-8 rounded-2xl bg-white p-8 text-center shadow-sm ring-1 ring-slate-200">
-            <p className="text-base font-semibold text-slate-800">
-              No orders here yet
-            </p>
-            <p className="mt-1 text-sm text-slate-500">
-              {activeTab === "all"
-                ? "New orders from your landing pages will appear here."
-                : "No orders match this filter right now."}
-            </p>
-          </div>
-        ) : (
-          <div className="mt-6 space-y-4">
-            {visibleOrders.map((order) => {
-              const badge = fraudBadge(order.customer_success_rate);
-              const locked = !order.is_unlocked;
-              return (
-                <article
-                  key={order.id}
-                  className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200 sm:p-5"
-                >
-                  {/* Top row: order id, date, status */}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-sm font-bold text-slate-900">
-                      Order #{order.order_number}
-                    </p>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${statusPillClass(order.order_status)}`}
-                      >
-                        {STATUS_LABELS[order.order_status] ??
-                          order.order_status}
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        {formatDateTime(order.created_at)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Product + money */}
-                  <div className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                    <div>
-                      <p className="text-xs text-slate-500">Product</p>
-                      <p className="font-semibold text-slate-900">
-                        {order.products?.title ?? "Product"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Quantity</p>
-                      <p className="font-semibold text-slate-900">
-                        × {order.quantity}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Delivery Zone</p>
-                      <p className="font-semibold text-slate-900">
-                        {order.delivery_zone === "inside_dhaka"
-                          ? "Inside Dhaka"
-                          : "Outside Dhaka"}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-xs text-slate-500">Total Amount</p>
-                      <p className="font-bold text-orange-600">
-                        {formatTaka(order.total_amount)}{" "}
-                        <span className="text-xs font-medium text-slate-500">
-                          (COD)
-                        </span>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Fraud checker badge — shown BEFORE unlocking */}
-                  <div className="mt-3">
-                    <span
-                      className={`inline-block rounded-full px-3 py-1 text-xs font-semibold ${badge.className}`}
-                    >
-                      {badge.label}
-                    </span>
-                  </div>
-
-                  {locked ? (
-                    /* ---- LOCKED ---- */
-                    <div className="mt-4 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200">
-                      <p className="text-sm text-slate-700">
-                        <span className="font-semibold">Phone: </span>
-                        {maskPhone(order.customer_phone)}
-                      </p>
-                      <p className="mt-1 text-sm text-slate-700">
-                        <span className="font-semibold">Address: </span>
-                        <span className="blur-sm select-none" aria-hidden="true">
-                          {order.customer_address}
-                        </span>
-                      </p>
-                      <button
-                        type="button"
-                        disabled={unlockingId === order.id}
-                        onClick={() => void handleUnlock(order)}
-                        className="mt-3 w-full rounded-xl bg-orange-600 px-4 py-3 text-sm font-bold text-white disabled:opacity-60 sm:w-auto"
-                      >
-                        {unlockingId === order.id
-                          ? "Unlocking…"
-                          : `Unlock Order (${UNLOCK_COST} Credits)`}
-                      </button>
-                      <p className="mt-2 text-xs text-slate-500">
-                        Check the success rate above first — only spend
-                        credits on orders that look real.
-                      </p>
-                    </div>
-                  ) : (
-                    /* ---- UNLOCKED ---- */
-                    <div className="mt-4 rounded-xl bg-green-50 p-4 ring-1 ring-green-200">
-                      <p className="text-sm text-slate-800">
-                        <span className="font-semibold">Name: </span>
-                        {order.customer_name}
-                      </p>
-                      <p className="mt-1 text-sm text-slate-800">
-                        <span className="font-semibold">Phone: </span>
-                        <a
-                          href={`tel:${order.customer_phone}`}
-                          className="font-semibold text-orange-600 underline"
-                        >
-                          {order.customer_phone}
-                        </a>
-                      </p>
-                      <p className="mt-1 text-sm text-slate-800">
-                        <span className="font-semibold">Address: </span>
-                        {order.customer_address}
-                      </p>
-
-                      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-                        <button
-                          type="button"
-                          onClick={() => void handleCopyCourier(order)}
-                          className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white"
-                        >
-                          {copiedId === order.id
-                            ? "Copied!"
-                            : "1-Click Copy for Courier"}
-                        </button>
-                        <label className="flex items-center gap-2 text-sm">
-                          <span className="font-medium text-slate-700">
-                            Status:
-                          </span>
-                          <select
-                            value={order.order_status}
-                            disabled={statusSavingId === order.id}
-                            onChange={(e) =>
-                              void handleStatusChange(order, e.target.value)
-                            }
-                            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-800"
-                          >
-                            {STATUS_OPTIONS.map((s) => (
-                              <option key={s} value={s}>
-                                {STATUS_LABELS[s]}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        {statusSavingId === order.id && (
-                          <span className="text-xs text-slate-500">
-                            Saving…
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
+              {counts[t.id]}
+            </span>
+          </button>
+        ))}
       </div>
 
-      {/* Insufficient credits popup */}
-      {showInsufficient && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-          role="dialog"
-          aria-modal="true"
+      {/* Orders list / empty state */}
+      {visibleOrders.length === 0 ? (
+        <EmptyState
+          icon={<Package size={26} />}
+          title={empty.title}
+          body={empty.body}
+          action={
+            activeTab === "all" ? (
+              <Link href="/dashboard/products">
+                <BtnPrimary>Add Products to Your Store</BtnPrimary>
+              </Link>
+            ) : (
+              <BtnOutline onClick={() => changeTab("all")}>Show All Orders</BtnOutline>
+            )
+          }
+        />
+      ) : (
+        <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
+          {visibleOrders.map((o) => (
+            <OrderCard
+              key={o.id}
+              order={o}
+              vip={o.is_vip || repeatPhones.has(o.customer_phone)}
+              d={d}
+              expanded={expandedId === o.id}
+              onToggleExpand={() =>
+                setExpandedId((cur) => (cur === o.id ? null : o.id))
+              }
+              unlocking={unlockingId === o.id}
+              onUnlock={handleUnlock}
+              onOpenCourier={openCourier}
+              onCopyForCourier={copyForCourier}
+              onStatusChange={handleStatusChange}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* ===== Courier modal — manual real tracking ID only ===== */}
+      {courierOrder && (
+        <Modal
+          title="Send to Courier"
+          subtitle={`Order #LB-${courierOrder.order_number} • ${formatBdt(
+            courierOrder.total_amount + courierOrder.delivery_charge
+          )} (incl. delivery)`}
+          onClose={closeCourier}
         >
-          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
-            <h2 className="text-lg font-bold text-slate-900">
-              Insufficient Credits!
-            </h2>
-            <p className="mt-2 text-sm text-slate-600">
-              Insufficient Credits! Please recharge to unlock this order
+          <div
+            className="rounded-xl bg-gray-50 p-3 text-[13px] leading-relaxed text-gray-700"
+            style={{ border: "1px solid #EAEAEA" }}
+          >
+            <p>
+              <b>Customer:</b> {courierOrder.customer_name} • {courierOrder.customer_phone}
             </p>
-            <p className="mt-1 text-sm text-slate-500">
-              You need {UNLOCK_COST} credits to unlock an order. Your balance
-              is {creditBalance} credits.
+            <p>
+              <b>Address:</b> {courierOrder.customer_address}
             </p>
-            <div className="mt-5 flex gap-2">
-              <a
-                href="/dashboard"
-                className="flex-1 rounded-xl bg-orange-600 px-4 py-3 text-center text-sm font-bold text-white"
-              >
-                Recharge Credits
-              </a>
+            <p>
+              <b>Product:</b> {courierOrder.product_title} × {courierOrder.quantity}
+            </p>
+          </div>
+
+          <p className="mt-4 text-[12px] font-bold text-gray-600">Choose courier</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
+            {COURIERS.map((c) => (
               <button
+                key={c.id}
                 type="button"
-                onClick={() => setShowInsufficient(false)}
-                className="rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-700"
+                onClick={() => d.courier.setChoice(c.id)}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-xl border-2 py-3 text-[13px] font-extrabold transition",
+                  d.courier.choice === c.id
+                    ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                    : "border-gray-200 text-gray-600 hover:border-gray-300"
+                )}
               >
-                Close
+                <Truck size={14} /> {c.label}
               </button>
+            ))}
+          </div>
+
+          <div className="mt-4">
+            <Field
+              label={`Tracking ID — ${courierLabel}`}
+              hint="Paste the real tracking ID from the courier's own app or website. Never invent a tracking ID — a wrong ID means the customer cannot track their parcel."
+            >
+              <input
+                value={trackingId}
+                onChange={(e) => setTrackingId(e.target.value)}
+                placeholder="e.g. SF123456789"
+                autoComplete="off"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+
+          <BtnPrimary
+            onClick={() => void handleShip()}
+            disabled={!trackingId.trim() || d.courier.busy}
+            className="mt-4 w-full py-3"
+          >
+            {d.courier.busy ? "Sending…" : `Mark as Shipped via ${courierLabel}`}
+          </BtnPrimary>
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-gray-400">
+            The order status will change to Shipped. No tracking ID yet? Use the status
+            dropdown on the order card instead.
+          </p>
+        </Modal>
+      )}
+
+      {/* ===== In-App Chat drawer ===== */}
+      {chatOrder && (
+        <div className="fixed inset-0 z-[70] bg-black/40" onClick={() => d.chat.close()}>
+          <div
+            className="absolute bottom-0 right-0 flex h-[78vh] w-full max-w-[420px] flex-col rounded-t-3xl bg-white shadow-2xl sm:bottom-4 sm:right-4 sm:h-[560px] sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2.5 border-b border-gray-100 px-4 py-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F85606] text-[12px] font-extrabold text-white">
+                {chatOrder.customer_name.slice(0, 2).toUpperCase()}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-extrabold text-gray-900">
+                  {chatOrder.customer_name}
+                </p>
+                <p className="text-[11px] text-gray-400">
+                  Order #LB-{chatOrder.order_number} • In-App Chat
+                </p>
+              </div>
+              <button
+                onClick={() => d.chat.close()}
+                className="rounded-full bg-gray-100 p-1.5 text-gray-500 transition hover:bg-gray-200"
+                aria-label="Close chat"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div ref={chatScrollRef} className="flex-1 space-y-2.5 overflow-y-auto bg-[#F4F5F7] px-4 py-3">
+              {d.chat.msgs.map((m, i) => (
+                <div
+                  key={i}
+                  className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}
+                >
+                  <div
+                    className={cn(
+                      "max-w-[80%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed",
+                      m.from === "me"
+                        ? "bg-[#F85606] text-white"
+                        : m.from === "system"
+                          ? "bg-gray-200 text-gray-600"
+                          : "bg-white text-gray-800 shadow-sm"
+                    )}
+                  >
+                    {m.text}
+                    <span className="ml-2 text-[10px] opacity-60">{m.at}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="border-t border-gray-100 px-3 py-2">
+              <div className="flex gap-1.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {QUICK_REPLIES.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => d.chat.quickReply(q)}
+                    className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-[11px] font-bold text-[#F85606] transition hover:bg-orange-100"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  value={d.chat.input}
+                  onChange={(e) => d.chat.setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") d.chat.send();
+                  }}
+                  placeholder="Type a message…"
+                  className="h-11 min-w-0 flex-1 rounded-full border border-gray-200 px-4 text-[13px] outline-none transition focus:border-[#F85606]"
+                />
+                <button
+                  onClick={() => d.chat.send()}
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F85606] text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                  aria-label="Send message"
+                >
+                  <Send size={17} />
+                </button>
+              </div>
+              <p className="mt-1.5 text-center text-[10px] text-gray-400">
+                Chatting inside Love Bazar keeps your customer &amp; future orders safe.
+              </p>
             </div>
           </div>
         </div>
       )}
-    </main>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Default export — Suspense is required: useSearchParams must be      */
+/* wrapped or the production build fails.                              */
+/* ------------------------------------------------------------------ */
+
+export default function OrdersPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="py-10 text-center text-[13px] font-semibold text-gray-500">
+          Loading orders…
+        </div>
+      }
+    >
+      <OrdersContent />
+    </Suspense>
   );
 }
