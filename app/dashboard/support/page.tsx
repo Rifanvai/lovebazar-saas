@@ -5,10 +5,12 @@
  * Route: app/dashboard/support/page.tsx
  *
  * FAQ accordion with the answers sellers ask most, plus a Submit Ticket
- * form that inserts into `support_tickets` (migration 0007). The table
- * does not exist yet, so until migration 0007 is run the ticket is kept
- * in a session-only list, clearly labelled as saved on this device only.
- * Ticket history reads from the table when it exists.
+ * form that inserts into `support_tickets`. Tickets that fail to send are
+ * kept in a session-only list, clearly labelled as not sent and lost when
+ * the vendor leaves the page. Ticket history reads from the table, and
+ * each ticket shows its reply thread from `ticket_replies`
+ * (migration 0008) — admin replies labelled "Support", vendor messages
+ * labelled "You" — with a reply box on open/answered tickets.
  *
  * No support email or phone number is invented — support happens here,
  * through tickets.
@@ -41,6 +43,14 @@ type TicketRow = {
   localOnly: boolean;
 };
 
+/** One row of ticket_replies (migration 0008). */
+type ReplyRow = {
+  id: string;
+  author_role: "admin" | "vendor";
+  body: string;
+  created_at: string;
+};
+
 const FAQS: Array<{ q: string; a: string }> = [
   {
     q: "How do credits work?",
@@ -52,7 +62,7 @@ const FAQS: Array<{ q: string; a: string }> = [
   },
   {
     q: "How do I connect a courier?",
-    a: "Open the Shipping & Courier page from the sidebar and add your real courier API credentials there (Steadfast, Pathao, RedX or eCourier). Once connected, you can ship orders and add the real tracking ID you get from the courier.",
+    a: "Open the Shipping & Courier page from the sidebar and save your real courier credentials there (Steadfast, Pathao, RedX or eCourier). Shipping is manual — you create each parcel in the courier's own app, then paste the tracking ID you get from the courier here.",
   },
   {
     q: "How do customers find my store?",
@@ -95,12 +105,44 @@ export default function SupportPage() {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [tableMissing, setTableMissing] = useState(false);
   const [tickets, setTickets] = useState<TicketRow[]>([]);
+  /** Replies keyed by ticket id, oldest first. */
+  const [replies, setReplies] = useState<Record<string, ReplyRow[]>>({});
+  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
+  const [replyBusy, setReplyBusy] = useState<Record<string, boolean>>({});
+  const [replyErrors, setReplyErrors] = useState<Record<string, string | null>>({});
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const vendorId = d.vendor?.id ?? null;
+
+  const loadReplies = useCallback(async (ticketIds: string[]) => {
+    if (ticketIds.length === 0) return;
+    try {
+      const supabase = getDashboardSupabase();
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .select("id, ticket_id, author_role, body, created_at")
+        .in("ticket_id", ticketIds)
+        .order("created_at", { ascending: true });
+      if (error || !data) return; // Replies unavailable — tickets still show.
+      const grouped: Record<string, ReplyRow[]> = {};
+      (data as Array<Record<string, unknown>>).forEach((r) => {
+        const tid = String(r.ticket_id ?? "");
+        if (!tid) return;
+        (grouped[tid] ??= []).push({
+          id: String(r.id),
+          author_role: r.author_role === "admin" ? "admin" : "vendor",
+          body: String(r.body ?? ""),
+          created_at: String(r.created_at ?? ""),
+        });
+      });
+      setReplies(grouped);
+    } catch {
+      // Replies unavailable — tickets still show.
+    }
+  }, []);
 
   const loadTickets = useCallback(async () => {
     if (!vendorId) return;
@@ -116,25 +158,34 @@ export default function SupportPage() {
         return;
       }
       setTableMissing(false);
+      const saved = ((data ?? []) as Array<Record<string, unknown>>).map((t) => ({
+        id: String(t.id),
+        subject: String(t.subject ?? ""),
+        message: String(t.message ?? ""),
+        status: (t.status as TicketStatus) ?? "open",
+        created_at: String(t.created_at ?? ""),
+        localOnly: false,
+      }));
       setTickets((prev) => {
         const localOnly = prev.filter((t) => t.localOnly);
-        const saved = ((data ?? []) as Array<Record<string, unknown>>).map((t) => ({
-          id: String(t.id),
-          subject: String(t.subject ?? ""),
-          message: String(t.message ?? ""),
-          status: (t.status as TicketStatus) ?? "open",
-          created_at: String(t.created_at ?? ""),
-          localOnly: false,
-        }));
         return [...localOnly, ...saved];
       });
+      void loadReplies(saved.map((t) => t.id));
     } catch {
       setTableMissing(true);
     }
-  }, [vendorId]);
+  }, [vendorId, loadReplies]);
 
   useEffect(() => {
     void loadTickets();
+  }, [loadTickets]);
+
+  // An admin reply or status change is not visible without a refresh
+  // otherwise — refetch when the page regains focus too.
+  useEffect(() => {
+    const onFocus = () => void loadTickets();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [loadTickets]);
 
   const submitTicket = async (e: React.FormEvent) => {
@@ -186,16 +237,91 @@ export default function SupportPage() {
         },
         ...prev,
       ]);
-      d.showToast("Ticket sent — our team replies within 24 hours.");
-    } catch {
-      // Table missing (migration 0007 not run) — keep it on this device only.
+      d.showToast("Ticket sent — we aim to reply within 24 hours.");
+    } catch (err) {
+      // Ticket could not be sent — keep it in this browser session only,
+      // labelled honestly, and show the real error.
       setTableMissing(true);
       setTickets((prev) => [localTicket, ...prev]);
-      d.showToast("Ticket saved on this device only — run migration 0007 to send it to support.");
+      const msg = err instanceof Error ? err.message : "Could not send the ticket.";
+      setError(msg);
+      d.showToast("Ticket not sent — saved in this browser session only. It will be lost if you leave this page.");
     } finally {
       setSubject("");
       setMessage("");
       setBusy(false);
+    }
+  };
+
+  const submitReply = async (ticketId: string) => {
+    const body = (replyDrafts[ticketId] ?? "").trim();
+    if (body.length < 2) {
+      setReplyErrors((prev) => ({ ...prev, [ticketId]: "Write a short reply first." }));
+      return;
+    }
+    if (!vendorId) {
+      setReplyErrors((prev) => ({ ...prev, [ticketId]: "Your store is still loading — please try again in a moment." }));
+      return;
+    }
+    setReplyErrors((prev) => ({ ...prev, [ticketId]: null }));
+    setReplyBusy((prev) => ({ ...prev, [ticketId]: true }));
+    try {
+      const supabase = getDashboardSupabase();
+      const { data, error } = await supabase
+        .from("ticket_replies")
+        .insert({
+          ticket_id: ticketId,
+          vendor_id: vendorId,
+          author_role: "vendor",
+          body,
+        })
+        .select("id, created_at")
+        .single();
+      if (error) throw error;
+      const row = data as { id?: unknown; created_at?: unknown } | null;
+      setReplies((prev) => ({
+        ...prev,
+        [ticketId]: [
+          ...(prev[ticketId] ?? []),
+          {
+            id: String(row?.id ?? `local-reply-${Date.now()}`),
+            author_role: "vendor",
+            body,
+            created_at: String(row?.created_at ?? new Date().toISOString()),
+          },
+        ],
+      }));
+      setReplyDrafts((prev) => ({ ...prev, [ticketId]: "" }));
+      /* Re-open the ticket so it surfaces in the admin queue as
+       * needing attention — an 'answered' ticket with a vendor
+       * follow-up would otherwise sit there looking resolved. The
+       * reply above is already saved; if this status update fails,
+       * say so honestly instead of pretending it re-opened. */
+      const { error: statusError } = await supabase
+        .from("support_tickets")
+        .update({ status: "open" })
+        .eq("id", ticketId)
+        .eq("vendor_id", vendorId);
+      if (statusError) {
+        setReplyErrors((prev) => ({
+          ...prev,
+          [ticketId]: `Reply saved, but the ticket could not be re-opened: ${statusError.message}`,
+        }));
+      } else {
+        setTickets((prev) =>
+          prev.map((t) => (t.id === ticketId ? { ...t, status: "open" } : t))
+        );
+        // Refetch so an admin reply/status change made meanwhile shows too.
+        void loadTickets();
+      }
+      d.showToast("Reply sent.");
+    } catch (err) {
+      setReplyErrors((prev) => ({
+        ...prev,
+        [ticketId]: err instanceof Error ? err.message : "Could not send your reply.",
+      }));
+    } finally {
+      setReplyBusy((prev) => ({ ...prev, [ticketId]: false }));
     }
   };
 
@@ -208,13 +334,14 @@ export default function SupportPage() {
 
       <div className="flex items-start gap-2.5 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-[12.5px] leading-relaxed text-blue-800">
         <Clock size={16} className="mt-0.5 shrink-0" />
-        <span>Our team replies within 24 hours.</span>
+        <span>We aim to reply within 24 hours.</span>
       </div>
 
       {tableMissing && (
         <SetupNote>
-          Tickets save permanently once migration 0007 is run in Supabase.
-          Until then, tickets you submit are kept on this device only.
+          Tickets could not be loaded from the server — new tickets are kept
+          in this browser session only and will be lost if you leave this
+          page.
         </SetupNote>
       )}
 
@@ -305,7 +432,10 @@ export default function SupportPage() {
               </div>
             ) : (
               <div className="mt-3 space-y-3">
-                {tickets.map((t) => (
+                {tickets.map((t) => {
+                  const thread = replies[t.id] ?? [];
+                  const canReply = !t.localOnly && (t.status === "open" || t.status === "answered");
+                  return (
                   <div
                     key={t.id}
                     className="rounded-xl border border-gray-100 bg-gray-50/60 p-3.5"
@@ -316,16 +446,67 @@ export default function SupportPage() {
                       </p>
                       <TicketStatusPill status={t.status} />
                     </div>
-                    <p className="mt-1.5 line-clamp-2 text-[12.5px] leading-relaxed text-gray-500">
+                    <p className="mt-1.5 text-[12.5px] leading-relaxed text-gray-500">
+                      <span className="font-bold text-gray-700">You · </span>
                       {t.message}
                     </p>
+                    {thread.length > 0 && (
+                      <div className="mt-2.5 space-y-2 border-t border-gray-200/70 pt-2.5">
+                        {thread.map((r) => (
+                          <div
+                            key={r.id}
+                            className={cn(
+                              "rounded-lg px-3 py-2 text-[12.5px] leading-relaxed",
+                              r.author_role === "admin"
+                                ? "bg-blue-50 text-blue-900"
+                                : "bg-white text-gray-600 ring-1 ring-gray-100"
+                            )}
+                          >
+                            <p className="text-[11px] font-extrabold">
+                              {r.author_role === "admin" ? "Support" : "You"}
+                              <span className="ml-1.5 font-semibold text-gray-400">
+                                {formatDate(r.created_at)}
+                              </span>
+                            </p>
+                            <p className="mt-0.5">{r.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    {canReply && (
+                      <div className="mt-2.5 border-t border-gray-200/70 pt-2.5">
+                        <textarea
+                          className={cn(inputCls, "h-auto min-h-[64px] resize-y py-2.5 text-[12.5px] leading-relaxed")}
+                          value={replyDrafts[t.id] ?? ""}
+                          onChange={(e) =>
+                            setReplyDrafts((prev) => ({ ...prev, [t.id]: e.target.value }))
+                          }
+                          placeholder="Write a follow-up reply…"
+                          maxLength={2000}
+                        />
+                        {replyErrors[t.id] && (
+                          <p className="mt-1.5 text-[12px] font-bold text-red-600">
+                            {replyErrors[t.id]}
+                          </p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={replyBusy[t.id]}
+                          onClick={() => void submitReply(t.id)}
+                          className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-[#0A1B3D] px-3.5 py-2 text-[12px] font-bold text-white transition hover:bg-[#12295A] active:scale-[0.98] disabled:opacity-60"
+                        >
+                          <Send size={13} /> {replyBusy[t.id] ? "Sending…" : "Send Reply"}
+                        </button>
+                      </div>
+                    )}
                     <p className="mt-2 text-[11px] font-bold text-gray-400">
                       {formatDate(t.created_at)}
                       {t.localOnly &&
-                        " · Saved on this device only — run migration 0007 to send it to support."}
+                        " · Not sent — saved in this browser session only, it will be lost if you leave this page."}
                     </p>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </Card>

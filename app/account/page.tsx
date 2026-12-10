@@ -113,7 +113,11 @@ export default function AccountPage() {
   const [trackOpen, setTrackOpen] = useState(false);
   const [trackId, setTrackId] = useState("");
   const [trackResult, setTrackResult] = useState<null | {
+    /* id (uuid) comes from /api/orders/track — the key a customer
+     * chat needs (GET /api/messages?order_id=<id>). */
+    id: string | null;
     order_number: number;
+    vendor_id: string;
     status: string;
     product_title: string;
     quantity: number;
@@ -122,6 +126,24 @@ export default function AccountPage() {
   }>(null);
   const [trackBusy, setTrackBusy] = useState(false);
   const [trackError, setTrackError] = useState("");
+
+  /* ---- Track-order chat (GET/POST /api/messages) ----
+   * Same pattern as the product page's confirmation chat, with
+   * sender_role 'customer'. Loaded when a track result arrives; if
+   * the order id was not returned, or the messages API is
+   * unavailable, an honest note shows instead of a dead chat box. */
+  type TrackChatMsg = {
+    sender_role: string;
+    sender_name: string | null;
+    body: string;
+    created_at: string;
+  };
+  const [chatMsgs, setChatMsgs] = useState<TrackChatMsg[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+  const [chatUnavailable, setChatUnavailable] = useState(false);
 
   /* Session: getSession() on mount + onAuthStateChange keeps the login
      alive across refreshes and updates the view on sign-in / sign-out. */
@@ -372,6 +394,9 @@ export default function AccountPage() {
   const handleTrack = async () => {
     setTrackError("");
     setTrackResult(null);
+    setChatMsgs([]);
+    setChatError("");
+    setChatUnavailable(false);
     const raw = trackId.trim().toUpperCase().replace(/^LB-?/, "");
     if (!/^\d+$/.test(raw)) {
       setTrackError("Enter your Order ID, e.g. LB-1001.");
@@ -384,7 +409,9 @@ export default function AccountPage() {
         ok?: boolean;
         error?: string;
         order?: {
+          id: string | null;
           order_number: number;
+          vendor_id: string;
           status: string;
           product_title: string;
           quantity: number;
@@ -400,6 +427,83 @@ export default function AccountPage() {
       setTrackError(err instanceof Error ? err.message : "Order not found.");
     } finally {
       setTrackBusy(false);
+    }
+  };
+
+  /* Load the chat thread for the tracked order as soon as its id +
+   * vendor_id are known. */
+  useEffect(() => {
+    if (!trackResult) return;
+    if (!trackResult.id) {
+      setChatUnavailable(true);
+      return;
+    }
+    setChatUnavailable(false);
+    let cancelled = false;
+    setChatLoading(true);
+    setChatError("");
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/messages?order_id=${encodeURIComponent(trackResult.id as string)}&vendor_id=${encodeURIComponent(trackResult.vendor_id)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (res.ok && data?.success && Array.isArray(data.messages)) {
+          setChatMsgs(data.messages as TrackChatMsg[]);
+        } else {
+          setChatError("Could not load messages. Please try again.");
+        }
+      } catch {
+        if (!cancelled) setChatError("Could not load messages. Please try again.");
+      } finally {
+        if (!cancelled) setChatLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [trackResult]);
+
+  const sendTrackChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trackResult?.id || chatSending) return;
+    const body = chatInput.trim();
+    if (!body) return;
+    setChatSending(true);
+    setChatError("");
+    try {
+      const res = await fetch("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_id: trackResult.id,
+          vendor_id: trackResult.vendor_id,
+          sender_role: "customer",
+          body,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setChatError(
+          (data?.error as string) || "Could not send the message. Please try again."
+        );
+        return;
+      }
+      setChatMsgs((prev) => [
+        ...prev,
+        {
+          sender_role: "customer",
+          sender_name: null,
+          body,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      setChatInput("");
+    } catch {
+      setChatError("Network error. Please check your connection and try again.");
+    } finally {
+      setChatSending(false);
     }
   };
 
@@ -808,9 +912,37 @@ export default function AccountPage() {
             )}
             {trackResult && (
               <div className="mt-4">
-                <div className="rounded-xl border border-green-200 bg-green-50 p-4">
+                <div
+                  className="rounded-xl border p-4"
+                  style={{
+                    borderColor:
+                      trackResult.status === "cancelled"
+                        ? "#FECACA"
+                        : trackResult.status === "returned"
+                          ? "#E5E7EB"
+                          : "#BBF7D0",
+                    backgroundColor:
+                      trackResult.status === "cancelled"
+                        ? "#FEF2F2"
+                        : trackResult.status === "returned"
+                          ? "#F9FAFB"
+                          : "#F0FDF4",
+                  }}
+                >
                   <p className="text-[14px] font-bold text-gray-900">
-                    Order LB-{trackResult.order_number} — <span style={{ color: "#008B74" }}>{trackResult.status}</span>
+                    Order LB-{trackResult.order_number} —{" "}
+                    <span
+                      style={{
+                        color:
+                          trackResult.status === "cancelled"
+                            ? "#DC2626"
+                            : trackResult.status === "returned"
+                              ? "#6B7280"
+                              : "#008B74",
+                      }}
+                    >
+                      {trackResult.status}
+                    </span>
                   </p>
                   <p className="mt-1 text-[13px] text-gray-700">{trackResult.product_title}</p>
                   <p className="mt-1 text-[13px] text-gray-600">
@@ -820,10 +952,13 @@ export default function AccountPage() {
                     Placed {new Date(trackResult.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
                   </p>
                 </div>
-                {/* 4-step delivery timeline */}
+                {/* 4-step delivery timeline — cancelled / returned
+                    orders are NOT shown as in-progress green: the
+                    order was placed, then it ended. */}
                 <div className="mt-4">
                   {(() => {
                     const status = (trackResult.status || "pending").toLowerCase();
+                    const ended = status === "cancelled" || status === "returned";
                     const stepIdx =
                       status === "delivered" ? 4
                       : status === "shipped" ? 3
@@ -835,37 +970,143 @@ export default function AccountPage() {
                       { label: "Shipped via Courier", sub: "On the way to you" },
                       { label: "Delivered", sub: "Parcel delivered to you" },
                     ];
-                    return steps.map((step, i) => {
-                      const done = i < stepIdx;
-                      const current = i === stepIdx && stepIdx < 4;
-                      return (
-                        <div key={step.label} className="flex gap-3">
-                          <div className="flex flex-col items-center">
-                            <span
-                              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
-                              style={{ backgroundColor: done ? "#008B74" : current ? "#F85606" : "#D1D5DB" }}
-                            >
-                              {done ? "✓" : i + 1}
-                            </span>
-                            {i < steps.length - 1 && (
-                              <span className="w-0.5 flex-1" style={{ backgroundColor: done ? "#008B74" : "#E5E7EB", minHeight: 26 }} />
-                            )}
-                          </div>
-                          <div className="pb-4">
-                            <p className={`text-[13px] font-bold ${done || current ? "text-gray-900" : "text-gray-400"}`}>
-                              {step.label}
-                              {current && (
-                                <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: "#F85606" }}>
-                                  In progress
+                    return (
+                      <>
+                        {ended && (
+                          <p
+                            className="mb-3 rounded-lg px-3 py-2 text-[12.5px] font-bold leading-relaxed"
+                            style={{
+                              backgroundColor: status === "cancelled" ? "#FEF2F2" : "#F3F4F6",
+                              color: status === "cancelled" ? "#DC2626" : "#6B7280",
+                            }}
+                          >
+                            {status === "cancelled"
+                              ? "This order was cancelled — it will not be delivered."
+                              : "This order was returned — it is no longer on its way to you."}
+                          </p>
+                        )}
+                        {steps.map((step, i) => {
+                          /* A cancelled/returned order only ever
+                           * completed step 1 (placed); nothing after
+                           * it is done or in progress. */
+                          const done = ended ? i === 0 : i < stepIdx;
+                          const current = !ended && i === stepIdx && stepIdx < 4;
+                          return (
+                            <div key={step.label} className="flex gap-3">
+                              <div className="flex flex-col items-center">
+                                <span
+                                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
+                                  style={{ backgroundColor: done ? "#008B74" : current ? "#F85606" : "#D1D5DB" }}
+                                >
+                                  {done ? "✓" : i + 1}
                                 </span>
-                              )}
-                            </p>
-                            <p className="text-[12px] text-gray-500">{step.sub}</p>
+                                {i < steps.length - 1 && (
+                                  <span className="w-0.5 flex-1" style={{ backgroundColor: done ? "#008B74" : "#E5E7EB", minHeight: 26 }} />
+                                )}
+                              </div>
+                              <div className="pb-4">
+                                <p className={`text-[13px] font-bold ${done || current ? "text-gray-900" : "text-gray-400"}`}>
+                                  {step.label}
+                                  {current && (
+                                    <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: "#F85606" }}>
+                                      In progress
+                                    </span>
+                                  )}
+                                </p>
+                                <p className="text-[12px] text-gray-500">{step.sub}</p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {ended && (
+                          <div className="flex gap-3">
+                            <div className="flex flex-col items-center">
+                              <span
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
+                                style={{ backgroundColor: status === "cancelled" ? "#DC2626" : "#6B7280" }}
+                              >
+                                ×
+                              </span>
+                            </div>
+                            <div className="pb-1">
+                              <p
+                                className="text-[13px] font-bold"
+                                style={{ color: status === "cancelled" ? "#DC2626" : "#6B7280" }}
+                              >
+                                {status === "cancelled" ? "Order Cancelled" : "Order Returned"}
+                              </p>
+                              <p className="text-[12px] text-gray-500">
+                                {status === "cancelled"
+                                  ? "Cancelled before delivery — no payment was collected."
+                                  : "Returned after delivery — contact the seller below if you need help."}
+                              </p>
+                            </div>
                           </div>
-                        </div>
-                      );
-                    });
+                        )}
+                      </>
+                    );
                   })()}
+                </div>
+
+                {/* ---- Message the seller ---- */}
+                <div className="mt-2 border-t border-gray-100 pt-4">
+                  <h4 className="text-[14px] font-extrabold text-gray-900">Message the seller</h4>
+                  {chatUnavailable ? (
+                    <p className="mt-2 rounded-xl bg-gray-50 px-3 py-2.5 text-[12.5px] leading-relaxed text-gray-500">
+                      Chat is not available for this order — the order details did not include a chat reference. Please contact the seller through their store page.
+                    </p>
+                  ) : chatLoading ? (
+                    <p className="mt-2 text-[13px] text-gray-500">Loading messages…</p>
+                  ) : (
+                    <>
+                      {chatMsgs.length === 0 && !chatError ? (
+                        <p className="mt-2 text-[12.5px] leading-relaxed text-gray-500">
+                          No messages yet — send the first message to the seller about this order.
+                        </p>
+                      ) : (
+                        <div className="mt-2 max-h-[220px] space-y-2 overflow-y-auto rounded-xl bg-gray-50 p-3">
+                          {chatMsgs.map((m, i) => (
+                            <div key={i} className={`flex ${m.sender_role === "customer" ? "justify-end" : "justify-start"}`}>
+                              <div
+                                className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed ${
+                                  m.sender_role === "customer"
+                                    ? "rounded-br-md bg-[#F85606] text-white"
+                                    : "rounded-bl-md bg-white text-gray-800 ring-1 ring-gray-200"
+                                }`}
+                              >
+                                <p>{m.body}</p>
+                                <p className={`mt-1 text-[10.5px] ${m.sender_role === "customer" ? "text-white/70" : "text-gray-400"}`}>
+                                  {m.sender_role === "customer" ? "You" : "Seller"}
+                                  {" · "}
+                                  {new Date(m.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {chatError && (
+                        <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-[12.5px] font-semibold text-red-700">{chatError}</p>
+                      )}
+                      <form onSubmit={sendTrackChat} className="mt-2 flex gap-2">
+                        <input
+                          value={chatInput}
+                          onChange={(e) => setChatInput(e.target.value)}
+                          placeholder="Write a message to the seller…"
+                          maxLength={2000}
+                          className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-[13.5px] outline-none focus:border-[#F85606]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={chatSending || !chatInput.trim()}
+                          className="shrink-0 rounded-full px-4 text-[13px] font-bold text-white disabled:opacity-60"
+                          style={{ backgroundColor: ORANGE }}
+                        >
+                          {chatSending ? "…" : "Send"}
+                        </button>
+                      </form>
+                    </>
+                  )}
                 </div>
               </div>
             )}

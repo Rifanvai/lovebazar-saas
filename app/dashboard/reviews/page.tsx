@@ -75,12 +75,29 @@ export default function ReviewsPage() {
   const d = useDashboard();
   const [reviews, setReviews] = useState<ReviewRow[]>([]);
   const [tableMissing, setTableMissing] = useState(false);
+  /** A real load error that is NOT a missing table — shown as-is. */
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const vendorId = d.vendor?.id ?? null;
 
   const loadReviews = useCallback(async () => {
     if (!vendorId) return;
+    /* Only a genuinely missing table counts as "migration 0007 not
+     * run": PGRST205 ("Could not find the table…") or a "relation …
+     * does not exist" error. Any other error is shown as the real
+     * error instead of misdiagnosed as a missing migration. */
+    const isMissingTableError = (err: unknown): boolean => {
+      if (typeof err !== "object" || err === null) return false;
+      const code = (err as { code?: unknown }).code;
+      if (code === "PGRST205") return true;
+      const msg = (err as { message?: unknown }).message;
+      return (
+        typeof msg === "string" &&
+        (/relation .* does not exist/i.test(msg) ||
+          /Could not find the table/i.test(msg))
+      );
+    };
     try {
       const supabase = getDashboardSupabase();
       const { data, error } = await supabase
@@ -89,10 +106,17 @@ export default function ReviewsPage() {
         .eq("vendor_id", vendorId)
         .order("created_at", { ascending: false });
       if (error) {
-        setTableMissing(true);
+        if (isMissingTableError(error)) {
+          setTableMissing(true);
+          setLoadError(null);
+        } else {
+          setTableMissing(false);
+          setLoadError(error.message || "Could not load reviews.");
+        }
         return;
       }
       setTableMissing(false);
+      setLoadError(null);
       setReviews(
         ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
           id: String(r.id),
@@ -105,8 +129,16 @@ export default function ReviewsPage() {
           created_at: String(r.created_at ?? ""),
         }))
       );
-    } catch {
-      setTableMissing(true);
+    } catch (err) {
+      if (isMissingTableError(err)) {
+        setTableMissing(true);
+        setLoadError(null);
+      } else {
+        setTableMissing(false);
+        setLoadError(
+          err instanceof Error ? err.message : "Could not load reviews."
+        );
+      }
     }
   }, [vendorId]);
 
@@ -114,14 +146,20 @@ export default function ReviewsPage() {
     void loadReviews();
   }, [loadReviews]);
 
+  /* Summary over APPROVED reviews only — the same reviews customers
+   * actually see on product pages. Pending / hidden / reported
+   * reviews must not move the average or the star breakdown. The
+   * pending count is shown separately, below. */
   const summary = useMemo(() => {
-    const total = reviews.length;
-    const avg = total === 0 ? 0 : reviews.reduce((s, r) => s + r.rating, 0) / total;
+    const approved = reviews.filter((r) => r.status === "approved");
+    const total = approved.length;
+    const avg = total === 0 ? 0 : approved.reduce((s, r) => s + r.rating, 0) / total;
     const counts = [5, 4, 3, 2, 1].map((star) => ({
       star,
-      count: reviews.filter((r) => r.rating === star).length,
+      count: approved.filter((r) => r.rating === star).length,
     }));
-    return { total, avg, counts };
+    const pendingCount = reviews.filter((r) => r.status === "pending").length;
+    return { total, avg, counts, pendingCount };
   }, [reviews]);
 
   const moderate = useCallback(
@@ -169,6 +207,12 @@ export default function ReviewsPage() {
         </SetupNote>
       )}
 
+      {loadError && (
+        <p className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-[12.5px] font-bold leading-relaxed text-red-700">
+          Could not load reviews: {loadError}
+        </p>
+      )}
+
       {reviews.length === 0 ? (
         <EmptyState
           icon={<Star size={26} />}
@@ -188,7 +232,9 @@ export default function ReviewsPage() {
                   <Stars rating={Math.round(summary.avg)} />
                 </div>
                 <p className="mt-1.5 text-[12px] font-bold text-gray-500">
-                  {summary.total} {summary.total === 1 ? "review" : "reviews"}
+                  {summary.total} approved {summary.total === 1 ? "review" : "reviews"}
+                  {summary.pendingCount > 0 &&
+                    ` • ${summary.pendingCount} awaiting approval`}
                 </p>
               </div>
               <div className="h-16 w-px shrink-0 bg-gray-100" />
@@ -220,8 +266,13 @@ export default function ReviewsPage() {
                 help new buyers decide with confidence.
               </p>
               <p className="mt-2 text-[12px] font-bold text-[#008B74]">
-                {summary.counts[0].count + summary.counts[1].count} of {summary.total} reviews are 4 stars or higher.
+                {summary.counts[0].count + summary.counts[1].count} of {summary.total} approved reviews are 4 stars or higher.
               </p>
+              {summary.pendingCount > 0 && (
+                <p className="mt-1.5 text-[12px] font-bold text-amber-700">
+                  {summary.pendingCount} {summary.pendingCount === 1 ? "review is" : "reviews are"} awaiting approval — not counted above until approved.
+                </p>
+              )}
             </Card>
           </div>
 

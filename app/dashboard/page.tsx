@@ -11,6 +11,7 @@
  */
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -30,11 +31,9 @@ import {
   ShoppingCart,
   TrendingUp,
   Wallet,
-  Zap,
 } from "lucide-react";
 import { useDashboard } from "./_lib/data";
 import {
-  BtnOutline,
   BtnPrimary,
   Card,
   EmptyState,
@@ -42,7 +41,8 @@ import {
   StatCard,
   StatusPill,
 } from "./_lib/ui";
-import { formatBdt, formatDate, timeAgo } from "./_lib/helpers";
+import { deriveVipPhones, formatBdt, formatDate, minutesSince, productAmount, productRevenue, timeAgo } from "./_lib/helpers";
+import { LOW_STOCK_AT } from "./_lib/types";
 
 export default function DashboardOverviewPage() {
   const d = useDashboard();
@@ -50,15 +50,41 @@ export default function DashboardOverviewPage() {
   const orders = d.realOrders;
   const storeUrl = d.storeUrl;
 
+  /* Low / out of stock come from the provider (active products only):
+     low = 1–LOW_STOCK_AT units, out = 0 units. They are counted
+     separately everywhere below so "All stock healthy" can never show
+     while a product is actually out of stock. */
+  const lowStockCount = d.lowStockProducts.length;
+  const outOfStockCount = d.outOfStockProducts.length;
+  /* Live Inventory counts ACTIVE products only — the provider's
+     totalStockUnits also counts drafts (the Inventory page uses it for
+     its own Total Stock Units card), so the active-only value is
+     computed locally here. */
+  const activeStockUnits = d.products
+    .filter((p) => p.is_active)
+    .reduce((s, p) => s + p.stock_quantity, 0);
+
+  /* Re-render every 60 seconds so the relative times below (computed
+   * fresh from created_at with minutesSince) stay accurate while the
+   * dashboard sits open, instead of freezing at their load-time value. */
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((t) => t + 1), 60000);
+    return () => window.clearInterval(id);
+  }, []);
+
   /* ---------------- Real stats ---------------- */
   const activeOrders = orders.filter(
     (o) => o.order_status !== "cancelled" && o.order_status !== "returned"
   );
-  const totalSales = activeOrders.reduce((s, o) => s + o.total_amount, 0);
+  /* Sales totals are PRODUCT revenue (total_amount − delivery_charge),
+     the same definition analytics uses — delivery charges are not
+     sales. Labels below say so honestly. */
+  const totalSales = productRevenue(activeOrders);
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
   const monthOrders = activeOrders.filter((o) => new Date(o.created_at) >= monthStart);
-  const monthSales = monthOrders.reduce((s, o) => s + o.total_amount, 0);
+  const monthSales = productRevenue(monthOrders);
   const deliveredCount = orders.filter((o) => o.order_status === "delivered").length;
   const failedCount = orders.filter(
     (o) => o.order_status === "cancelled" || o.order_status === "returned"
@@ -66,18 +92,10 @@ export default function DashboardOverviewPage() {
   const closedCount = deliveredCount + failedCount;
   const successRate = closedCount > 0 ? Math.round((deliveredCount / closedCount) * 1000) / 10 : null;
   const avgOrder = activeOrders.length > 0 ? Math.round(totalSales / activeOrders.length) : 0;
-  const repeatBuyers = (() => {
-    const seen = new Map<string, number>();
-    for (const o of orders) {
-      const key = o.customer_phone.replace(/\D/g, "");
-      if (key) seen.set(key, (seen.get(key) ?? 0) + 1);
-    }
-    let n = 0;
-    seen.forEach((c) => {
-      if (c > 1) n += 1;
-    });
-    return n;
-  })();
+  /* Repeat buyers: normalized-digit phones with 2+ orders that count.
+     Cancelled/returned orders do not count — a customer whose orders
+     were all cancelled is not a repeat buyer (see deriveVipPhones). */
+  const repeatBuyers = deriveVipPhones(orders).size;
 
   /* ---------------- 14-day sales chart (real orders) ---------------- */
   const days: Array<{ label: string; total: number }> = [];
@@ -86,7 +104,7 @@ export default function DashboardOverviewPage() {
     const key = day.toDateString();
     const total = activeOrders
       .filter((o) => new Date(o.created_at).toDateString() === key)
-      .reduce((s, o) => s + o.total_amount, 0);
+      .reduce((s, o) => s + productAmount(o), 0);
     days.push({
       label: day.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
       total,
@@ -94,20 +112,30 @@ export default function DashboardOverviewPage() {
   }
   const maxDay = Math.max(...days.map((x) => x.total), 1);
 
-  /* ---------------- Top sellers (from real orders) ---------------- */
+  /* ---------------- Top sellers (from real orders) ----------------
+     Keyed by product_id — two different products sharing a title must
+     not merge into one row. Falls back to the title only when an order
+     has no product_id (legacy rows). */
   const topSellers = (() => {
-    const map = new Map<string, { title: string; img: string; qty: number; revenue: number }>();
+    const map = new Map<string, { key: string; title: string; img: string; qty: number; revenue: number }>();
     for (const o of activeOrders) {
-      const cur = map.get(o.product_title) ?? { title: o.product_title, img: o.product_img, qty: 0, revenue: 0 };
+      const key = o.product_id ? `id:${o.product_id}` : `title:${o.product_title}`;
+      const cur = map.get(key) ?? { key, title: o.product_title, img: o.product_img, qty: 0, revenue: 0 };
       cur.qty += o.quantity;
-      cur.revenue += o.total_amount;
-      map.set(o.product_title, cur);
+      cur.revenue += productAmount(o);
+      map.set(key, cur);
     }
     return [...map.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 5);
   })();
 
   const recentOrders = orders.slice(0, 5);
-  const todoCount = d.lockedOrders.length + d.uncontactedLeads.length + d.lowStockProducts.length;
+  /* Low (1–5) AND out-of-stock (0) both need attention — "All caught
+     up" must not show while anything is out. */
+  const todoCount =
+    d.lockedOrders.length +
+    d.uncontactedLeads.length +
+    d.lowStockProducts.length +
+    d.outOfStockProducts.length;
 
   return (
     <div className="space-y-4">
@@ -115,16 +143,11 @@ export default function DashboardOverviewPage() {
         title={`Welcome back, ${vendor?.store_name ?? "Seller"}`}
         subtitle="Here's what's happening with your store today."
         actions={
-          <>
-            <BtnOutline onClick={() => d.simulateNewOrder()}>
-              <Zap size={15} /> Test New Order
-            </BtnOutline>
-            <Link href="/dashboard/products">
-              <BtnPrimary>
-                <Plus size={15} /> Add Product
-              </BtnPrimary>
-            </Link>
-          </>
+          <Link href="/dashboard/products">
+            <BtnPrimary>
+              <Plus size={15} /> Add Product
+            </BtnPrimary>
+          </Link>
         }
       />
 
@@ -195,45 +218,40 @@ export default function DashboardOverviewPage() {
               {d.lowStockProducts.length} Low Stock Items
             </Link>
           )}
+          {d.outOfStockProducts.length > 0 && (
+            <Link
+              href="/dashboard/inventory"
+              className="flex shrink-0 items-center gap-2 rounded-full border border-red-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-gray-800 shadow-sm transition hover:shadow"
+            >
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-red-100 text-red-600">
+                <Box size={13} />
+              </span>
+              {d.outOfStockProducts.length} Out of Stock
+            </Link>
+          )}
         </section>
       ) : (
         <Card className="flex items-center gap-2.5 px-4 py-3.5">
           <CheckCircle2 size={18} className="shrink-0 text-[#008B74]" />
           <p className="text-[13px] font-bold text-gray-700">
-            All caught up — no locked orders, no uncontacted leads, no low stock.
+            All caught up — no locked orders, no uncontacted leads, no low or out-of-stock products.
           </p>
         </Card>
       )}
 
       {/* ===== Metric cards ===== */}
-      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-        <div className="rounded-2xl p-4 text-white shadow-sm sm:p-5" style={{ background: "linear-gradient(135deg,#F85606,#F51957)" }}>
-          <p className="flex items-center gap-1.5 text-[12px] font-bold text-white/90">
-            <Wallet size={14} /> Order Credits Wallet
-          </p>
-          <p className="mt-1.5 text-[26px] font-extrabold leading-none">{d.credits} Credits</p>
-          <p className="mt-1.5 text-[11px] font-semibold text-white/85">
-            Value: {formatBdt(d.credits * 5)} • 1 Credit = ৳5/Order
-          </p>
-          <button
-            onClick={() => d.recharge.setOpen(true)}
-            className="mt-3 w-full rounded-full bg-white py-2 text-[12px] font-extrabold text-[#F85606] transition active:scale-[0.98]"
-          >
-            + Recharge Credits
-          </button>
-        </div>
-
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-3">
         <StatCard
           icon={<TrendingUp size={15} />}
           iconBg="#E6F7F3"
           iconColor="#008B74"
-          label="Sales This Month"
+          label="Product Revenue This Month"
           value={formatBdt(monthSales)}
           sub={
             <>
               <span className="font-bold text-gray-700">{monthOrders.length} orders this month</span>
               <br />
-              Total sales (all time): {formatBdt(totalSales)}
+              Product revenue (all time, delivery excluded): {formatBdt(totalSales)}
             </>
           }
         />
@@ -257,7 +275,7 @@ export default function DashboardOverviewPage() {
                 {" • "}
                 <span className="font-bold text-rose-600">{failedCount} failed / returned</span>
                 <br />
-                {deliveredCount} delivered • Avg order {formatBdt(avgOrder)}
+                {deliveredCount} delivered • Avg product value {formatBdt(avgOrder)}
               </>
             )
           }
@@ -270,14 +288,18 @@ export default function DashboardOverviewPage() {
           label="Live Inventory"
           value={
             <>
-              {d.totalStockUnits} <span className="text-[13px] font-bold text-gray-400">Units in Stock</span>
+              {activeStockUnits} <span className="text-[13px] font-bold text-gray-400">Units in Stock</span>
             </>
           }
           sub={
             <>
-              {d.lowStockProducts.length > 0 ? (
+              {lowStockCount > 0 ? (
                 <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-extrabold text-red-600">
-                  <AlertTriangle size={11} /> {d.lowStockProducts.length} Low Stock (≤ 5)
+                  <AlertTriangle size={11} /> {lowStockCount} Low Stock (1–{LOW_STOCK_AT})
+                </span>
+              ) : outOfStockCount > 0 ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-extrabold text-red-600">
+                  <AlertTriangle size={11} /> {outOfStockCount} Out of Stock
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-extrabold text-[#008B74]">
@@ -298,7 +320,7 @@ export default function DashboardOverviewPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Sales Analytics</h2>
-              <p className="mt-0.5 text-[12px] text-gray-500">Revenue from real orders — last 14 days</p>
+              <p className="mt-0.5 text-[12px] text-gray-500">Product revenue from real orders — last 14 days (delivery excluded)</p>
             </div>
             <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-extrabold text-[#F85606]">
               {formatBdt(monthSales)} this month
@@ -329,7 +351,10 @@ export default function DashboardOverviewPage() {
                     <div
                       className="w-full max-w-[28px] rounded-t-lg transition-all"
                       style={{
-                        height: `${Math.max(day.total > 0 ? 6 : 2, (day.total / maxDay) * 100)}%`,
+                        /* No minimum height for real sales: a ৳50 day must
+                           render shorter than a ৳500 day. Zero days get
+                           only a thin gray placeholder bar. */
+                        height: day.total > 0 ? `${(day.total / maxDay) * 100}%` : "2%",
                         background:
                           day.total > 0 ? "linear-gradient(180deg,#F85606,#F51957)" : "#E5E7EB",
                       }}
@@ -411,21 +436,20 @@ export default function DashboardOverviewPage() {
             <ul className="mt-3 divide-y divide-gray-100">
               {recentOrders.map((o) => (
                 <li key={o.id}>
-                  <Link href="/dashboard/orders" className="flex items-center gap-3 py-3 transition hover:bg-gray-50">
+                  <Link href={`/dashboard/orders?order=${o.id}`} className="flex items-center gap-3 py-3 transition hover:bg-gray-50">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img src={o.product_img} alt={o.product_title} className="h-11 w-11 shrink-0 rounded-lg object-cover" />
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-2 text-[13px] font-bold text-gray-900">
                         <span className="truncate">#LB-{o.order_number} • {o.product_title}</span>
-                        {o.is_test && (
-                          <span className="shrink-0 rounded-full bg-gray-100 px-1.5 py-0.5 text-[9px] font-extrabold text-gray-500">TEST</span>
-                        )}
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-gray-400">
-                        {o.customer_name} • {formatDate(o.created_at)} • {timeAgo(o.minutes_ago)}
+                        {o.customer_name} • {formatDate(o.created_at)} • {timeAgo(minutesSince(o.created_at))}
                       </p>
                     </div>
-                    <span className="shrink-0 text-[13px] font-extrabold text-gray-900">{formatBdt(o.total_amount)}</span>
+                    {/* COD = total_amount (delivery already included) — labelled
+                        honestly: this page otherwise speaks product revenue. */}
+                    <span className="shrink-0 text-[13px] font-extrabold text-gray-900">COD {formatBdt(o.total_amount)}</span>
                     <StatusPill status={o.order_status} />
                   </Link>
                 </li>
@@ -436,7 +460,7 @@ export default function DashboardOverviewPage() {
 
         <Card className="p-4 sm:p-5">
           <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Top Selling Products</h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">By revenue from real orders</p>
+          <p className="mt-0.5 text-[12px] text-gray-500">By product revenue from real orders (delivery excluded)</p>
           {topSellers.length === 0 ? (
             <p className="mt-4 rounded-2xl bg-gray-50 px-3 py-5 text-center text-[12.5px] leading-relaxed text-gray-500" style={{ border: "1px dashed #D1D5DB" }}>
               No sales yet — your best sellers will rank here once orders come in.
@@ -444,7 +468,7 @@ export default function DashboardOverviewPage() {
           ) : (
             <ul className="mt-3 space-y-3">
               {topSellers.map((p, i) => (
-                <li key={p.title} className="flex items-center gap-3">
+                <li key={p.key} className="flex items-center gap-3">
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-[12px] font-extrabold text-[#F85606]">
                     {i + 1}
                   </span>

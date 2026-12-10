@@ -9,9 +9,31 @@
  * Security: totals are NEVER trusted from the client. The server
  * re-reads the product, computes delivery_charge from the product's
  * own delivery_inside_dhaka / delivery_outside_dhaka and
- * total_amount = offer_price × quantity + delivery_charge.
+ * total_amount = (offer_price × quantity − discount) + delivery_charge.
  * Uses the Supabase service-role key (SUPABASE_SERVICE_ROLE_KEY) —
  * never expose this key to the client.
+ *
+ * Optional body fields:
+ *   coupon_code   — vendor coupon, validated server-side (active, not
+ *                   expired, usage limit, min_order). Discount applies
+ *                   to the SUBTOTAL only; percent is capped at 90%.
+ *   reseller_code — reseller share code; unknown codes are ignored
+ *                   silently (the storefront only sends codes it made).
+ *
+ * Stock: the product's stock_quantity is decremented ATOMICALLY with
+ * the adjust_stock RPC (migration 0009) — ONE guarded UPDATE, so two
+ * concurrent orders can never both spend the same units. If the order
+ * insert then fails, the stock is restored with the same RPC.
+ * Stock can never go below 0. The matching variants[] entry is
+ * adjusted by the same RPC when the customer picked a variant.
+ *
+ * Free delivery: if the product has free_delivery_above set and
+ * (subtotal − discount) reaches it, delivery_charge is 0.
+ *
+ * Coupon usage: increment_coupon_used (migration 0009) runs BEFORE the
+ * order insert, so a coupon that just ran out fails the order with a
+ * clear 400 instead of silently taking the discount. If the order
+ * insert then fails, the consumed use is given back.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -36,10 +58,18 @@ type OrderBody = {
   customer_phone?: unknown;
   customer_address?: unknown;
   delivery_zone?: unknown;
+  variant?: unknown;
+  coupon_code?: unknown;
+  reseller_code?: unknown;
 };
 
 function badRequest(message: string) {
   return NextResponse.json({ success: false, error: message }, { status: 400 });
+}
+
+/** Round to 2 decimals (taka) so float maths never leaks into totals. */
+function round2(n: number) {
+  return Math.round(n * 100) / 100;
 }
 
 export async function POST(req: NextRequest) {
@@ -62,9 +92,17 @@ export async function POST(req: NextRequest) {
     typeof body.customer_address === "string" ? body.customer_address.trim() : "";
   const deliveryZone =
     typeof body.delivery_zone === "string" ? body.delivery_zone : "";
-  // `variant` (Size/Color) is optional client-side metadata only — the
-  // Part 1 orders table has no variant column, so it is accepted and
-  // ignored here. A future `variant` column can store it.
+  const rawCouponCode =
+    typeof body.coupon_code === "string" ? body.coupon_code.trim() : "";
+  const rawResellerCode =
+    typeof body.reseller_code === "string" ? body.reseller_code.trim() : "";
+  // `variant` (Size/Color) is optional: the storefront sends e.g.
+  // "Size: M, Color: Red". It is stored on the order and passed to
+  // adjust_stock so the matching variants[] entry stays in sync.
+  const variant =
+    typeof body.variant === "string" && body.variant.trim()
+      ? body.variant.trim()
+      : null;
 
   /* ---- Field validation ---- */
   if (!vendorId) return badRequest("vendor_id is required.");
@@ -117,7 +155,7 @@ export async function POST(req: NextRequest) {
   const { data: product, error: pErr } = await supabase
     .from("products")
     .select(
-      "id, vendor_id, regular_price, offer_price, stock_quantity, delivery_inside_dhaka, delivery_outside_dhaka, is_active"
+      "id, vendor_id, regular_price, offer_price, stock_quantity, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, is_active"
     )
     .eq("id", productId)
     .single();
@@ -134,13 +172,136 @@ export async function POST(req: NextRequest) {
     return badRequest("Not enough stock available for this product.");
   }
 
-  /* ---- Compute totals on the server (never trust client totals) ---- */
+  /* ---- Compute the subtotal on the server (never trust client totals) ---- */
   const unitPrice = product.offer_price ?? product.regular_price;
-  const deliveryCharge =
+  const subtotal = round2(unitPrice * quantity);
+
+  /* ---- Optional coupon: same rules as GET /api/coupons/validate ---- */
+  let discountAmount = 0;
+  let couponCode: string | null = null;
+  let appliedCoupon: { id: string } | null = null;
+  if (rawCouponCode) {
+    const { data: coupons, error: cErr } = await supabase
+      .from("coupons")
+      .select("id, code, kind, value, min_order, expiry, usage_limit, used, active")
+      .eq("vendor_id", vendorId)
+      .eq("active", true);
+    if (cErr) {
+      return NextResponse.json(
+        { success: false, error: "Could not validate the coupon. Please try again." },
+        { status: 500 }
+      );
+    }
+    // Case-insensitive match (codes are stored uppercase by the dashboard,
+    // but a customer may type lowercase). Never match across vendors.
+    const coupon = (coupons ?? []).find(
+      (c) => typeof c.code === "string" && c.code.toUpperCase() === rawCouponCode.toUpperCase()
+    );
+    if (!coupon) return badRequest("Invalid coupon code.");
+    const today = new Date().toISOString().slice(0, 10);
+    if (coupon.expiry && coupon.expiry < today) {
+      return badRequest("This coupon has expired.");
+    }
+    if (coupon.usage_limit > 0 && coupon.used >= coupon.usage_limit) {
+      return badRequest("This coupon has reached its usage limit.");
+    }
+    if (subtotal < Number(coupon.min_order ?? 0)) {
+      return badRequest(
+        `This coupon needs a minimum order of ৳${Number(coupon.min_order ?? 0)}.`
+      );
+    }
+    if (coupon.kind === "percent") {
+      // Percent is capped at 90% so a coupon can never wipe the subtotal.
+      discountAmount = round2((subtotal * Math.min(90, Number(coupon.value))) / 100);
+    } else {
+      // Flat can never exceed the subtotal.
+      discountAmount = round2(Math.min(Number(coupon.value), subtotal));
+    }
+    couponCode = coupon.code.toUpperCase();
+    appliedCoupon = { id: coupon.id };
+  }
+
+  /* ---- Delivery charge + free-delivery threshold ---- */
+  let deliveryCharge =
     deliveryZone === "inside_dhaka"
       ? product.delivery_inside_dhaka
       : product.delivery_outside_dhaka;
-  const totalAmount = unitPrice * quantity + deliveryCharge;
+  const freeAbove = product.free_delivery_above;
+  if (
+    freeAbove !== null &&
+    freeAbove !== undefined &&
+    subtotal - discountAmount >= Number(freeAbove)
+  ) {
+    deliveryCharge = 0;
+  }
+  // total_amount already INCLUDES delivery — the dashboard must NOT add
+  // delivery again when displaying this order.
+  const totalAmount = round2(subtotal - discountAmount + deliveryCharge);
+
+  /* ---- Optional reseller: unknown code is ignored, never fails the order.
+     The reseller's CURRENT margin_pct is snapshotted onto the order, so
+     later margin changes never rewrite this order's economics. ---- */
+  let resellerId: string | null = null;
+  let resellerMarginPct: number | null = null;
+  if (rawResellerCode) {
+    const { data: reseller } = await supabase
+      .from("resellers")
+      .select("id, margin_pct")
+      .eq("vendor_id", vendorId)
+      .eq("code", rawResellerCode)
+      .eq("active", true)
+      .maybeSingle();
+    if (reseller) {
+      resellerId = reseller.id;
+      resellerMarginPct =
+        reseller.margin_pct === null || reseller.margin_pct === undefined
+          ? null
+          : Number(reseller.margin_pct);
+    }
+  }
+
+  /* ---- STOCK DECREMENT (atomic RPC) — BEFORE the order insert ----
+     adjust_stock (migration 0009) does the whole decrement in ONE
+     guarded UPDATE under the row lock, so two concurrent orders can
+     never both read 10 and both write 7. It returns false when there
+     is not enough stock (or the product is gone) — this order must
+     NOT be created then. The chosen variant is passed along so the
+     matching variants[] entry is adjusted too. */
+  const { data: stockOk, error: stockErr } = await supabase.rpc(
+    "adjust_stock",
+    {
+      p_product_id: productId,
+      p_qty_delta: -quantity,
+      p_variant: variant,
+    }
+  );
+  if (stockErr || stockOk !== true) {
+    return badRequest("Not enough stock available for this product.");
+  }
+
+  /* ---- Coupon usage: increment BEFORE the order insert, atomically ----
+     increment_coupon_used returns false when the limit was hit between
+     validation and now (another order took the last use). That is a
+     real failure, not a silent discount drop: restore the stock and
+     tell the customer the coupon just ran out. */
+  let couponConsumed = false;
+  if (appliedCoupon) {
+    const { data: couponOk, error: couponErr } = await supabase.rpc(
+      "increment_coupon_used",
+      { p_coupon_id: appliedCoupon.id }
+    );
+    if (couponErr || couponOk !== true) {
+      await supabase.rpc("adjust_stock", {
+        p_product_id: productId,
+        p_qty_delta: quantity,
+        p_variant: variant,
+      });
+      return badRequest(
+        "This coupon just ran out — another order used the last one. Please remove the coupon and try again."
+      );
+    }
+    couponConsumed = true;
+  }
 
   /* ---- Insert the order (locked, pending, COD) ---- */
   const { data: order, error: insErr } = await supabase
@@ -149,12 +310,17 @@ export async function POST(req: NextRequest) {
       vendor_id: vendorId,
       product_id: productId,
       quantity,
+      variant,
       customer_name: customerName,
       customer_phone: customerPhone,
       customer_address: customerAddress,
       delivery_zone: deliveryZone,
       delivery_charge: deliveryCharge,
       total_amount: totalAmount,
+      coupon_code: couponCode,
+      discount_amount: discountAmount,
+      reseller_id: resellerId,
+      reseller_margin_pct: resellerMarginPct,
       payment_method: "COD",
       order_status: "pending",
       is_unlocked: false,
@@ -166,6 +332,19 @@ export async function POST(req: NextRequest) {
     .single();
 
   if (insErr || !order) {
+    // Order failed AFTER the stock was reserved (and possibly after a
+    // coupon use was consumed): restore both, atomically, so the units
+    // are sellable again and the coupon use is not burned.
+    await supabase.rpc("adjust_stock", {
+      p_product_id: productId,
+      p_qty_delta: quantity,
+      p_variant: variant,
+    });
+    if (couponConsumed && appliedCoupon) {
+      await supabase.rpc("decrement_coupon_used", {
+        p_coupon_id: appliedCoupon.id,
+      });
+    }
     return NextResponse.json(
       { success: false, error: "Could not create the order. Please try again." },
       { status: 500 }
@@ -173,7 +352,14 @@ export async function POST(req: NextRequest) {
   }
 
   return NextResponse.json(
-    { success: true, order_id: order.id, order_number: order.order_number },
+    {
+      success: true,
+      order_id: order.id,
+      order_number: order.order_number,
+      discount_amount: discountAmount,
+      delivery_charge: deliveryCharge,
+      total_amount: totalAmount,
+    },
     { status: 201 }
   );
 }

@@ -9,7 +9,8 @@
  * honest empty states instead of charts.
  *
  * - Date ranges: Last 7 / 30 / 90 days / All time.
- * - KPIs: Revenue, Orders, Average order value, Delivery success %
+ * - KPIs: Revenue (product revenue — delivery charges excluded), Orders,
+ *   Average order value, Delivery success %
  *   (delivered / (delivered + cancelled + returned); "—" when there are
  *   no closed orders yet).
  * - Daily sales bar chart — same visual pattern as the overview chart
@@ -38,7 +39,7 @@ import {
   PageHeader,
   StatCard,
 } from "../_lib/ui";
-import { formatBdt, formatDate } from "../_lib/helpers";
+import { formatBdt, formatDate, productAmount, productRevenue } from "../_lib/helpers";
 
 /* ------------------------------------------------------------------ */
 /* Range + grouping helpers                                            */
@@ -126,20 +127,28 @@ export default function AnalyticsPage() {
     return d.realOrders.filter((o) => new Date(o.created_at) >= start);
   }, [d.realOrders, rangeDef]);
 
-  const activeOrders = useMemo(
+  /* Sold orders only: confirmed + shipped + delivered. Pending orders
+     are unconfirmed, unpaid COD — not sold yet — so they must not count
+     as revenue, orders, average order value, chart days, grouped
+     summary rows or CSV rows. Cancelled/returned are excluded too. */
+  const soldOrders = useMemo(
     () =>
       rangeOrders.filter(
-        (o) => o.order_status !== "cancelled" && o.order_status !== "returned"
+        (o) =>
+          o.order_status === "confirmed" ||
+          o.order_status === "shipped" ||
+          o.order_status === "delivered"
       ),
     [rangeOrders]
   );
 
-  /* ---------------- KPIs ---------------- */
-  const revenue = useMemo(
-    () => activeOrders.reduce((s, o) => s + o.total_amount, 0),
-    [activeOrders]
-  );
-  const orderCount = activeOrders.length;
+  /* ---------------- KPIs ----------------
+     Revenue is PRODUCT revenue — total_amount minus delivery charges
+     (see productRevenue). Delivery is a courier cost, not store revenue.
+     All KPIs use the same soldOrders set as the chart, grouped summary
+     and CSV, so the cards and the chart can never disagree. */
+  const revenue = useMemo(() => productRevenue(soldOrders), [soldOrders]);
+  const orderCount = soldOrders.length;
   const avgOrderValue = orderCount > 0 ? revenue / orderCount : 0;
 
   const closed = useMemo(
@@ -179,18 +188,18 @@ export default function AnalyticsPage() {
       const day = startOfDay(now);
       day.setDate(day.getDate() - i);
       const key = day.toDateString();
-      const dayOrders = activeOrders.filter(
+      const dayOrders = soldOrders.filter(
         (o) => new Date(o.created_at).toDateString() === key
       );
       days.push({
         date: day,
         label: dayLabel(day),
         orders: dayOrders.length,
-        revenue: dayOrders.reduce((s, o) => s + o.total_amount, 0),
+        revenue: dayOrders.reduce((s, o) => s + productAmount(o), 0),
       });
     }
     return days;
-  }, [activeOrders, d.realOrders, rangeDef]);
+  }, [soldOrders, d.realOrders, rangeDef]);
 
   const maxDaily = Math.max(...daily.map((x) => x.revenue), 1);
 
@@ -200,7 +209,7 @@ export default function AnalyticsPage() {
       string,
       { label: string; sortKey: string; orders: number; revenue: number }
     >();
-    for (const o of activeOrders) {
+    for (const o of soldOrders) {
       const dt = new Date(o.created_at);
       const key = groupKey(group, dt);
       const cur = map.get(key) ?? {
@@ -210,32 +219,41 @@ export default function AnalyticsPage() {
         revenue: 0,
       };
       cur.orders += 1;
-      cur.revenue += o.total_amount;
+      cur.revenue += productAmount(o);
       map.set(key, cur);
     }
     return [...map.values()].sort((a, b) => (a.sortKey < b.sortKey ? 1 : -1));
-  }, [activeOrders, group]);
+  }, [soldOrders, group]);
 
-  /* ---------------- Best sellers (top 10 by revenue) ---------------- */
+  /* ---------------- Best sellers (top 10 by revenue) ----------------
+     Only orders that actually sold count: confirmed + shipped +
+     delivered — the same soldOrders set as the KPIs, chart and CSV.
+     Pending orders are unconfirmed, unpaid COD — not sold yet.
+     Cancelled/returned are excluded too. Keyed by product_id so
+     two different products sharing a title never merge; falls back to
+     the title only when an order has no product_id. Revenue is product
+     revenue (delivery excluded). */
   const bestSellers = useMemo(() => {
-    const map = new Map<string, { title: string; img: string; qty: number; revenue: number }>();
-    for (const o of activeOrders) {
-      const cur = map.get(o.product_title) ?? {
+    const map = new Map<string, { key: string; title: string; img: string; qty: number; revenue: number }>();
+    for (const o of soldOrders) {
+      const key = o.product_id ? `id:${o.product_id}` : `title:${o.product_title}`;
+      const cur = map.get(key) ?? {
+        key,
         title: o.product_title,
         img: o.product_img,
         qty: 0,
         revenue: 0,
       };
       cur.qty += o.quantity;
-      cur.revenue += o.total_amount;
-      map.set(o.product_title, cur);
+      cur.revenue += productAmount(o);
+      map.set(key, cur);
     }
     return [...map.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 10);
-  }, [activeOrders]);
+  }, [soldOrders]);
 
   /* ---------------- CSV download (per-day revenue report) ---------------- */
   const downloadCsv = () => {
-    const header = "Date,Orders,Revenue (BDT)\n";
+    const header = "Date,Orders,Product Revenue (BDT)\n";
     const rows = daily
       .map((x) => [x.date.toLocaleDateString("en-GB"), x.orders, x.revenue].map(csvEscape).join(","))
       .join("\n");
@@ -249,8 +267,23 @@ export default function AnalyticsPage() {
     d.showToast("Revenue report downloaded as CSV.");
   };
 
+  /* ---------------- 365-day cap (All time) ----------------
+     The daily chart/report silently caps at 365 days (see `daily`
+     above). When the store's oldest order is older than that, say so
+     honestly next to the chart AND next to the KPI cards and the CSV
+     export, so the displayed scope is one consistent truth: the KPIs
+     cover all time, the chart and CSV cover only the last 365 days. */
+  const oldestOrderAgeDays = useMemo(() => {
+    if (d.realOrders.length === 0) return 0;
+    const oldest = Math.min(
+      ...d.realOrders.map((o) => new Date(o.created_at).getTime())
+    );
+    return Math.floor((Date.now() - oldest) / 86400000);
+  }, [d.realOrders]);
+  const chartCappedAt365 = range === "all" && oldestOrderAgeDays > 365;
+
   const hasOrders = d.realOrders.length > 0;
-  const hasRangeOrders = activeOrders.length > 0;
+  const hasRangeOrders = soldOrders.length > 0;
 
   return (
     <div className="space-y-4">
@@ -283,6 +316,12 @@ export default function AnalyticsPage() {
       </div>
 
       {/* ===== KPI cards ===== */}
+      {chartCappedAt365 && (
+        <p className="rounded-2xl border border-amber-100 bg-amber-50 px-4 py-2.5 text-[12px] font-bold leading-relaxed text-amber-800">
+          Showing the last 365 days — the chart and CSV below cover only the
+          last 365 days, while these totals cover all time.
+        </p>
+      )}
       <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           icon={<TrendingUp size={16} />}
@@ -290,7 +329,7 @@ export default function AnalyticsPage() {
           iconColor="#F85606"
           label="Revenue"
           value={formatBdt(revenue)}
-          sub={`${rangeDef.label} • cancelled & returned excluded`}
+          sub={`Product revenue — delivery charges excluded • ${rangeDef.label} • confirmed, shipped & delivered only (pending orders are not counted as sold)`}
         />
         <StatCard
           icon={<ShoppingBag size={16} />}
@@ -298,7 +337,7 @@ export default function AnalyticsPage() {
           iconColor="#2563EB"
           label="Orders"
           value={orderCount}
-          sub={`${rangeDef.label} • active orders`}
+          sub={`${rangeDef.label} • confirmed, shipped & delivered orders only`}
         />
         <StatCard
           icon={<BarChart3 size={16} />}
@@ -340,7 +379,12 @@ export default function AnalyticsPage() {
               Daily Sales
             </h2>
             <p className="mt-0.5 text-[12px] text-gray-500">
-              Revenue from real orders — {rangeDef.label.toLowerCase()}
+              Product revenue — delivery charges excluded • {rangeDef.label.toLowerCase()}
+              {chartCappedAt365 && (
+                <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-extrabold text-amber-700">
+                  Showing the last 365 days
+                </span>
+              )}
             </p>
           </div>
           <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-extrabold text-[#F85606]">
@@ -382,7 +426,10 @@ export default function AnalyticsPage() {
                   <div
                     className="w-full max-w-[28px] rounded-t-lg transition-all"
                     style={{
-                      height: `${Math.max(day.revenue > 0 ? 6 : 2, (day.revenue / maxDaily) * 100)}%`,
+                      /* No minimum height for real sales: a small day must
+                         render shorter than a big day. Zero days get only
+                         a thin gray placeholder bar. */
+                      height: day.revenue > 0 ? `${(day.revenue / maxDaily) * 100}%` : "2%",
                       background:
                         day.revenue > 0
                           ? "linear-gradient(180deg,#F85606,#F51957)"
@@ -408,7 +455,7 @@ export default function AnalyticsPage() {
               Sales Summary
             </h2>
             <p className="mt-0.5 text-[12px] text-gray-500">
-              Orders, revenue and average order value — {rangeDef.label.toLowerCase()}
+              Orders, product revenue (delivery charges excluded) and average order value — {rangeDef.label.toLowerCase()}
             </p>
           </div>
           <div className="flex gap-1 rounded-full border border-gray-200 bg-gray-50 p-1">
@@ -431,7 +478,7 @@ export default function AnalyticsPage() {
             <EmptyState
               icon={<BarChart3 size={26} />}
               title="No sales to summarize"
-              body={`There are no active orders in ${rangeDef.label.toLowerCase()}. The summary will fill in once orders come in.`}
+              body={`There are no confirmed, shipped or delivered orders in ${rangeDef.label.toLowerCase()}. The summary will fill in once orders come in.`}
             />
           </div>
         ) : (
@@ -481,7 +528,8 @@ export default function AnalyticsPage() {
           <Package size={16} style={{ color: "#F85606" }} /> Best Sellers
         </h2>
         <p className="mt-0.5 text-[12px] text-gray-500">
-          Top 10 products by revenue — {rangeDef.label.toLowerCase()}
+          Top 10 products by revenue — {rangeDef.label.toLowerCase()} • confirmed,
+          shipped &amp; delivered orders only (pending orders are not sold yet)
         </p>
         {bestSellers.length === 0 ? (
           <div className="mt-4">
@@ -505,7 +553,7 @@ export default function AnalyticsPage() {
                 </thead>
                 <tbody>
                   {bestSellers.map((p, i) => (
-                    <tr key={p.title} className="border-b border-gray-50 text-[13px] last:border-0 hover:bg-gray-50">
+                    <tr key={p.key} className="border-b border-gray-50 text-[13px] last:border-0 hover:bg-gray-50">
                       <td className="py-3 pr-3 font-extrabold text-gray-400">{i + 1}</td>
                       <td className="py-3 pr-3">
                         <span className="flex items-center gap-2.5">
@@ -527,7 +575,7 @@ export default function AnalyticsPage() {
             </div>
             <ul className="mt-4 space-y-2.5 md:hidden">
               {bestSellers.map((p, i) => (
-                <li key={p.title} className="flex items-center gap-3 rounded-xl border border-gray-100 bg-gray-50/60 px-3.5 py-3">
+                <li key={p.key} className="flex items-center gap-3 rounded-xl border border-gray-100 bg-gray-50/60 px-3.5 py-3">
                   <span className="text-[13px] font-extrabold text-gray-400">{i + 1}</span>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.img} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-gray-100 object-cover" />
@@ -552,7 +600,12 @@ export default function AnalyticsPage() {
               Revenue Report
             </h2>
             <p className="mt-0.5 text-[12px] text-gray-500">
-              Per-day breakdown — {rangeDef.label.toLowerCase()} • download the same data as CSV
+              Per-day product revenue (delivery charges excluded) — {rangeDef.label.toLowerCase()} • download the same data as CSV
+              {chartCappedAt365 && (
+                <span className="ml-1.5 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-extrabold text-amber-700">
+                  Showing the last 365 days
+                </span>
+              )}
             </p>
           </div>
           <BtnOutline onClick={downloadCsv} disabled={!hasRangeOrders}>
@@ -608,8 +661,10 @@ export default function AnalyticsPage() {
       </Card>
 
       <p className="pb-2 text-center text-[11px] leading-relaxed text-gray-400">
-        All figures are calculated from your real orders. Cancelled and returned
-        orders are excluded from revenue, orders and best sellers.
+        All figures are calculated from your real orders. Revenue is product
+        revenue — delivery charges excluded. Cancelled and returned orders
+        are excluded from revenue, orders and best sellers; pending orders
+        are not counted as sold.
       </p>
     </div>
   );

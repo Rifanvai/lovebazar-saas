@@ -4,19 +4,25 @@
  * Love Bazar Seller Dashboard — Notifications
  * Route: app/dashboard/notifications/page.tsx
  *
- * Notifications are DERIVED from real provider data — no new table, no
- * invented events:
- *  - locked (new) orders        -> "New order #LB-x"
- *  - low-stock products         -> "Low stock: {title} ({n} left)"
+ * Notifications are DERIVED from real provider data via the shared
+ * helpers in ../_lib/notifications (no new table, no invented events):
+ *  - locked (new) orders        -> "New order #LB-x" (< 24h old) or
+ *                                  "Order #LB-x — still locked" (24h+)
  *  - delivered orders           -> "Order #LB-x delivered"
+ *  - cancelled / returned orders -> "Order #LB-x cancelled" / "returned"
+ *  - low-stock products         -> "Low stock: {title} ({n} left)"
  *  - credits < 5                -> low-credits payment reminder
  *
- * Read/unread state is session-only (a useState set). Clicking an item
- * marks it read and navigates: orders -> /dashboard/orders, stock ->
- * /dashboard/inventory, payment -> the recharge modal.
+ * Read state PERSISTS in localStorage ('lb-notif-read') — refresh no
+ * longer marks everything unread, and "Mark all read" sticks.
+ * The Settings notification toggles are honoured here: order / payment /
+ * stock items are hidden when the matching toggle is off (prefs are
+ * re-read on mount and whenever the page gains focus). The list is
+ * capped at the 50 most recent items. Low-stock / low-credits items
+ * have no real time, so they show "Ongoing" — never "Just now".
  */
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertTriangle,
@@ -26,22 +32,23 @@ import {
   Package,
   PackageCheck,
   ShoppingCart,
+  XCircle,
 } from "lucide-react";
 import { useDashboard } from "../_lib/data";
 import { BtnOutline, Card, EmptyState, PageHeader } from "../_lib/ui";
-import { formatBdt, timeAgo } from "../_lib/helpers";
+import { timeAgo } from "../_lib/helpers";
+import {
+  applyNotifPrefs,
+  buildNotifications,
+  loadReadIds,
+  MAX_NOTIFICATIONS_SHOWN,
+  readNotifPrefs,
+  saveReadIds,
+  unreadCount as countUnread,
+  type NotifItem,
+  type NotifPrefs,
+} from "../_lib/notifications";
 import { cn } from "../../../lib/utils/cn";
-
-type NotifType = "order" | "stock" | "payment";
-
-type NotifItem = {
-  id: string;
-  type: NotifType;
-  title: string;
-  body: string;
-  minutesAgo: number;
-  target: "orders" | "inventory" | "recharge";
-};
 
 type FilterKey = "all" | "unread" | "order" | "stock" | "payment";
 
@@ -58,59 +65,41 @@ export default function NotificationsPage() {
   const router = useRouter();
   const [filter, setFilter] = useState<FilterKey>("all");
   const [readIds, setReadIds] = useState<ReadonlySet<string>>(new Set());
+  const [readLoaded, setReadLoaded] = useState(false);
+  const [prefs, setPrefs] = useState<NotifPrefs>(() => readNotifPrefs());
+
+  // Load persisted read state once on mount; re-read the Settings
+  // toggles on mount and whenever the page gains focus (so a toggle
+  // changed in Settings applies the next time this page loads).
+  useEffect(() => {
+    setReadIds(loadReadIds());
+    setReadLoaded(true);
+    const refreshPrefs = () => setPrefs(readNotifPrefs());
+    refreshPrefs();
+    window.addEventListener("focus", refreshPrefs);
+    return () => window.removeEventListener("focus", refreshPrefs);
+  }, []);
+
+  // Persist read state on every change (but not before the stored
+  // state has loaded, or the first render would wipe it).
+  useEffect(() => {
+    if (!readLoaded) return;
+    saveReadIds(readIds);
+  }, [readIds, readLoaded]);
 
   const items = useMemo<NotifItem[]>(() => {
-    const list: NotifItem[] = [];
+    const all = buildNotifications(d);
+    return applyNotifPrefs(all, prefs);
+  }, [d, prefs]);
 
-    for (const o of d.lockedOrders) {
-      list.push({
-        id: `order-new-${o.id}`,
-        type: "order",
-        title: `New order #LB-${o.order_number} — ${formatBdt(o.total_amount)}`,
-        body: `${o.customer_name} ordered ${o.product_title}. Unlock it to see the customer details.`,
-        minutesAgo: o.minutes_ago,
-        target: "orders",
-      });
-    }
+  /* The FULL unfiltered list — used for "Mark all read" (so a
+   * prefs-hidden item cannot resurrect as unread when its toggle is
+   * turned back on) and for telling a truly empty inbox apart from
+   * one hidden by the Settings toggles. */
+  const allItems = useMemo<NotifItem[]>(() => buildNotifications(d), [d]);
+  const prefsHideEverything = items.length === 0 && allItems.length > 0;
 
-    for (const o of d.realOrders.filter((o) => o.order_status === "delivered")) {
-      list.push({
-        id: `order-delivered-${o.id}`,
-        type: "order",
-        title: `Order #LB-${o.order_number} delivered`,
-        body: `${o.product_title} reached ${o.customer_name}.`,
-        minutesAgo: o.minutes_ago,
-        target: "orders",
-      });
-    }
-
-    for (const p of d.lowStockProducts) {
-      list.push({
-        id: `stock-${p.id}`,
-        type: "stock",
-        title: `Low stock: ${p.title} (${p.stock_quantity} left)`,
-        body: "Restock soon so this product stays available for customers.",
-        minutesAgo: 0,
-        target: "inventory",
-      });
-    }
-
-    if (d.credits < 5) {
-      list.push({
-        id: "payment-low-credits",
-        type: "payment",
-        title: `Low credits — you have ${d.credits} credits left. Recharge to keep unlocking orders.`,
-        body: "1 Credit = ৳5 per order unlock. Recharge before your next order arrives.",
-        minutesAgo: 0,
-        target: "recharge",
-      });
-    }
-
-    // Most recent first.
-    return list.sort((a, b) => a.minutesAgo - b.minutesAgo);
-  }, [d.lockedOrders, d.realOrders, d.lowStockProducts, d.credits]);
-
-  const unreadCount = items.filter((i) => !readIds.has(i.id)).length;
+  const unreadCount = countUnread(items, readIds);
 
   const visible = useMemo(() => {
     if (filter === "all") return items;
@@ -118,10 +107,27 @@ export default function NotificationsPage() {
     return items.filter((i) => i.type === filter);
   }, [items, filter, readIds]);
 
-  const markAllRead = () => setReadIds(new Set(items.map((i) => i.id)));
+  // Cap the rendered list at the 50 most recent items.
+  const capped = visible.slice(0, MAX_NOTIFICATIONS_SHOWN);
+  const isCapped = visible.length > MAX_NOTIFICATIONS_SHOWN;
+
+  /* The header bell only refreshes on mount/focus, so every save of
+   * read-ids dispatches 'lb-notif-changed' for the layout listener. */
+  const dispatchNotifChanged = () => {
+    window.dispatchEvent(new CustomEvent("lb-notif-changed"));
+  };
+
+  const markAllRead = () => {
+    /* Mark ALL notification ids — from the full unfiltered list, not
+     * just the prefs-filtered ones — so re-enabling a toggle cannot
+     * resurrect items as unread. */
+    setReadIds(new Set(allItems.map((i) => i.id)));
+    dispatchNotifChanged();
+  };
 
   const openItem = (item: NotifItem) => {
     setReadIds((prev) => new Set(prev).add(item.id));
+    dispatchNotifChanged();
     if (item.target === "orders") router.push("/dashboard/orders");
     else if (item.target === "inventory") router.push("/dashboard/inventory");
     else d.recharge.setOpen(true);
@@ -132,6 +138,8 @@ export default function NotificationsPage() {
       return { icon: <Package size={18} />, bg: "#FFF7ED", fg: "#D97706" };
     if (item.type === "payment")
       return { icon: <CircleDollarSign size={18} />, bg: "#FEF2F2", fg: "#DC2626" };
+    if (item.id.startsWith("order-cancelled-") || item.id.startsWith("order-returned-"))
+      return { icon: <XCircle size={18} />, bg: "#FEF2F2", fg: "#DC2626" };
     if (item.id.startsWith("order-delivered-"))
       return { icon: <PackageCheck size={18} />, bg: "#E6F7F3", fg: "#008B74" };
     return { icon: <ShoppingCart size={18} />, bg: "#FFF1E6", fg: "#F85606" };
@@ -152,11 +160,27 @@ export default function NotificationsPage() {
       />
 
       {items.length === 0 ? (
-        <EmptyState
-          icon={<Bell size={26} />}
-          title="You're all caught up"
-          body="You're all caught up — no notifications."
-        />
+        prefsHideEverything ? (
+          <EmptyState
+            icon={<Bell size={26} />}
+            title="Notifications are turned off"
+            body="You have notifications, but every notification type is turned off in Settings — nothing is shown here until you turn one back on."
+            action={
+              <a
+                href="/dashboard/settings"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+              >
+                Open Notification Settings
+              </a>
+            }
+          />
+        ) : (
+          <EmptyState
+            icon={<Bell size={26} />}
+            title="You're all caught up"
+            body="You're all caught up — no notifications."
+          />
+        )
       ) : (
         <>
           {/* Filter tabs */}
@@ -195,6 +219,12 @@ export default function NotificationsPage() {
             })}
           </div>
 
+          {isCapped && (
+            <p className="text-[12px] font-bold text-gray-500">
+              Showing the {MAX_NOTIFICATIONS_SHOWN} most recent notifications.
+            </p>
+          )}
+
           {visible.length === 0 ? (
             <EmptyState
               icon={<Bell size={26} />}
@@ -207,7 +237,7 @@ export default function NotificationsPage() {
             />
           ) : (
             <Card className="divide-y divide-gray-100 overflow-hidden">
-              {visible.map((item) => {
+              {capped.map((item) => {
                 const isRead = readIds.has(item.id);
                 const visual = iconFor(item);
                 return (
@@ -244,7 +274,7 @@ export default function NotificationsPage() {
                         {item.body}
                       </span>
                       <span className="mt-1 block text-[11px] font-bold text-gray-400">
-                        {timeAgo(item.minutesAgo)}
+                        {item.minutesAgo === null ? "Ongoing" : timeAgo(item.minutesAgo)}
                       </span>
                     </span>
                   </button>
@@ -253,7 +283,7 @@ export default function NotificationsPage() {
             </Card>
           )}
 
-          {d.credits < 5 && (
+          {prefs.payment && d.credits < 5 && (
             <div className="flex items-start gap-2.5 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-[12.5px] leading-relaxed text-red-800">
               <AlertTriangle size={16} className="mt-0.5 shrink-0" />
               <span>

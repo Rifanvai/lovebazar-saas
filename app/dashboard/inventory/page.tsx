@@ -37,6 +37,14 @@ function stockStatus(qty: number): "in" | "low" | "out" {
   return "in";
 }
 
+/** Stock shown for a product: with variants it is the sum of the variant
+ * stocks, otherwise the stored quantity. */
+function displayStock(p: ProductRow): number {
+  if (p.variants.length > 1)
+    return p.variants.reduce((s, v) => s + (Number.isFinite(v.stock) ? v.stock : 0), 0);
+  return p.stock_quantity;
+}
+
 function StockPill({ qty }: { qty: number }) {
   const s = stockStatus(qty);
   if (s === "out")
@@ -83,6 +91,23 @@ function StockControl({ product }: { product: ProductRow }) {
   }
 
   const qty = product.stock_quantity;
+  // With variants, stock is owned by the variants (total = their sum), so
+  // it is read-only here — edit variants on the Products page instead.
+  const multiVariant = product.variants.length > 1;
+  const variantTotal = product.variants.reduce(
+    (s, v) => s + (Number.isFinite(v.stock) ? v.stock : 0),
+    0
+  );
+  if (multiVariant) {
+    return (
+      <div title="Total stock is the sum of the variant stocks — edit variants on the Products page.">
+        <p className="whitespace-nowrap text-[13px] font-extrabold text-gray-900">
+          {variantTotal} units
+        </p>
+        <p className="whitespace-nowrap text-[11px] text-gray-400">Sum of variant stocks</p>
+      </div>
+    );
+  }
   return (
     <div className="flex items-center gap-1.5">
       <button
@@ -133,9 +158,18 @@ function ProductThumb({ product }: { product: ProductRow }) {
       <div className="min-w-0">
         <p className="truncate text-[13px] font-bold text-gray-900">{product.title}</p>
         <p className="mt-0.5 text-[11px] font-semibold tracking-wide text-gray-400">
-          SKU {product.id.slice(0, 8).toUpperCase()}
+          Product ID {product.id.slice(0, 8).toUpperCase()}
           {!product.is_active && <span className="text-gray-500"> · Hidden</span>}
         </p>
+        {product.variants.length > 1 && (
+          <ul className="mt-1 space-y-0.5">
+            {product.variants.map((v, i) => (
+              <li key={i} className="text-[11px] font-semibold text-gray-500">
+                {v.size} • {v.color}: {v.stock} unit{v.stock === 1 ? "" : "s"}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
     </div>
   );
@@ -197,8 +231,8 @@ export default function InventoryPage() {
           iconBg="#FEF3C7"
           iconColor="#D97706"
           label="Low Stock Items"
-          value={d.lowStockProducts.length}
-          sub={`${LOW_STOCK_AT} units or fewer — restock soon`}
+          value={lowStock.length}
+          sub={`1 to ${LOW_STOCK_AT} units — restock soon`}
         />
         <StatCard
           icon={<PackageX size={16} />}
@@ -206,7 +240,7 @@ export default function InventoryPage() {
           iconColor="#DC2626"
           label="Out of Stock Items"
           value={outOfStock.length}
-          sub="Hidden from buyers until restocked"
+          sub="Shown as Out of Stock until restocked"
         />
       </div>
 
@@ -225,8 +259,9 @@ export default function InventoryPage() {
         />
       ) : (
         <>
-          {/* Low-stock alerts */}
-          {d.lowStockProducts.length > 0 && (
+          {/* Low-stock alerts — 1–5 units only, same as the Low Stock
+              stat/tab above. Out-of-stock (0) products are separate. */}
+          {lowStock.length > 0 && (
             <Card className="p-4 sm:p-5">
               <div className="flex items-start gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600">
@@ -237,13 +272,13 @@ export default function InventoryPage() {
                     Low-stock alerts
                   </p>
                   <p className="mt-0.5 text-[12.5px] leading-relaxed text-gray-500">
-                    {d.lowStockProducts.length} product{d.lowStockProducts.length === 1 ? " is" : "s are"}{" "}
-                    running low or out of stock. Restock them before customers miss out.
+                    {lowStock.length} product{lowStock.length === 1 ? " is" : "s are"}{" "}
+                    running low. Restock them before customers miss out.
                   </p>
                 </div>
               </div>
               <ul className="mt-3 divide-y divide-gray-100 border-t border-gray-100">
-                {d.lowStockProducts.map((p) => (
+                {lowStock.map((p) => (
                   <li key={p.id} className="flex items-center gap-3 py-2.5">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
@@ -256,9 +291,7 @@ export default function InventoryPage() {
                         {p.title}
                       </span>
                       <span className="mt-0.5 block text-[12px] text-gray-500">
-                        {p.stock_quantity === 0
-                          ? "Out of stock"
-                          : `${p.stock_quantity} unit${p.stock_quantity === 1 ? "" : "s"} left`}
+                        {p.stock_quantity} unit{p.stock_quantity === 1 ? "" : "s"} left
                         {" · "}
                         {formatBdt(p.offer_price ?? p.regular_price)}
                       </span>
@@ -328,7 +361,7 @@ export default function InventoryPage() {
                       <StockControl product={p} />
                     </td>
                     <td className="px-3 py-3">
-                      <StockPill qty={p.stock_quantity} />
+                      <StockPill qty={displayStock(p)} />
                     </td>
                   </tr>
                 ))}
@@ -337,7 +370,7 @@ export default function InventoryPage() {
             {visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] leading-relaxed text-gray-500">
                 {filter === "low"
-                  ? "No products are running low — every active product has more than 5 units."
+                  ? "No products are running low — every product has more than 5 units."
                   : "No products are out of stock right now."}
               </p>
             )}
@@ -354,7 +387,7 @@ export default function InventoryPage() {
                       {formatBdt(p.offer_price ?? p.regular_price)}
                     </p>
                     <div className="mt-1.5">
-                      <StockPill qty={p.stock_quantity} />
+                      <StockPill qty={displayStock(p)} />
                     </div>
                   </div>
                   <StockControl product={p} />
@@ -365,7 +398,7 @@ export default function InventoryPage() {
               <Card className="p-6 text-center">
                 <p className="text-[13px] leading-relaxed text-gray-500">
                   {filter === "low"
-                    ? "No products are running low — every active product has more than 5 units."
+                    ? "No products are running low — every product has more than 5 units."
                     : "No products are out of stock right now."}
                 </p>
               </Card>
@@ -383,8 +416,7 @@ export default function InventoryPage() {
           <div className="min-w-0">
             <p className="text-[15px] font-extrabold tracking-tight text-gray-900">Stock History</p>
             <p className="mt-1 text-[13px] leading-relaxed text-gray-500">
-              Stock history will be recorded here once stock changes are tracked (migration 0007
-              adds inventory history). For now, stock levels above are live.
+              Stock history is not recorded yet — stock levels above are live.
             </p>
           </div>
         </div>

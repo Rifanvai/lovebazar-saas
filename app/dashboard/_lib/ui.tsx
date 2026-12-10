@@ -96,7 +96,7 @@ export const NAV_ITEMS: NavItem[] = [
 export const NAV_FOOTER_ITEMS = [
   { key: "live-store", label: "View Live Store", href: "", icon: <ExternalLink size={18} /> },
   { key: "shop-home", label: "Shop Home", href: "/", icon: <Home size={18} /> },
-  { key: "account", label: "Account & Settings", href: "/account", icon: <User size={18} /> },
+  { key: "account", label: "My Account", href: "/account", icon: <User size={18} /> },
 ];
 
 /* ------------------------------------------------------------------ */
@@ -366,7 +366,9 @@ export function FraudBadge({ rate }: { rate: number | null }) {
     );
   return (
     <span className="inline-flex items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] font-bold text-red-600">
-      <AlertTriangle size={12} /> High Risk: {rate}% Return
+      {/* rate is the DELIVERY-SUCCESS rate, so the return rate is
+          100 − rate: 30% success means 70% return, not 30%. */}
+      <AlertTriangle size={12} /> High Risk: {100 - rate}% Return
     </span>
   );
 }
@@ -380,7 +382,14 @@ export function StatusPill({ status }: { status: OrderStatus }) {
     cancelled: { bg: "#FEF2F2", fg: "#DC2626", label: "Cancelled" },
     returned: { bg: "#FEF2F2", fg: "#DC2626", label: "Returned" },
   };
-  const s = map[status];
+  // Unknown statuses (e.g. a value added later) fall back to a neutral
+  // gray pill showing the raw status text instead of crashing on
+  // undefined bg/fg.
+  const s = map[status] ?? {
+    bg: "#F3F4F6",
+    fg: "#4B5563",
+    label: String(status),
+  };
   return (
     <span
       className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold capitalize"

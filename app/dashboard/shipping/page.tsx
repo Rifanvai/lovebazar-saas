@@ -4,16 +4,21 @@
  * Love Bazar Seller Dashboard — Shipping & Courier
  * Route: app/dashboard/shipping/page.tsx
  *
- * Courier connections, parcel creation, delivery charges, delivery
- * history, shipment cancellation, returns and COD collection — all from
- * REAL data only.
+ * Courier connections, delivery charges, delivery history, returns and
+ * COD collection — all from REAL data only. Parcels are shipped from
+ * the Orders page (Courier modal, with the real tracking ID); a shipped
+ * order is cancelled from the Orders status dropdown too. This page
+ * keeps the operational lists — it never duplicates the Orders flows
+ * and never totals money (money totals live on Payments only).
  *
  * Honesty rules (hard):
- * - A courier shows "Connected" ONLY when a row exists in the
- *   courier_accounts table (migration 0007) for this vendor + provider.
- *   Before migration 0007 runs, the table does not exist, so every
- *   provider shows "Not connected" and any connection is kept in
- *   component state only, labelled "Saved on this device only".
+ * - A courier shows "Credentials saved" ONLY when a row exists in the
+ *   courier_accounts table for this vendor + provider. Before the table
+ *   exists, every provider shows "Not connected" and any connection is
+ *   kept in component state only, labelled "Saved on this device only".
+ * - Saving credentials is NOT an API integration. Shipping is manual —
+ *   the vendor creates parcels in the courier's own app and pastes the
+ *   tracking ID on the Orders page. Never claim any API integration.
  * - Tracking IDs are NEVER generated — the vendor types the real ID
  *   from the courier's own app/website.
  * - No courier, shipment, tracking ID or delivery is ever invented.
@@ -26,7 +31,6 @@ import {
   Check,
   CheckCircle2,
   KeyRound,
-  Package,
   PackageCheck,
   RotateCcw,
   ShieldCheck,
@@ -35,22 +39,20 @@ import {
   XCircle,
 } from "lucide-react";
 import { getDashboardSupabase, useDashboard } from "../_lib/data";
-import { COURIERS, type CourierId, type OrderRow } from "../_lib/types";
+import { COURIERS, type CourierId } from "../_lib/types";
 import {
   BtnOutline,
   BtnPrimary,
   Card,
   EmptyState,
   Field,
-  Modal,
   PageHeader,
   SetupNote,
   StatCard,
   StatusPill,
-  Toggle,
   inputCls,
 } from "../_lib/ui";
-import { formatBdt, formatDate, timeAgo } from "../_lib/helpers";
+import { codAmount, formatBdt, formatDate, productAmount, timeAgo } from "../_lib/helpers";
 
 /* ------------------------------------------------------------------ */
 /* Types                                                               */
@@ -96,18 +98,9 @@ export default function ShippingPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [formBusy, setFormBusy] = useState(false);
 
-  /* Preferred courier: session state until migration 0007 persists it. */
-  const [preferred, setPreferred] = useState<CourierId | null>(null);
-  const [preferredSaved, setPreferredSaved] = useState(false);
-
-  /* Create Parcel */
-  const [parcelOrderId, setParcelOrderId] = useState("");
-  const [parcelCourier, setParcelCourier] = useState<CourierId>("steadfast");
-  const [trackingId, setTrackingId] = useState("");
-  const [parcelBusy, setParcelBusy] = useState(false);
-
-  /* Cancel shipment confirm dialog */
-  const [cancelTarget, setCancelTarget] = useState<OrderRow | null>(null);
+  /* Preferred courier comes from the provider (courier_accounts.is_preferred).
+   * The provider's d.setPreferredCourier persists it; this page never
+   * writes vendors.preferred_courier (dead column) or keeps local state. */
 
   /* ---------------- Load courier accounts (real rows only) ---------------- */
   useEffect(() => {
@@ -144,13 +137,6 @@ export default function ShippingPage() {
           };
         });
         setAccounts(next);
-        const pref = (data as Array<Record<string, unknown>>).find(
-          (r) => r.is_preferred === true
-        );
-        if (pref && isCourierId(String(pref.provider ?? ""))) {
-          setPreferred(String(pref.provider) as CourierId);
-          setPreferredSaved(true);
-        }
       } catch {
         if (!cancelled) {
           setTableReady(false);
@@ -176,11 +162,16 @@ export default function ShippingPage() {
       ),
     [d.realOrders]
   );
+  /* Returns: RETURNED orders only. A cancelled-before-shipment order
+   * had no money collected and nothing returned, so it must not
+   * inflate "Total returned value". Cancelled orders are counted
+   * separately below. */
   const returnOrders = useMemo(
-    () =>
-      d.realOrders.filter(
-        (o) => o.order_status === "returned" || o.order_status === "cancelled"
-      ),
+    () => d.realOrders.filter((o) => o.order_status === "returned"),
+    [d.realOrders]
+  );
+  const cancelledOrders = useMemo(
+    () => d.realOrders.filter((o) => o.order_status === "cancelled"),
     [d.realOrders]
   );
   const codOrders = useMemo(
@@ -192,24 +183,10 @@ export default function ShippingPage() {
       ),
     [d.realOrders]
   );
-  const codTotal = useMemo(
-    () => codOrders.reduce((s, o) => s + o.total_amount + o.delivery_charge, 0),
-    [codOrders]
-  );
-  const returnsTotal = useMemo(
-    () => returnOrders.reduce((s, o) => s + o.total_amount + o.delivery_charge, 0),
-    [returnOrders]
-  );
   const connectedCount = useMemo(
     () => COURIERS.filter((c) => accounts[c.id]?.is_active).length,
     [accounts]
   );
-  const shippableOrders = useMemo(
-    () =>
-      d.realOrders.filter((o) => o.is_unlocked && o.order_status === "confirmed"),
-    [d.realOrders]
-  );
-  const parcelOrder = shippableOrders.find((o) => o.id === parcelOrderId) ?? null;
 
   /* ---------------- Connect / disconnect ---------------- */
   const openConnectForm = (provider: CourierId) => {
@@ -229,6 +206,10 @@ export default function ShippingPage() {
 
   const saveConnection = async (provider: CourierId) => {
     if (!d.vendor) return;
+    if (tableReady === null) {
+      setFormError("Still checking whether courier accounts can be saved — please wait a moment and try again.");
+      return;
+    }
     if (!form.apiKey.trim()) {
       setFormError("Enter the API key from the courier's own dashboard.");
       return;
@@ -277,7 +258,7 @@ export default function ShippingPage() {
             },
           }));
         }
-        d.showToast(`${courierLabel(provider)} connected and saved.`);
+        d.showToast(`${courierLabel(provider)} credentials saved.`);
       } catch (err) {
         // The table may have vanished mid-flight or RLS blocked the write.
         // Never claim a saved connection we do not have.
@@ -313,84 +294,60 @@ export default function ShippingPage() {
     if (tableReady && existing?.id) {
       try {
         const supabase = getDashboardSupabase();
-        await supabase.from("courier_accounts").delete().eq("id", existing.id);
-      } catch {
-        d.showToast("Could not remove the saved connection. Please try again.");
+        const { error } = await supabase
+          .from("courier_accounts")
+          .delete()
+          .eq("id", existing.id);
+        if (error) throw error;
+      } catch (err) {
+        // Delete failed — keep the row and show the real error.
+        d.showToast(
+          err instanceof Error
+            ? `Could not disconnect: ${err.message}`
+            : "Could not remove the saved connection. Please try again."
+        );
+        return;
+      }
+    } else if (tableReady && existing) {
+      /* The row has no id (e.g. it was saved before ids were recorded)
+       * — deleting by id is impossible, so delete by vendor + provider
+       * instead. Never silently pretend the DB row is gone when it
+       * would reappear on reload. */
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("courier_accounts")
+          .delete()
+          .eq("vendor_id", d.vendor!.id)
+          .eq("provider", provider);
+        if (error) throw error;
+      } catch (err) {
+        d.showToast(
+          err instanceof Error
+            ? `Could not disconnect: ${err.message}`
+            : "Could not remove the saved connection. Please try again."
+        );
         return;
       }
     }
+    // tableReady === false means device-only: there is no DB row to
+    // delete, so removing it locally is the honest complete action.
     setAccounts((prev) => {
       const next = { ...prev };
       delete next[provider];
       return next;
     });
-    if (preferred === provider) {
-      setPreferred(null);
-      setPreferredSaved(false);
-    }
     d.showToast(`${courierLabel(provider)} disconnected.`);
-  };
-
-  const setPreferredCourier = async (provider: CourierId) => {
-    setPreferred(provider);
-    if (tableReady && d.vendor) {
-      try {
-        const supabase = getDashboardSupabase();
-        const { error } = await supabase
-          .from("vendors")
-          .update({ preferred_courier: provider })
-          .eq("id", d.vendor.id);
-        if (error) throw error;
-        setPreferredSaved(true);
-        d.showToast(`${courierLabel(provider)} set as your preferred courier.`);
-      } catch {
-        setPreferredSaved(false);
-        d.showToast(
-          "Preferred courier saved for this session — it will save permanently once migration 0007 is run."
-        );
-      }
-    } else {
-      setPreferredSaved(false);
-      d.showToast(
-        "Preferred courier saved for this session — it will save permanently once migration 0007 is run."
-      );
-    }
-  };
-
-  /* ---------------- Create Parcel ---------------- */
-  const submitParcel = async () => {
-    if (!parcelOrder) {
-      d.showToast("Choose an order to ship first.");
-      return;
-    }
-    const tracking = trackingId.trim();
-    if (!tracking) {
-      d.showToast("Enter the real tracking ID from the courier's own app or website.");
-      return;
-    }
-    setParcelBusy(true);
-    await d.shipOrder(parcelOrder, parcelCourier, tracking);
-    setParcelBusy(false);
-    setParcelOrderId("");
-    setTrackingId("");
-  };
-
-  /* ---------------- Cancel shipment ---------------- */
-  const confirmCancel = async () => {
-    if (!cancelTarget) return;
-    const order = cancelTarget;
-    setCancelTarget(null);
-    await d.changeOrderStatus(order, "cancelled");
   };
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="Shipping & Courier"
-        subtitle="Connect your courier accounts, create parcels with real tracking IDs, and keep track of every delivery, return and COD collection."
+        subtitle="Connect your courier accounts and keep track of every delivery, return and COD collection. Parcels are shipped from the Orders page, with the real tracking ID."
       />
 
-      {!tableReady && (
+      {tableReady === false && (
         <SetupNote>
           Courier accounts save permanently once migration 0007 is run in
           Supabase — until then connections work on this device only.
@@ -398,12 +355,12 @@ export default function ShippingPage() {
       )}
 
       {/* ---------- Summary ---------- */}
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <StatCard
           icon={<Truck size={16} />}
           iconBg="#FFF1E6"
           iconColor="#F85606"
-          label="Couriers connected"
+          label="Couriers with credentials"
           value={`${connectedCount} / ${COURIERS.length}`}
           sub={
             tableReady
@@ -420,20 +377,16 @@ export default function ShippingPage() {
           sub="Orders marked shipped"
         />
         <StatCard
-          icon={<Banknote size={16} />}
-          iconBg="#E6F7F3"
-          iconColor="#008B74"
-          label="COD to collect"
-          value={formatBdt(codTotal)}
-          sub={`${codOrders.length} shipped / delivered COD order${codOrders.length === 1 ? "" : "s"}`}
-        />
-        <StatCard
           icon={<RotateCcw size={16} />}
           iconBg="#FEF2F2"
           iconColor="#DC2626"
-          label="Returns & cancelled"
+          label="Returns"
           value={returnOrders.length}
-          sub={`${formatBdt(returnsTotal)} in returned value`}
+          sub={
+            cancelledOrders.length > 0
+              ? `${cancelledOrders.length} cancelled (no money collected)`
+              : "Returned orders"
+          }
         />
       </div>
 
@@ -444,9 +397,11 @@ export default function ShippingPage() {
             Courier Providers
           </h2>
           <p className="mt-0.5 text-[12px] text-gray-500">
-            Connect a courier with the API key, API secret and store / merchant
-            ID from that courier&apos;s own dashboard. Only a saved account
-            counts as connected.
+            Save a courier&apos;s API key, API secret and store / merchant
+            ID from that courier&apos;s own dashboard. Saving credentials is
+            not an API integration — shipping is manual: create parcels in
+            the courier&apos;s own app and paste the tracking ID on the
+            Orders page when you ship the order.
           </p>
         </div>
 
@@ -454,7 +409,7 @@ export default function ShippingPage() {
           {COURIERS.map((c) => {
             const acc = accounts[c.id];
             const connected = !!acc?.is_active;
-            const isPreferred = preferred === c.id;
+            const isPreferred = d.preferredCourier === c.id;
             const formOpen = openForm === c.id;
             return (
               <Card key={c.id} className="p-4 sm:p-5">
@@ -474,7 +429,7 @@ export default function ShippingPage() {
                   </div>
                   {connected ? (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#008B74]">
-                      <CheckCircle2 size={12} /> Connected
+                      <CheckCircle2 size={12} /> Credentials saved
                     </span>
                   ) : (
                     <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-extrabold text-gray-500">
@@ -500,9 +455,12 @@ export default function ShippingPage() {
                     {isPreferred && (
                       <p className="flex items-center gap-1.5 font-bold text-[#008B74]">
                         <Check size={13} /> Preferred courier
-                        {preferredSaved ? "" : " (this session only)"}
                       </p>
                     )}
+                    <p className="flex items-center gap-1.5 text-gray-500">
+                      Shipping is manual — create parcels in the courier&apos;s
+                      own app.
+                    </p>
                   </div>
                 )}
 
@@ -516,7 +474,7 @@ export default function ShippingPage() {
                         Disconnect
                       </BtnOutline>
                       {!isPreferred && (
-                        <BtnPrimary onClick={() => void setPreferredCourier(c.id)}>
+                        <BtnPrimary onClick={() => void d.setPreferredCourier(c.id)}>
                           Set as Preferred
                         </BtnPrimary>
                       )}
@@ -576,10 +534,10 @@ export default function ShippingPage() {
                     )}
                     <div className="flex flex-wrap gap-2">
                       <BtnPrimary
-                        disabled={formBusy}
+                        disabled={formBusy || tableReady === null}
                         onClick={() => void saveConnection(c.id)}
                       >
-                        {formBusy ? "Saving…" : "Save Connection"}
+                        {formBusy ? "Saving…" : tableReady === null ? "Checking…" : "Save Connection"}
                       </BtnPrimary>
                       <BtnOutline onClick={() => setOpenForm(null)}>Cancel</BtnOutline>
                     </div>
@@ -589,103 +547,6 @@ export default function ShippingPage() {
             );
           })}
         </div>
-      </section>
-
-      {/* ---------- Create Parcel ---------- */}
-      <section>
-        <div className="mb-3">
-          <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">
-            Create Parcel
-          </h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">
-            Pick an unlocked, confirmed order, choose the courier, and enter
-            the real tracking ID from the courier&apos;s own app or website.
-            Tracking IDs are never generated here.
-          </p>
-        </div>
-        {shippableOrders.length === 0 ? (
-          <EmptyState
-            icon={<Package size={26} />}
-            title="No orders ready to ship"
-            body="Unlocked and confirmed orders appear here. Unlock an order from the Orders page first, then come back to create its parcel."
-            action={
-              <a
-                href="/dashboard/orders"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
-              >
-                <Package size={15} /> Go to Orders
-              </a>
-            }
-          />
-        ) : (
-          <Card className="p-4 sm:p-5">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Order">
-                <select
-                  value={parcelOrderId}
-                  onChange={(e) => setParcelOrderId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">Choose an order…</option>
-                  {shippableOrders.map((o) => (
-                    <option key={o.id} value={o.id}>
-                      #LB-{o.order_number} — {o.product_title} ({o.customer_name})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Courier">
-                <select
-                  value={parcelCourier}
-                  onChange={(e) =>
-                    setParcelCourier(e.target.value as CourierId)
-                  }
-                  className={inputCls}
-                >
-                  {COURIERS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                      {preferred === c.id ? " (Preferred)" : ""}
-                      {accounts[c.id]?.is_active ? "" : " — not connected"}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
-            <div className="mt-3">
-              <Field
-                label="Tracking ID (from the courier's own app / website)"
-                hint="Copy the tracking ID the courier gave you when you booked the parcel. Never type a made-up ID — customers track this number."
-              >
-                <input
-                  value={trackingId}
-                  onChange={(e) => setTrackingId(e.target.value)}
-                  placeholder="e.g. the tracking ID from Pathao / Steadfast / RedX / eCourier"
-                  autoComplete="off"
-                  className={inputCls}
-                />
-              </Field>
-            </div>
-            {parcelOrder && (
-              <div className="mt-3 rounded-xl bg-gray-50 px-3 py-2.5 text-[12.5px] leading-relaxed text-gray-600">
-                <span className="font-bold text-gray-800">
-                  #LB-{parcelOrder.order_number}
-                </span>{" "}
-                — {parcelOrder.customer_name} · {parcelOrder.customer_address} ·{" "}
-                {parcelOrder.delivery_zone} · COD {formatBdt(parcelOrder.total_amount + parcelOrder.delivery_charge)}
-              </div>
-            )}
-            <div className="mt-4">
-              <BtnPrimary
-                disabled={!parcelOrderId || !trackingId.trim() || parcelBusy}
-                onClick={() => void submitParcel()}
-              >
-                <Truck size={15} />
-                {parcelBusy ? "Creating parcel…" : "Create Parcel & Mark Shipped"}
-              </BtnPrimary>
-            </div>
-          </Card>
-        )}
       </section>
 
       {/* ---------- Delivery charges ---------- */}
@@ -805,53 +666,6 @@ export default function ShippingPage() {
         )}
       </section>
 
-      {/* ---------- Cancel Shipment ---------- */}
-      <section>
-        <div className="mb-3">
-          <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">
-            Cancel Shipment
-          </h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">
-            Cancel a shipment that is already on its way. Remember to cancel
-            the shipment in the courier&apos;s own app as well.
-          </p>
-        </div>
-        {shippedOrders.length === 0 ? (
-          <EmptyState
-            icon={<Undo2 size={26} />}
-            title="No shipments to cancel"
-            body="Shipped orders appear here. When you cancel one, also cancel it in the courier's own app so the rider does not deliver it."
-          />
-        ) : (
-          <Card className="divide-y divide-gray-100">
-            {shippedOrders.map((o) => (
-              <div
-                key={o.id}
-                className="flex flex-wrap items-center gap-3 px-4 py-3 sm:px-5"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13.5px] font-bold text-gray-900">
-                    #LB-{o.order_number} — {o.product_title}
-                  </p>
-                  <p className="mt-0.5 text-[12px] text-gray-500">
-                    {courierLabel(o.courier_name)}
-                    {o.courier_tracking_id ? ` · ${o.courier_tracking_id}` : ""}
-                    {" · "}
-                    {formatDate(o.created_at)}
-                  </p>
-                </div>
-                <BtnOutline
-                  className="border-red-200 text-red-600 hover:bg-red-50"
-                  onClick={() => setCancelTarget(o)}
-                >
-                  <XCircle size={14} /> Cancel Shipment
-                </BtnOutline>
-              </div>
-            ))}
-          </Card>
-        )}
-      </section>
-
       {/* ---------- Return Management ---------- */}
       <section>
         <div className="mb-3">
@@ -859,14 +673,25 @@ export default function ShippingPage() {
             Return Management
           </h2>
           <p className="mt-0.5 text-[12px] text-gray-500">
-            Returned and cancelled orders, with the amounts involved.
+            Returned orders, with the amounts involved. Cancelled orders
+            are not counted here — no money was collected on a cancelled
+            order, so there is nothing to return.
+            {cancelledOrders.length > 0 && (
+              <span className="block">
+                {cancelledOrders.length} cancelled {cancelledOrders.length === 1 ? "order" : "orders"} — no money collected, not counted in the returned value below.
+              </span>
+            )}
           </p>
         </div>
         {returnOrders.length === 0 ? (
           <EmptyState
             icon={<RotateCcw size={26} />}
-            title="No returns or cancellations"
-            body="Returned and cancelled orders will be listed here with their amounts."
+            title={cancelledOrders.length > 0 ? "No returns yet" : "No returns or cancellations"}
+            body={
+              cancelledOrders.length > 0
+                ? `You have ${cancelledOrders.length} cancelled ${cancelledOrders.length === 1 ? "order" : "orders"} (no money was collected on ${cancelledOrders.length === 1 ? "it" : "them"}), but no returned orders yet. Returned orders will be listed here with their amounts.`
+                : "Returned and cancelled orders will be listed here with their amounts."
+            }
           />
         ) : (
           <Card className="divide-y divide-gray-100">
@@ -885,19 +710,11 @@ export default function ShippingPage() {
                   </p>
                 </div>
                 <p className="shrink-0 text-[13.5px] font-extrabold text-gray-900">
-                  {formatBdt(o.total_amount + o.delivery_charge)}
+                  {formatBdt(codAmount(o))}
                 </p>
                 <StatusPill status={o.order_status} />
               </div>
             ))}
-            <div className="flex items-center justify-between bg-gray-50 px-4 py-3 sm:px-5">
-              <p className="text-[12.5px] font-bold text-gray-600">
-                Total returned value
-              </p>
-              <p className="text-[14px] font-extrabold text-gray-900">
-                {formatBdt(returnsTotal)}
-              </p>
-            </div>
           </Card>
         )}
       </section>
@@ -921,14 +738,6 @@ export default function ShippingPage() {
           />
         ) : (
           <Card className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0A1B3D] px-4 py-4 sm:px-5">
-              <p className="text-[12px] font-bold uppercase tracking-wide text-white/60">
-                Total COD to collect
-              </p>
-              <p className="text-[22px] font-extrabold leading-none text-white">
-                {formatBdt(codTotal)}
-              </p>
-            </div>
             <div className="divide-y divide-gray-100">
               {codOrders.map((o) => (
                 <div
@@ -945,12 +754,12 @@ export default function ShippingPage() {
                     </p>
                   </div>
                   <p className="shrink-0 text-right text-[12.5px] leading-relaxed text-gray-600">
-                    Product {formatBdt(o.total_amount)}
+                    Product {formatBdt(productAmount(o))}
                     <br />
                     Delivery {formatBdt(o.delivery_charge)}
                   </p>
                   <p className="w-24 shrink-0 text-right text-[13.5px] font-extrabold text-gray-900">
-                    {formatBdt(o.total_amount + o.delivery_charge)}
+                    {formatBdt(codAmount(o))}
                   </p>
                   <StatusPill status={o.order_status} />
                 </div>
@@ -960,43 +769,6 @@ export default function ShippingPage() {
         )}
       </section>
 
-      {/* ---------- Cancel confirm dialog ---------- */}
-      {cancelTarget && (
-        <Modal
-          title="Cancel this shipment?"
-          subtitle="The order will be marked cancelled. Cancel the shipment in the courier's own app as well, so the rider does not deliver it."
-          onClose={() => setCancelTarget(null)}
-        >
-          <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-[13px] leading-relaxed text-gray-700">
-            <span className="font-bold">#LB-{cancelTarget.order_number}</span> —{" "}
-            {cancelTarget.product_title}
-            <br />
-            {courierLabel(cancelTarget.courier_name)}
-            {cancelTarget.courier_tracking_id
-              ? ` · ${cancelTarget.courier_tracking_id}`
-              : ""}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <BtnPrimary
-              className="bg-red-600 hover:bg-red-700"
-              onClick={() => void confirmCancel()}
-            >
-              <XCircle size={15} /> Yes, Cancel Shipment
-            </BtnPrimary>
-            <BtnOutline onClick={() => setCancelTarget(null)}>
-              Keep Shipment
-            </BtnOutline>
-          </div>
-        </Modal>
-      )}
-
-      {/* Preferred-courier persistence note */}
-      {!preferredSaved && preferred && (
-        <p className="text-[12px] leading-relaxed text-gray-400">
-          Your preferred courier ({courierLabel(preferred)}) is saved for this
-          session only — it will save permanently once migration 0007 is run.
-        </p>
-      )}
     </div>
   );
 }

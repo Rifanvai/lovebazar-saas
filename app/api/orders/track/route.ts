@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     const supabase = createAdminClient();
     const { data, error } = await supabase
       .from("orders")
-      .select("order_number, order_status, quantity, total, created_at, products(title)")
+      .select("id, vendor_id, order_number, order_status, quantity, total, created_at, products(title)")
       .eq("order_number", num)
       .maybeSingle();
 
@@ -32,7 +32,11 @@ export async function GET(req: Request) {
     return NextResponse.json({
       ok: true,
       order: {
+        /* id (uuid): the track-modal caller needs it to load the
+         * order's customer chat via /api/messages?order_id=… */
+        id: (data as { id?: string }).id ?? null,
         order_number: data.order_number,
+        vendor_id: data.vendor_id,
         status: data.order_status,
         product_title: product?.title ?? "Product",
         quantity: data.quantity,

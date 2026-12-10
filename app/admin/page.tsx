@@ -4,13 +4,10 @@
  * Love Bazar SaaS — Part 5: Super Admin Panel (Platform Owner Control)
  * Route: app/admin/page.tsx
  *
- * ⚠️  SECURITY — READ BEFORE LAUNCH:
- * This page MUST be protected by middleware before it ever ships.
- * Add an admin-email allowlist guard in middleware.ts that only lets
- * allowlisted admin emails open /admin* routes (set ADMIN_EMAILS in
- * env, e.g. "owner@lovebazar.com,admin@lovebazar.com"). Do NOT ship
- * this page open — it can add credits, suspend stores, and see every
- * vendor's recharge requests.
+ * SECURITY: this page is guarded by middleware.ts — only emails in the
+ * ADMIN_EMAILS allowlist may open /admin* routes, and when ADMIN_EMAILS
+ * is unset nobody may enter (fail closed). The guard is already in
+ * place; do not remove it.
  *
  * All data flows through the internal API route /api/admin/route.ts,
  * which uses the Supabase SERVICE-ROLE key (RLS blocks the anon client
@@ -22,8 +19,15 @@
  *  2. Credit Recharge Approval Queue (pending bKash/Nagad requests —
  *     "Approve & Add Credits" is atomic via the approve_credit_recharge
  *     RPC; "Reject" for invalid TrxIDs).
- *  3. Vendor Management Table (search, manual Add/Deduct credits with
+ *  3. Support Tickets Queue (all vendor tickets, newest first — click a
+ *     ticket to open its thread, reply as Support, Mark Answered, Close).
+ *  4. Vendor Management Table (search, manual Add/Deduct credits with
  *     an auditable ledger row, Suspend/Activate toggle).
+ *
+ * NOTE: there is NO withdrawal system. Money goes directly to the
+ * seller (COD cash from the courier, bKash/Nagad straight to the
+ * seller's own number) — Love Bazar never holds seller money, so no
+ * withdrawal request can exist and no payout queue is kept here.
  */
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -89,6 +93,25 @@ type VendorRow = {
   total_orders: number;
 };
 
+type SupportTicket = {
+  id: string;
+  vendor_id: string;
+  subject: string;
+  message: string;
+  status: string;
+  created_at: string;
+  vendors: { store_name: string | null; store_slug: string | null } | null;
+};
+
+type TicketReply = {
+  id: string;
+  ticket_id: string;
+  vendor_id: string;
+  author_role: string;
+  body: string;
+  created_at: string;
+};
+
 /* ------------------------------------------------------------------ */
 /* Helpers                                                             */
 /* ------------------------------------------------------------------ */
@@ -108,6 +131,25 @@ function formatDateTime(iso: string): string {
     minute: "2-digit",
     hour12: true,
   });
+}
+
+/** Pill colours for the ticket queue. */
+function statusPillClasses(status: string): string {
+  switch (status) {
+    case "pending":
+    case "open":
+      return "bg-amber-100 text-amber-800";
+    case "approved":
+    case "answered":
+      return "bg-blue-100 text-blue-700";
+    case "paid":
+    case "closed":
+      return "bg-green-100 text-green-700";
+    case "rejected":
+      return "bg-red-100 text-red-700";
+    default:
+      return "bg-slate-100 text-slate-700";
+  }
 }
 
 /** Call the internal admin API with the current session token. */
@@ -143,6 +185,7 @@ export default function AdminPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [queue, setQueue] = useState<RechargeRequest[]>([]);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
+  const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -153,6 +196,13 @@ export default function AdminPage() {
     {}
   );
   const [confirmToggle, setConfirmToggle] = useState<VendorRow | null>(null);
+
+  /* Ticket thread (one open at a time). */
+  const [openTicket, setOpenTicket] = useState<SupportTicket | null>(null);
+  const [thread, setThread] = useState<TicketReply[]>([]);
+  const [threadLoading, setThreadLoading] = useState(false);
+  const [replyBody, setReplyBody] = useState("");
+  const [replySending, setReplySending] = useState(false);
 
   /* ---- Loaders ---------------------------------------------------- */
   const loadStats = useCallback(async () => {
@@ -175,17 +225,43 @@ export default function AdminPage() {
     setVendors((json.vendors as VendorRow[] | undefined) ?? []);
   }, []);
 
+  const loadTickets = useCallback(async () => {
+    const json = await adminFetch("/api/admin?type=tickets");
+    setTickets((json.tickets as SupportTicket[] | undefined) ?? []);
+  }, []);
+
+  const loadThread = useCallback(async (ticketId: string) => {
+    setThreadLoading(true);
+    try {
+      const json = await adminFetch(
+        `/api/admin?type=ticket_replies&ticket_id=${encodeURIComponent(ticketId)}`
+      );
+      setThread((json.replies as TicketReply[] | undefined) ?? []);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "Could not load the ticket thread."
+      );
+    } finally {
+      setThreadLoading(false);
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      await Promise.all([loadStats(), loadQueue(), loadVendors()]);
+      await Promise.all([
+        loadStats(),
+        loadQueue(),
+        loadVendors(),
+        loadTickets(),
+      ]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load admin data.");
     } finally {
       setLoading(false);
     }
-  }, [loadStats, loadQueue, loadVendors]);
+  }, [loadStats, loadQueue, loadVendors, loadTickets]);
 
   useEffect(() => {
     void loadAll();
@@ -238,6 +314,86 @@ export default function AdminPage() {
       await Promise.all([loadQueue(), loadVendors()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not reject.");
+    } finally {
+      setActionId(null);
+    }
+  }
+
+  /* ---- Support ticket actions ------------------------------------- */
+  async function handleOpenTicket(t: SupportTicket) {
+    if (openTicket?.id === t.id) {
+      setOpenTicket(null);
+      setThread([]);
+      return;
+    }
+    setOpenTicket(t);
+    setReplyBody("");
+    setError(null);
+    await loadThread(t.id);
+  }
+
+  async function handleSendReply() {
+    if (!openTicket) return;
+    const body = replyBody.trim();
+    if (body.length < 1 || body.length > 2000) {
+      setError("Reply must be 1–2000 characters.");
+      return;
+    }
+    setReplySending(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminFetch("/api/admin", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "ticket_reply",
+          ticket_id: openTicket.id,
+          body,
+        }),
+      });
+      setReplyBody("");
+      setNotice("Reply sent — ticket marked as answered.");
+      setOpenTicket((prev) =>
+        prev ? { ...prev, status: "answered" } : prev
+      );
+      await Promise.all([loadThread(openTicket.id), loadTickets()]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not send reply.");
+    } finally {
+      setReplySending(false);
+    }
+  }
+
+  async function handleTicketStatus(
+    t: SupportTicket,
+    action: "ticket_answered" | "ticket_close"
+  ) {
+    if (
+      action === "ticket_close" &&
+      !window.confirm(
+        `Close the ticket "${t.subject}"? The vendor will no longer be able to get a reply on it.`
+      )
+    ) {
+      return;
+    }
+    setActionId(t.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await adminFetch("/api/admin", {
+        method: "POST",
+        body: JSON.stringify({ action, ticket_id: t.id }),
+      });
+      const nextStatus = action === "ticket_close" ? "closed" : "answered";
+      setNotice(
+        `Ticket "${t.subject}" marked as ${nextStatus}.`
+      );
+      await loadTickets();
+      if (openTicket?.id === t.id) {
+        setOpenTicket({ ...t, status: nextStatus });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not update ticket.");
     } finally {
       setActionId(null);
     }
@@ -310,11 +466,8 @@ export default function AdminPage() {
             Admin Panel — Platform Owner
           </h1>
           <p className="mt-1 text-sm text-slate-500">
-            Revenue, recharge approvals, and vendor management for Love Bazar.
-          </p>
-          <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 ring-1 ring-amber-200">
-            Protected area — this page must be restricted to allowlisted admin
-            emails via middleware before launch. Never share its link.
+            Revenue, recharge approvals, support tickets, and vendor
+            management for Love Bazar.
           </p>
         </div>
 
@@ -464,7 +617,182 @@ export default function AdminPage() {
           )}
         </section>
 
-        {/* 3. Vendor management table */}
+        {/* 3. Support tickets queue */}
+        <section className="mt-8">
+          <h2 className="text-lg font-bold text-slate-900">Support Tickets</h2>
+          {loading && tickets.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">Loading tickets…</p>
+          ) : tickets.length === 0 ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
+              <p className="font-semibold text-slate-800">
+                No support tickets
+              </p>
+              <p className="mt-1 text-sm text-slate-500">
+                Vendor support tickets will appear here.
+              </p>
+            </div>
+          ) : (
+            <div className="mt-3 space-y-3">
+              {tickets.map((t) => {
+                const isOpen = openTicket?.id === t.id;
+                const storeName =
+                  t.vendors?.store_name ?? t.vendors?.store_slug ?? "Vendor";
+                return (
+                  <article
+                    key={t.id}
+                    className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-xs text-slate-500">
+                          {storeName}
+                          {t.vendors?.store_slug
+                            ? ` · ${t.vendors.store_slug}`
+                            : ""}
+                        </p>
+                        <p className="mt-0.5 font-semibold text-slate-900">
+                          {t.subject}
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
+                          {t.message}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {formatDateTime(t.created_at)}
+                        </p>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold capitalize ${statusPillClasses(t.status)}`}
+                      >
+                        {t.status}
+                      </span>
+                    </div>
+
+                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenTicket(t)}
+                        className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white"
+                      >
+                        {isOpen ? "Hide Thread" : "View Thread & Reply"}
+                      </button>
+                      {t.status === "open" && (
+                        <button
+                          type="button"
+                          disabled={actionId === t.id}
+                          onClick={() =>
+                            void handleTicketStatus(t, "ticket_answered")
+                          }
+                          className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm font-bold text-blue-700 ring-1 ring-blue-200 disabled:opacity-60"
+                        >
+                          Mark Answered
+                        </button>
+                      )}
+                      {t.status !== "closed" && (
+                        <button
+                          type="button"
+                          disabled={actionId === t.id}
+                          onClick={() =>
+                            void handleTicketStatus(t, "ticket_close")
+                          }
+                          className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-60"
+                        >
+                          Close Ticket
+                        </button>
+                      )}
+                    </div>
+
+                    {isOpen && openTicket && (
+                      <div className="mt-4 border-t border-slate-200 pt-4">
+                        {threadLoading ? (
+                          <p className="text-sm text-slate-500">
+                            Loading thread…
+                          </p>
+                        ) : (
+                          <div className="space-y-3">
+                            {/* The ticket itself is the first message. */}
+                            <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
+                              <p className="text-xs font-bold text-slate-500">
+                                {storeName} ·{" "}
+                                {formatDateTime(openTicket.created_at)}
+                              </p>
+                              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">
+                                {openTicket.message}
+                              </p>
+                            </div>
+                            {thread.map((r) => (
+                              <div
+                                key={r.id}
+                                className={`rounded-xl p-3 ring-1 ${
+                                  r.author_role === "admin"
+                                    ? "bg-blue-50 ring-blue-200"
+                                    : "bg-slate-50 ring-slate-200"
+                                }`}
+                              >
+                                <p className="text-xs font-bold text-slate-500">
+                                  {r.author_role === "admin"
+                                    ? "Support"
+                                    : storeName}{" "}
+                                  · {formatDateTime(r.created_at)}
+                                </p>
+                                <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">
+                                  {r.body}
+                                </p>
+                              </div>
+                            ))}
+                            {thread.length === 0 && (
+                              <p className="text-sm text-slate-500">
+                                No replies yet.
+                              </p>
+                            )}
+                          </div>
+                        )}
+
+                        {openTicket.status !== "closed" ? (
+                          <div className="mt-4">
+                            <label
+                              htmlFor={`reply-${openTicket.id}`}
+                              className="text-xs font-medium text-slate-500"
+                            >
+                              Reply as Support
+                            </label>
+                            <textarea
+                              id={`reply-${openTicket.id}`}
+                              value={replyBody}
+                              onChange={(e) => setReplyBody(e.target.value)}
+                              rows={3}
+                              maxLength={2000}
+                              placeholder="Write your reply to the vendor…"
+                              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
+                            />
+                            <p className="mt-1 text-right text-xs text-slate-400">
+                              {replyBody.length}/2000
+                            </p>
+                            <button
+                              type="button"
+                              disabled={
+                                replySending || replyBody.trim().length === 0
+                              }
+                              onClick={() => void handleSendReply()}
+                              className="mt-1 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                            >
+                              {replySending ? "Sending…" : "Send Reply"}
+                            </button>
+                          </div>
+                        ) : (
+                          <p className="mt-4 text-sm text-slate-500">
+                            This ticket is closed — no further replies.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* 4. Vendor management table */}
         <section className="mt-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-900">

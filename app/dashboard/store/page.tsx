@@ -4,17 +4,23 @@
  * Love Bazar Seller Dashboard — My Store
  * Route: app/dashboard/store/page.tsx
  *
- * The vendor's store profile: name, logo, contact, address, social links,
- * store link (slug) and status, plus a live preview card.
+ * The vendor's store profile: name, logo, contact, address, store link
+ * (slug) and status, plus a live preview card.
  *
- * Saving is split exactly as the schema requires today:
- * - Vendor-row fields (store_name, phone, logo_url, store_slug) update the
- *   vendors row directly.
- * - Theme fields (slogan, about, social URLs, first banner image, logo)
- *   go through d.customize.update(...) then d.customize.save().
- * - business_address has no vendors column yet (it arrives with migration
- *   0007), so it is stored inside theme_settings for now — the same place
- *   the customize module keeps extra store text.
+ * This page edits ONLY the vendor-row identity fields (store_name,
+ * phone, logo_url, store_slug, business_address, is_active), saved to
+ * the vendors row directly. Design/appearance fields (slogan, about,
+ * social URLs, banners) live in Store Customize only — this page never
+ * writes theme_settings, so the two pages cannot fight over the same
+ * fields. The preview below reads the SAVED design from Store
+ * Customize (slogan, first banner) plus the contact details edited
+ * here.
+ *
+ * business_address lives in the vendors.business_address column
+ * (migration 0007, already run). Older saves that stored the address
+ * inside theme_settings are still read as a fallback.
+ *
+ * After the vendor row saves, the dashboard data is refreshed ONCE.
  *
  * REAL DATA ONLY — every field starts from the vendor's real saved values.
  */
@@ -25,12 +31,10 @@ import {
   AlertTriangle,
   BadgeCheck,
   ExternalLink,
-  Globe,
   Link2,
   MapPin,
   Phone,
   Save,
-  ShieldCheck,
   Store,
 } from "lucide-react";
 import { getDashboardSupabase, useDashboard } from "../_lib/data";
@@ -39,12 +43,16 @@ import {
   Card,
   Field,
   PageHeader,
+  Toggle,
   inputCls,
 } from "../_lib/ui";
-import { BD_MOBILE_RE, SITE_URL, type StoreSettings } from "../_lib/types";
+import { BD_MOBILE_RE, RESERVED_SLUGS, SITE_URL, type StoreSettings, type Vendor } from "../_lib/types";
 
-/** Extra theme_settings keys that have no column yet (migration 0007). */
+/** Extra theme_settings keys kept only as a fallback for older saves. */
 type ExtendedSettings = StoreSettings & { businessAddress?: string };
+
+/** vendors.business_address (migration 0007) is not yet on the shared Vendor type. */
+type VendorWithAddress = Vendor & { business_address?: string | null };
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -59,18 +67,14 @@ export default function MyStorePage() {
   const [phone, setPhone] = useState("");
   const [address, setAddress] = useState("");
   const [slug, setSlug] = useState("");
-  const [slogan, setSlogan] = useState("");
-  const [about, setAbout] = useState("");
-  const [facebookUrl, setFacebookUrl] = useState("");
-  const [tiktokUrl, setTiktokUrl] = useState("");
-  const [youtubeUrl, setYoutubeUrl] = useState("");
-  const [bannerImage, setBannerImage] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [statusBusy, setStatusBusy] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
 
   const initializedRef = useRef(false);
-  const saveThemeRef = useRef(false);
 
   /* ---- Fill the form once from the real saved values ---- */
   useEffect(() => {
@@ -79,31 +83,24 @@ export default function MyStorePage() {
     setStoreName(vendor.store_name ?? "");
     setLogoUrl(vendor.logo_url ?? settings.logoUrl ?? "");
     setPhone(vendor.phone ?? "");
-    setAddress(settings.businessAddress ?? "");
+    // Business address: the vendors.business_address column first, with
+    // theme_settings.businessAddress only as a fallback for older saves.
+    setAddress(
+      (vendor as VendorWithAddress).business_address ?? settings.businessAddress ?? ""
+    );
     setSlug(vendor.store_slug ?? "");
-    setSlogan(settings.slogan ?? "");
-    setAbout(settings.about ?? "");
-    setFacebookUrl(settings.facebookUrl ?? "");
-    setTiktokUrl(settings.tiktokUrl ?? "");
-    setYoutubeUrl(settings.youtubeUrl ?? "");
-    setBannerImage(settings.banners?.[0]?.image ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendor]);
-
-  /* ---- Theme save must run AFTER the update re-render, otherwise
-   * d.customize.save() would persist the previous settings (stale
-   * closure). The flag is set only by the save handler below. ---- */
-  useEffect(() => {
-    if (!saveThemeRef.current) return;
-    saveThemeRef.current = false;
-    void d.customize.save().finally(() => setSaving(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d.customize.settings]);
 
   const slugChanged = vendor ? slug.trim() !== vendor.store_slug : false;
   const isActive = vendor?.is_active !== false;
   const previewUrl = `${SITE_URL}/${slug.trim() || vendor?.store_slug || "your-store"}`;
-  const firstBanner = bannerImage.trim();
+  /* Preview design comes from the SAVED Store Customize settings —
+   * this page no longer edits slogan / banners. */
+  const firstBanner = (settings.banners?.[0]?.image ?? "").trim();
+  const savedSlogan = (settings.slogan ?? "").trim();
+  const savedBannerHeadline = (settings.banners?.[0]?.headline ?? "").trim();
+  const savedBannerSubtext = (settings.banners?.[0]?.subtext ?? "").trim();
   const displayName = storeName.trim() || vendor?.store_name || "Your Store";
 
   function validate(): boolean {
@@ -117,24 +114,31 @@ export default function MyStorePage() {
     if (!cleanSlug) next.slug = "Store link is required.";
     else if (!SLUG_RE.test(cleanSlug)) {
       next.slug = "Use only lowercase letters, numbers and single hyphens (e.g. bismillah-mart).";
+    } else if ((RESERVED_SLUGS as readonly string[]).includes(cleanSlug)) {
+      next.slug = "This store link is reserved — please choose another one.";
     }
     setErrors(next);
     return Object.keys(next).length === 0;
   }
 
+  /* Save (vendor row only — design fields live in Store Customize and
+   * are never written here): update the row, then refresh ONCE after
+   * the save succeeds. On any failure the real error is shown and no
+   * success message appears. */
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     setSaveError(null);
+    setSaveMsg(null);
     if (!vendor || !validate()) return;
     setSaving(true);
 
     const cleanSlug = slug.trim().toLowerCase();
     const cleanPhone = phone.replace(/[\s-]/g, "");
     const cleanLogo = logoUrl.trim();
+    const supabase = getDashboardSupabase();
 
-    /* 1. Vendor-row fields */
+    /* Vendor-row fields (incl. the business_address column). */
     try {
-      const supabase = getDashboardSupabase();
       const { error } = await supabase
         .from("vendors")
         .update({
@@ -142,6 +146,7 @@ export default function MyStorePage() {
           phone: cleanPhone,
           logo_url: cleanLogo || null,
           store_slug: cleanSlug,
+          business_address: address.trim() || null,
         })
         .eq("id", vendor.id);
       if (error) throw error;
@@ -161,33 +166,49 @@ export default function MyStorePage() {
       return;
     }
 
-    /* 2. Theme fields — update local settings, then publish via the
-     * effect above once the new settings have rendered. */
-    const banners = [...settings.banners];
-    if (banners.length === 0) {
-      banners.push({
-        image: firstBanner,
-        headline: "Welcome to My Store",
-        subtext: "",
-        buttonText: "Shop Now",
-        buttonLink: "",
-      });
-    } else {
-      banners[0] = { ...banners[0], image: firstBanner };
+    /* Refresh ONCE, only after the save succeeded. */
+    try {
+      await d.refresh();
+    } catch (err) {
+      setSaving(false);
+      setSaveError(
+        err instanceof Error
+          ? err.message
+          : "Saved, but the latest data could not be reloaded. Please refresh the page."
+      );
+      return;
     }
-    saveThemeRef.current = true;
-    c.update({
-      logoUrl: cleanLogo,
-      storeName: storeName.trim(),
-      slogan: slogan.trim(),
-      about: about.trim(),
-      facebookUrl: facebookUrl.trim(),
-      tiktokUrl: tiktokUrl.trim(),
-      youtubeUrl: youtubeUrl.trim(),
-      banners,
-      businessAddress: address.trim(),
-    } as Partial<StoreSettings>);
-    await d.refresh();
+    setSaveMsg("Store profile saved.");
+    setSaving(false);
+  }
+
+  /* Store Active / Paused — sets vendors.is_active, which the storefront
+   * queries. Pausing hides the store from customers. */
+  async function handleToggleActive(next: boolean) {
+    if (!vendor || statusBusy) return;
+    const ok = window.confirm(
+      next
+        ? "Activate your store? Customers will be able to see your store and order from it again."
+        : "Pause your store? Your store will be hidden from customers until you activate it again."
+    );
+    if (!ok) return;
+    setStatusBusy(true);
+    setStatusError(null);
+    try {
+      const supabase = getDashboardSupabase();
+      const { error } = await supabase
+        .from("vendors")
+        .update({ is_active: next })
+        .eq("id", vendor.id);
+      if (error) throw error;
+      await d.refresh();
+    } catch (err) {
+      setStatusError(
+        err instanceof Error ? err.message : "Could not change store status. Please try again."
+      );
+    } finally {
+      setStatusBusy(false);
+    }
   }
 
   return (
@@ -269,10 +290,6 @@ export default function MyStorePage() {
                   />
                 </Field>
               </div>
-              <p className="text-[11px] leading-relaxed text-gray-400">
-                Your address is saved with your store design for now — the
-                dedicated address column arrives with migration 0007.
-              </p>
             </div>
           </Card>
 
@@ -318,70 +335,34 @@ export default function MyStorePage() {
             </div>
           </Card>
 
-          {/* Store story + social */}
+          {/* Store status — Active / Paused */}
           <Card className="p-4 sm:p-5">
             <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-              <Globe size={17} className="text-[#F85606]" /> About &amp; Social
+              <Store size={17} className="text-[#F85606]" /> Store Status
             </p>
-            <div className="mt-3 space-y-3">
-              <Field label="Slogan / Tagline">
-                <input
-                  value={slogan}
-                  onChange={(e) => setSlogan(e.target.value)}
-                  placeholder="e.g. Quality products at the best price in Bangladesh"
-                  className={inputCls}
-                />
-              </Field>
-              <Field label="About Your Store">
-                <textarea
-                  value={about}
-                  onChange={(e) => setAbout(e.target.value)}
-                  rows={3}
-                  placeholder="Tell customers what makes your store special…"
-                  className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
-                />
-              </Field>
-              <Field label="Facebook Page URL">
-                <input
-                  value={facebookUrl}
-                  onChange={(e) => setFacebookUrl(e.target.value)}
-                  placeholder="https://facebook.com/yourstore"
-                  className={inputCls}
-                />
-              </Field>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="TikTok URL">
-                  <input
-                    value={tiktokUrl}
-                    onChange={(e) => setTiktokUrl(e.target.value)}
-                    placeholder="https://tiktok.com/@yourstore"
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="YouTube URL">
-                  <input
-                    value={youtubeUrl}
-                    onChange={(e) => setYoutubeUrl(e.target.value)}
-                    placeholder="https://youtube.com/@yourstore"
-                    className={inputCls}
-                  />
-                </Field>
+            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-gray-50 px-3 py-2.5" style={{ border: "1px solid #EAEAEA" }}>
+              <div className="min-w-0">
+                <p className="text-[13px] font-bold text-gray-900">
+                  {isActive ? "Store Active" : "Store Paused"}
+                </p>
+                <p className="text-[11px] leading-relaxed text-gray-500">
+                  {isActive
+                    ? "Customers can see your store and order from it."
+                    : "Your store is hidden from customers until you activate it again."}
+                </p>
               </div>
-              <Field label="First Banner Image URL">
-                <span className="mt-1 flex items-center gap-2">
-                  {firstBanner ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={firstBanner} alt="First banner preview" className="h-11 w-16 shrink-0 rounded-xl object-cover" />
-                  ) : null}
-                  <input
-                    value={bannerImage}
-                    onChange={(e) => setBannerImage(e.target.value)}
-                    placeholder="https://…/banner.jpg"
-                    className={`${inputCls} min-w-0 flex-1`}
-                  />
-                </span>
-              </Field>
+              <Toggle
+                checked={isActive}
+                onChange={(v) => void handleToggleActive(v)}
+                label="Toggle store active or paused"
+              />
             </div>
+            {statusBusy && (
+              <p className="mt-2 text-[12px] font-bold text-gray-500">Updating status…</p>
+            )}
+            {statusError && (
+              <p className="mt-2 text-[12px] font-bold text-red-600">{statusError}</p>
+            )}
           </Card>
 
           {saveError && (
@@ -389,15 +370,9 @@ export default function MyStorePage() {
               {saveError}
             </p>
           )}
-          {c.msg && (
-            <p
-              className={`rounded-xl px-4 py-3 text-[13px] font-bold ${
-                c.msg.startsWith("Could")
-                  ? "bg-red-50 text-red-600"
-                  : "bg-emerald-50 text-[#008B74]"
-              }`}
-            >
-              {c.msg}
+          {saveMsg && (
+            <p className="rounded-xl bg-emerald-50 px-4 py-3 text-[13px] font-bold text-[#008B74]">
+              {saveMsg}
             </p>
           )}
           <BtnPrimary type="submit" disabled={saving} className="w-full sm:w-auto">
@@ -441,13 +416,12 @@ export default function MyStorePage() {
               )}
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[14px] font-extrabold text-gray-900">{displayName}</p>
-                <p className="truncate text-[11px] text-gray-500">
-                  {slogan.trim() || c.settings.slogan}
-                </p>
+                {savedSlogan ? (
+                  <p className="truncate text-[11px] text-gray-500">{savedSlogan}</p>
+                ) : (
+                  <p className="truncate text-[11px] text-gray-400">No slogan set</p>
+                )}
               </div>
-              <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#008B74]">
-                <ShieldCheck size={10} /> Verified
-              </span>
             </div>
             {firstBanner ? (
               <div className="relative">
@@ -455,12 +429,16 @@ export default function MyStorePage() {
                 <img src={firstBanner} alt="Store banner" className="aspect-[16/8] w-full object-cover" />
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
                 <div className="absolute inset-x-3 bottom-3">
-                  <p className="text-[13px] font-extrabold leading-tight text-white">
-                    {settings.banners?.[0]?.headline || "Welcome to My Store"}
-                  </p>
-                  {settings.banners?.[0]?.subtext && (
+                  {savedBannerHeadline ? (
+                    <p className="text-[13px] font-extrabold leading-tight text-white">
+                      {savedBannerHeadline}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] font-bold text-white/70">No headline set</p>
+                  )}
+                  {savedBannerSubtext && (
                     <p className="mt-0.5 text-[11px] text-white/85">
-                      {settings.banners[0].subtext}
+                      {savedBannerSubtext}
                     </p>
                   )}
                 </div>

@@ -5,28 +5,36 @@
  * Route: app/dashboard/orders/page.tsx
  *
  * Data comes from the shared DashboardProvider (see _lib/data.tsx) —
- * real orders only, never seeded or invented. Test orders created with
- * "Test New Order" show with a TEST badge and never count in the tab
- * totals (counts use d.realOrders).
+ * real orders only, never seeded or invented. Test orders are
+ * local-only dev artifacts and are never shown here at all — tab
+ * counts and the visible list both use d.realOrders, so they can
+ * never disagree.
  *
  *  - Filter tabs: All / Locked-New / Pending / Confirmed / Shipped /
  *    Delivered / Cancelled / Returned, each with a count. The initial
  *    filter is read from ?filter= (the bell notification links here
- *    with ?filter=locked).
+ *    with ?filter=locked). The overview links here with ?order=<id> to
+ *    expand and highlight one specific order.
  *  - Locked orders: masked phone, blurred address, pulsing Unlock
  *    button (1 Credit / ৳5). Insufficient credits is handled by the
- *    provider (toast + recharge modal).
- *  - Test orders: no unlock button — a note says no credit is needed;
- *    their (simulated) details are shown, since the vendor generated
- *    them themself.
+ *    provider (toast + recharge modal). A locked order can also be
+ *    Rejected — that cancels it for 0 credits, without the unlock RPC.
  *  - Unlocked orders: full phone + Call, full address, tracking line
  *    when shipped, "1-Click Copy for Courier" (Name / Phone / Address /
  *    COD amount incl. delivery), status dropdown, Courier / Print
  *    Invoice / In-App Chat actions.
+ *  - COD is total_amount itself — the order API stores total_amount =
+ *    price × qty + delivery, so total + delivery would overcharge.
+ *    Every COD figure here uses codAmount() from _lib/helpers.
  *  - Courier modal: the vendor picks a courier and pastes the REAL
  *    tracking ID from the courier's own app. A tracking ID is never
  *    generated or invented — shipping without one is done via the
- *    status dropdown instead.
+ *    status dropdown instead. The courier select defaults to the
+ *    vendor's preferred courier when one is set.
+ *  - Print Invoice renders a REAL scannable Code 39 barcode of the
+ *    order number (digits 0–9 + start/stop '*'). If an order number
+ *    ever contained characters Code 39 cannot encode, the number is
+ *    shown in large type instead — never a decorative fake barcode.
  *  - Every card expands to an order timeline (Placed → Confirmed →
  *    Shipped → Delivered) plus payment / delivery / tracking details.
  */
@@ -41,7 +49,6 @@ import {
   Clock,
   Copy,
   Crown,
-  FlaskConical,
   Lock,
   MapPin,
   MessageCircle,
@@ -62,7 +69,15 @@ import {
   type OrderRow,
   type OrderStatus,
 } from "../_lib/types";
-import { formatBdt, formatDate, timeAgo } from "../_lib/helpers";
+import {
+  codAmount,
+  deriveVipPhones,
+  formatBdt,
+  formatDate,
+  normalizePhone,
+  productAmount,
+  timeAgo,
+} from "../_lib/helpers";
 import {
   BtnOutline,
   BtnPrimary,
@@ -108,14 +123,25 @@ function isTabId(v: string | null): v is TabId {
   return v !== null && (TAB_IDS as string[]).includes(v);
 }
 
-const STATUS_OPTIONS: OrderStatus[] = [
-  "pending",
-  "confirmed",
-  "shipped",
-  "delivered",
-  "cancelled",
-  "returned",
-];
+/* Statuses reachable from each current status — the dropdown must never
+ * offer a nonsense jump (e.g. delivered → pending). Cancelled/returned
+ * are terminal: no changes. The current status is always offered too
+ * (see statusOptionsFor), so the control never looks broken. A shipped
+ * order can still be cancelled — the handler confirms first and warns
+ * to cancel the shipment in the courier's own app too. */
+const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending: ["confirmed", "shipped", "delivered", "cancelled"],
+  confirmed: ["shipped", "delivered", "cancelled", "returned"],
+  shipped: ["delivered", "cancelled", "returned"],
+  delivered: ["returned"],
+  cancelled: [],
+  returned: [],
+};
+
+function statusOptionsFor(current: OrderStatus): OrderStatus[] {
+  const next = ALLOWED_TRANSITIONS[current] ?? [];
+  return [current, ...next.filter((s) => s !== current)];
+}
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
   pending: "Pending",
@@ -178,7 +204,13 @@ function matchesTab(o: OrderRow, tab: TabId): boolean {
     case "all":
       return true;
     case "locked":
-      return !o.is_unlocked;
+      // Only genuinely waiting locked orders — a cancelled/returned
+      // locked order is no longer waiting to be unlocked.
+      return (
+        !o.is_unlocked &&
+        o.order_status !== "cancelled" &&
+        o.order_status !== "returned"
+      );
     default:
       return o.order_status === tab;
   }
@@ -276,6 +308,10 @@ function OrderDetails({ order }: { order: OrderRow }) {
           </dd>
         </div>
         <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">Product</dt>
+          <dd className="font-bold text-gray-800">{formatBdt(productAmount(order))}</dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <dt className="text-gray-500">Delivery</dt>
           <dd className="font-bold text-gray-800">
             {order.delivery_zone} • {formatBdt(order.delivery_charge)}
@@ -284,7 +320,7 @@ function OrderDetails({ order }: { order: OrderRow }) {
         <div className="flex items-center justify-between gap-2">
           <dt className="text-gray-500">COD to collect</dt>
           <dd className="font-extrabold text-[#F85606]">
-            {formatBdt(order.total_amount + order.delivery_charge)}
+            {formatBdt(codAmount(order))}
           </dd>
         </div>
         {order.courier_tracking_id && (
@@ -309,10 +345,14 @@ type OrderCardProps = {
   vip: boolean;
   d: DashboardContextValue;
   expanded: boolean;
+  highlighted: boolean;
   onToggleExpand: () => void;
   unlocking: boolean;
   onUnlock: (o: OrderRow) => void;
+  rejecting: boolean;
+  onReject: (o: OrderRow) => void;
   onOpenCourier: (o: OrderRow) => void;
+  onPrintInvoice: (o: OrderRow) => void;
   onCopyForCourier: (o: OrderRow) => void;
   onStatusChange: (o: OrderRow, s: OrderStatus) => void;
 };
@@ -322,34 +362,43 @@ function OrderCard({
   vip,
   d,
   expanded,
+  highlighted,
   onToggleExpand,
   unlocking,
   onUnlock,
+  rejecting,
+  onReject,
   onOpenCourier,
+  onPrintInvoice,
   onCopyForCourier,
   onStatusChange,
 }: OrderCardProps) {
-  // Test orders are simulations the vendor generated themself — their
-  // details are shown without spending a credit. Real orders stay
-  // locked until unlocked.
-  const locked = !o.is_unlocked && !o.is_test;
-  const revealed = o.is_unlocked || o.is_test;
+  // Only real orders ever reach this card (test orders are excluded
+  // from the visible list), so a not-yet-unlocked order is simply
+  // locked, and an unlocked order is fully revealed.
+  const locked = !o.is_unlocked;
+  const revealed = o.is_unlocked;
+  // A locked order that was already cancelled/returned can never be
+  // unlocked or rejected again — show that state honestly instead of
+  // the unlock / reject buttons.
+  const closedLocked =
+    locked && (o.order_status === "cancelled" || o.order_status === "returned");
   const trackingId = o.courier_tracking_id;
   const courierCopied = d.copiedKey === `courier-${o.id}`;
   const trackingCopied = d.copiedKey === `track-${o.id}`;
 
   return (
-    <Card className="p-4 transition hover:shadow-md sm:p-5">
+    <Card
+      className={cn(
+        "p-4 transition hover:shadow-md sm:p-5",
+        highlighted && "ring-2 ring-[#F85606]"
+      )}
+    >
       {/* Header: order no, badges, status, date */}
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
             <span>#LB-{o.order_number}</span>
-            {o.is_test && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[10px] font-extrabold text-violet-700">
-                <FlaskConical size={11} /> TEST
-              </span>
-            )}
             {vip && (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
                 <Crown size={11} /> VIP
@@ -414,35 +463,46 @@ function OrderCard({
           <p className="mt-1 text-[11px] font-semibold text-gray-400">
             Address locked — unlock to view
           </p>
-          <BtnPrimary
-            onClick={() => onUnlock(o)}
-            disabled={unlocking}
-            className="mt-3 w-full animate-pulse py-3"
-          >
-            <Unlock size={15} />
-            {unlocking
-              ? "Unlocking…"
-              : `Tap to Unlock • ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)})`}
-          </BtnPrimary>
-          <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
-            Check the delivery success rate above first — only spend credits on orders
-            that look real.
-          </p>
+          {closedLocked ? (
+            <p className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-[12px] font-bold text-red-600" style={{ border: "1px solid #FECACA" }}>
+              This order was {o.order_status} — no credit was used and it
+              cannot be unlocked.
+            </p>
+          ) : (
+            <>
+              <BtnPrimary
+                onClick={() => onUnlock(o)}
+                disabled={unlocking}
+                className="mt-3 w-full animate-pulse py-3"
+              >
+                <Unlock size={15} />
+                {unlocking
+                  ? "Unlocking…"
+                  : `Tap to Unlock • ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)})`}
+              </BtnPrimary>
+              <button
+                type="button"
+                onClick={() => onReject(o)}
+                disabled={rejecting}
+                className="mt-2 w-full rounded-full border border-red-200 bg-white py-2.5 text-[12px] font-bold text-red-600 transition hover:bg-red-50 disabled:opacity-50"
+              >
+                {rejecting ? "Rejecting…" : "Reject order"}
+              </button>
+              <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
+                Check the delivery success rate above first — only spend credits on orders
+                that look real. Rejecting costs no credit and the customer is not charged.
+              </p>
+            </>
+          )}
         </div>
       )}
 
-      {/* ---- UNLOCKED / TEST ---- */}
+      {/* ---- UNLOCKED ---- */}
       {revealed && (
         <div
           className="mt-3 rounded-xl bg-emerald-50 p-3"
           style={{ border: "1px solid #A7F3D0" }}
         >
-          {o.is_test && (
-            <p className="mb-2 flex items-center gap-1.5 rounded-lg bg-violet-100 px-2.5 py-1.5 text-[11px] font-bold text-violet-700">
-              <FlaskConical size={13} className="shrink-0" />
-              Test order — no credit needed. This is a simulation, not a real sale.
-            </p>
-          )}
           <p className="text-[13px] font-bold text-gray-900">{o.customer_name}</p>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-gray-700">
             <Phone size={13} className="shrink-0 text-gray-400" />
@@ -484,7 +544,7 @@ function OrderCard({
             <BtnPrimary onClick={() => onOpenCourier(o)} className="py-2.5 text-[12px]">
               <Truck size={14} /> Courier
             </BtnPrimary>
-            <BtnOutline onClick={() => d.printInvoice(o)} className="py-2.5 text-[12px]">
+            <BtnOutline onClick={() => onPrintInvoice(o)} className="py-2.5 text-[12px]">
               <Printer size={14} /> Print Invoice
             </BtnOutline>
             <BtnOutline onClick={() => d.chat.open(o)} className="py-2.5 text-[12px]">
@@ -497,7 +557,7 @@ function OrderCard({
                 className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
                 aria-label="Update order status"
               >
-                {STATUS_OPTIONS.map((s) => (
+                {statusOptionsFor(o.order_status).map((s) => (
                   <option key={s} value={s}>
                     {STATUS_LABELS[s]}
                   </option>
@@ -550,20 +610,21 @@ function OrdersContent() {
     return isTabId(f) ? f : "all";
   });
   const [unlockingId, setUnlockingId] = useState<string | null>(null);
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [deepLinkedId, setDeepLinkedId] = useState<string | null>(null);
   const [trackingId, setTrackingId] = useState("");
   const chatScrollRef = useRef<HTMLDivElement>(null);
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const deepLinkHandledRef = useRef(false);
+  // Mirror of the latest real orders, so async handlers can check the
+  // saved state after an await (their render-time closure is stale).
+  const latestOrdersRef = useRef(d.realOrders);
+  latestOrdersRef.current = d.realOrders;
 
-  /* ---- Repeat buyers = VIP (real data: a phone with 2+ real orders) ---- */
-  const repeatPhones = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const o of d.realOrders) {
-      counts.set(o.customer_phone, (counts.get(o.customer_phone) ?? 0) + 1);
-    }
-    return new Set(
-      [...counts.entries()].filter(([, n]) => n > 1).map(([phone]) => phone)
-    );
-  }, [d.realOrders]);
+  /* ---- Repeat buyers = VIP: normalized phone digits, 2+ orders, and
+   * cancelled/returned orders never count (see deriveVipPhones). ---- */
+  const repeatPhones = useMemo(() => deriveVipPhones(d.realOrders), [d.realOrders]);
 
   /* ---- Counts use real orders only (test orders never inflate them) ---- */
   const counts = useMemo(() => {
@@ -579,7 +640,12 @@ function OrdersContent() {
     };
     for (const o of d.realOrders) {
       c.all += 1;
-      if (!o.is_unlocked) c.locked += 1;
+      if (
+        !o.is_unlocked &&
+        o.order_status !== "cancelled" &&
+        o.order_status !== "returned"
+      )
+        c.locked += 1;
       if (o.order_status === "pending") c.pending += 1;
       if (o.order_status === "confirmed") c.confirmed += 1;
       if (o.order_status === "shipped") c.shipped += 1;
@@ -590,11 +656,35 @@ function OrdersContent() {
     return c;
   }, [d.realOrders]);
 
-  /* ---- Visible list includes test orders (with TEST badge) ---- */
+  /* ---- Visible list: real orders only, so the tab counts and the
+   * cards can never disagree. Test orders are local-only dev artifacts
+   * and are never shown as if they were real orders. ---- */
   const visibleOrders = useMemo(
-    () => d.orders.filter((o) => matchesTab(o, activeTab)),
-    [d.orders, activeTab]
+    () => d.realOrders.filter((o) => matchesTab(o, activeTab)),
+    [d.realOrders, activeTab]
   );
+
+  /* ---- ?order=<id> deep link (from the overview page): expand and
+   * highlight that order and scroll it into view. Runs once the real
+   * orders have loaded; an unknown id is ignored silently. If the
+   * order is hidden by the current tab, switch to All so it is visible. */
+  useEffect(() => {
+    if (deepLinkHandledRef.current) return;
+    const id = searchParams.get("order");
+    if (!id) return;
+    const target = d.realOrders.find((o) => o.id === id);
+    if (!target) return;
+    deepLinkHandledRef.current = true;
+    if (!matchesTab(target, activeTab)) setActiveTab("all");
+    setExpandedId(target.id);
+    setDeepLinkedId(target.id);
+    window.setTimeout(() => {
+      cardRefs.current.get(target.id)?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 100);
+  }, [d.realOrders, searchParams, activeTab]);
 
   /* ---- Chat auto-scroll to the newest message ---- */
   useEffect(() => {
@@ -616,15 +706,45 @@ function OrdersContent() {
     }
   }
 
+  /** Reject a LOCKED order: costs 0 credits, the unlock RPC is never
+   * called. Unlocked orders keep the existing cancel flow (the status
+   * dropdown). */
+  function handleReject(order: OrderRow) {
+    if (order.is_unlocked) return;
+    if (
+      !window.confirm(
+        "Reject this order? The customer will not be charged and you spend no credit."
+      )
+    ) {
+      return;
+    }
+    setRejectingId(order.id);
+    void d.rejectLockedOrder(order).finally(() => setRejectingId(null));
+  }
+
   function handleStatusChange(order: OrderRow, status: OrderStatus) {
     if (status === order.order_status) return;
+    /* Cancelling a shipment that is already on its way: confirm, and
+     * remind the vendor to cancel it in the courier's own app too, so
+     * the rider does not deliver it. The select is controlled by the
+     * order's real status, so declining leaves the value unchanged. */
+    if (status === "cancelled" && order.order_status === "shipped") {
+      if (
+        !window.confirm(
+          "Cancel this shipment? The order will be marked cancelled. Also cancel the shipment in the courier's own app, so the rider does not deliver it."
+        )
+      ) {
+        return;
+      }
+    }
     void d.changeOrderStatus(order, status);
   }
 
-  /** COD amount = product total + delivery charge (what the courier
-   * actually collects from the customer — same figure as the invoice). */
+  /** COD amount = total_amount itself: the order API stores
+   * total_amount = price × qty + delivery, so adding delivery again
+   * would overcharge the customer. Same figure as the invoice. */
   function copyForCourier(order: OrderRow) {
-    const cod = order.total_amount + order.delivery_charge;
+    const cod = codAmount(order);
     const text = [
       `Name: ${order.customer_name}`,
       `Phone: ${order.customer_phone}`,
@@ -635,7 +755,9 @@ function OrdersContent() {
   }
 
   function openCourier(order: OrderRow) {
-    d.courier.setChoice("steadfast");
+    // Default to the vendor's preferred courier when one is set;
+    // only fall back to Steadfast when no preference exists.
+    d.courier.setChoice(d.preferredCourier ?? "steadfast");
     setTrackingId("");
     d.courier.setOrder(order);
   }
@@ -647,14 +769,22 @@ function OrdersContent() {
 
   /** Ship with the REAL tracking ID the vendor pasted from the courier's
    * own app. The button stays disabled until an ID is entered — a
-   * tracking ID is never generated or invented. */
+   * tracking ID is never generated or invented. The provider reverts
+   * local state and shows an error toast when the DB save fails, so
+   * the modal is only closed once the order is actually saved as
+   * shipped — never closed over a failed ship as if it had worked. */
   async function handleShip() {
     const order = d.courier.order;
     const id = trackingId.trim();
     if (!order || !id) return;
     await d.shipOrder(order, d.courier.choice, id);
-    d.courier.setOrder(null);
-    setTrackingId("");
+    window.setTimeout(() => {
+      const saved = latestOrdersRef.current.find((o) => o.id === order.id);
+      if (saved?.order_status === "shipped" && saved.courier_tracking_id === id) {
+        d.courier.setOrder(null);
+        setTrackingId("");
+      }
+    }, 0);
   }
 
   const courierOrder = d.courier.order;
@@ -726,21 +856,32 @@ function OrdersContent() {
       ) : (
         <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
           {visibleOrders.map((o) => (
-            <OrderCard
+            <div
               key={o.id}
-              order={o}
-              vip={o.is_vip || repeatPhones.has(o.customer_phone)}
-              d={d}
-              expanded={expandedId === o.id}
-              onToggleExpand={() =>
-                setExpandedId((cur) => (cur === o.id ? null : o.id))
-              }
-              unlocking={unlockingId === o.id}
-              onUnlock={handleUnlock}
-              onOpenCourier={openCourier}
-              onCopyForCourier={copyForCourier}
-              onStatusChange={handleStatusChange}
-            />
+              ref={(el) => {
+                if (el) cardRefs.current.set(o.id, el);
+                else cardRefs.current.delete(o.id);
+              }}
+            >
+              <OrderCard
+                order={o}
+                vip={o.is_vip || repeatPhones.has(normalizePhone(o.customer_phone))}
+                d={d}
+                expanded={expandedId === o.id}
+                highlighted={deepLinkedId === o.id}
+                onToggleExpand={() =>
+                  setExpandedId((cur) => (cur === o.id ? null : o.id))
+                }
+                unlocking={unlockingId === o.id}
+                onUnlock={handleUnlock}
+                rejecting={rejectingId === o.id}
+                onReject={handleReject}
+                onOpenCourier={openCourier}
+                onPrintInvoice={d.printInvoice}
+                onCopyForCourier={copyForCourier}
+                onStatusChange={handleStatusChange}
+              />
+            </div>
           ))}
         </div>
       )}
@@ -750,7 +891,7 @@ function OrdersContent() {
         <Modal
           title="Send to Courier"
           subtitle={`Order #LB-${courierOrder.order_number} • ${formatBdt(
-            courierOrder.total_amount + courierOrder.delivery_charge
+            codAmount(courierOrder)
           )} (incl. delivery)`}
           onClose={closeCourier}
         >
@@ -784,6 +925,7 @@ function OrdersContent() {
                 )}
               >
                 <Truck size={14} /> {c.label}
+                {d.preferredCourier === c.id ? " (Preferred)" : ""}
               </button>
             ))}
           </div>

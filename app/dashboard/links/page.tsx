@@ -8,17 +8,23 @@
  * (copy / QR / Facebook share), one link per product, and one link per
  * category. Real links only — nothing is invented.
  *
- * NOTE (verified 2026-12-10): the public storefront
- * (app/[store_slug]/page.tsx) does NOT read a `category` search param and
- * has no category filtering — it only searches product titles. Category
- * links therefore open the store home until the storefront gains
- * ?category= support; the page says so honestly instead of shipping a
- * dead ?category= link.
+ * - Hidden products (is_active=false) have no shareable link: their
+ *   product page returns "not found" for customers, so they are excluded
+ *   here and counted honestly instead.
+ * - Category links use the real filtered URL ?category=<slug> — the
+ *   public storefront filters by category.
+ * - Click counts come from the link_clicks table (migration 0008):
+ *   visits to the store and product pages are recorded there by the
+ *   storefront / product page itself, and the counts shown here are
+ *   those real recorded visits. This page never fires a visit itself —
+ *   an "Open" click from here is the vendor's own click, not a
+ *   customer visit. When the table is unavailable, counts show "—" —
+ *   never invented numbers. Counts refresh when the page regains focus.
  *
  * No banned share channels anywhere.
  */
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
@@ -31,14 +37,13 @@ import {
   Share2,
   Store,
 } from "lucide-react";
-import { useDashboard } from "../_lib/data";
+import { getDashboardSupabase, useDashboard } from "../_lib/data";
 import {
   BtnOutline,
   BtnPrimary,
   Card,
   EmptyState,
   PageHeader,
-  SetupNote,
   StatCard,
   inputCls,
 } from "../_lib/ui";
@@ -52,13 +57,64 @@ export default function StoreLinksPage() {
   const products = d.products;
   const categories = d.categories;
 
+  /* Hidden products have no shareable link (their product page is "not
+   * found" for customers), so only active products get a link here. */
+  const shareableProducts = products.filter((p) => p.is_active !== false);
+  const hiddenCount = products.length - shareableProducts.length;
+
   const filteredProducts = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return products;
-    return products.filter((p) => p.title.toLowerCase().includes(q));
-  }, [products, query]);
+    if (!q) return shareableProducts;
+    return shareableProducts.filter((p) => p.title.toLowerCase().includes(q));
+  }, [shareableProducts, query]);
 
-  const totalLinks = 1 + products.length + categories.length;
+  const totalLinks = 1 + shareableProducts.length + categories.length;
+
+  /* ---- Visit counts (link_clicks, migration 0008) ----
+   * null = unavailable (table/API error) — counts then show "—", never
+   * invented numbers. Keyed "kind:ref_id". The select is capped at
+   * 5000 rows so the page never loads the table unbounded. Counts are
+   * refreshed when the page regains focus, so a visit recorded while
+   * the page was open shows up without a reload. */
+  const [clickCounts, setClickCounts] = useState<Map<string, number> | null>(null);
+  const vendorId = d.vendor?.id ?? "";
+  const loadClickCounts = useCallback(async () => {
+    if (!vendorId) return;
+    try {
+      const supabase = getDashboardSupabase();
+      const { data, error } = await supabase
+        .from("link_clicks")
+        .select("kind, ref_id")
+        .eq("vendor_id", vendorId)
+        .limit(5000);
+      if (error || !data) {
+        setClickCounts(null);
+        return;
+      }
+      const counts = new Map<string, number>();
+      for (const row of data as Array<{ kind: string; ref_id: string | null }>) {
+        const key = `${row.kind}:${row.ref_id ?? ""}`;
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+      }
+      setClickCounts(counts);
+    } catch {
+      setClickCounts(null);
+    }
+  }, [vendorId]);
+  useEffect(() => {
+    void loadClickCounts();
+  }, [loadClickCounts]);
+  useEffect(() => {
+    const onFocus = () => void loadClickCounts();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loadClickCounts]);
+
+  function clickLabel(kind: "store" | "product", refId: string): string {
+    if (clickCounts === null || !vendorId) return "—";
+    const n = clickCounts.get(`${kind}:${refId}`) ?? 0;
+    return `${n} ${n === 1 ? "visit" : "visits"}`;
+  }
   const fbShareUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(storeUrl)}`;
 
   const openFacebookShare = () => {
@@ -87,8 +143,8 @@ export default function StoreLinksPage() {
           iconBg="#EFF6FF"
           iconColor="#2563EB"
           label="Product links"
-          value={products.length}
-          sub="One link per product"
+          value={shareableProducts.length}
+          sub="One link per active product"
         />
         <StatCard
           icon={<LayoutGrid size={16} />}
@@ -133,7 +189,13 @@ export default function StoreLinksPage() {
           >
             <ExternalLink size={15} /> Open Store
           </a>
+          <span className="inline-flex items-center px-1 py-2.5 text-[12px] font-bold text-gray-400">
+            {clickLabel("store", vendorId)}
+          </span>
         </div>
+        <p className="px-5 pb-4 text-[12px] leading-relaxed text-gray-500 sm:px-6">
+          Counts visits to your store and product pages.
+        </p>
       </Card>
 
       {/* ---------- Product links ---------- */}
@@ -145,9 +207,15 @@ export default function StoreLinksPage() {
             </h2>
             <p className="mt-0.5 text-[12px] text-gray-500">
               Each link opens that product&apos;s page in your store.
+              {hiddenCount > 0 && (
+                <span className="block">
+                  {hiddenCount} hidden {hiddenCount === 1 ? "product has" : "products have"} no
+                  shareable link — unhide a product to share it.
+                </span>
+              )}
             </p>
           </div>
-          {products.length > 0 && (
+          {shareableProducts.length > 0 && (
             <label className="relative block w-full sm:w-64">
               <span className="sr-only">Search products</span>
               <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400">
@@ -174,6 +242,20 @@ export default function StoreLinksPage() {
                 className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
               >
                 <Package size={15} /> Add a Product
+              </a>
+            }
+          />
+        ) : shareableProducts.length === 0 ? (
+          <EmptyState
+            icon={<Package size={26} />}
+            title="All products are hidden"
+            body={`${hiddenCount} hidden ${hiddenCount === 1 ? "product has" : "products have"} no shareable link — unhide a product to share it.`}
+            action={
+              <a
+                href="/dashboard/products"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+              >
+                <Package size={15} /> Go to Products
               </a>
             }
           />
@@ -226,6 +308,9 @@ export default function StoreLinksPage() {
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-[11px] font-bold text-gray-400">
+                      {clickLabel("product", p.id)}
+                    </span>
                     <BtnOutline
                       className="px-3 py-2 text-[12px]"
                       onClick={() => void d.handleCopy(key, url, "Product link copied!")}
@@ -257,16 +342,10 @@ export default function StoreLinksPage() {
             Category Links
           </h2>
           <p className="mt-0.5 text-[12px] text-gray-500">
-            One link per category, ready to share.
+            One link per category — each opens your store filtered to that category.
+            Visits are counted for store and product pages only, not categories.
           </p>
         </div>
-
-        <SetupNote>
-          Category links currently open your store home. The public storefront
-          does not filter by category yet — a <code>?category=</code> link would
-          open the same full product list, so no filtered category link is
-          shown here until the storefront supports it.
-        </SetupNote>
 
         {categories.length === 0 ? (
           <EmptyState
@@ -286,6 +365,7 @@ export default function StoreLinksPage() {
           <Card className="divide-y divide-gray-100">
             {categories.map((c) => {
               const key = `category-${c.id}`;
+              const url = `${storeUrl}?category=${encodeURIComponent(c.slug)}`;
               return (
                 <div
                   key={c.id}
@@ -299,22 +379,19 @@ export default function StoreLinksPage() {
                       {c.name}
                     </p>
                     <p className="mt-0.5 truncate text-[12px] text-gray-500">
-                      <span className="break-all">{storeUrl}</span>
-                      <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-bold text-gray-500">
-                        Opens store home
-                      </span>
+                      <span className="break-all">{url}</span>
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     <BtnOutline
                       className="px-3 py-2 text-[12px]"
-                      onClick={() => void d.handleCopy(key, storeUrl, "Category link copied!")}
+                      onClick={() => void d.handleCopy(key, url, "Category link copied!")}
                     >
                       {d.copiedKey === key ? <Check size={14} /> : <Copy size={14} />}
                       {d.copiedKey === key ? "Copied!" : "Copy"}
                     </BtnOutline>
                     <a
-                      href={storeUrl}
+                      href={url}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${c.name} category`}

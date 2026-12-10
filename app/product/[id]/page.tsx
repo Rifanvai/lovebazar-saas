@@ -452,9 +452,6 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 text-[14px] font-bold text-gray-900">
                   {details.sellerName}
-                  <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: GREEN }}>
-                    ✓ Verified Seller
-                  </span>
                 </p>
                 <p className="text-[11px] text-gray-500">Active 5 minutes ago · Dhaka, Bangladesh</p>
               </div>
@@ -587,9 +584,6 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                     <p className="flex flex-wrap items-center gap-1.5 text-[12px] font-bold text-gray-900">
                       {r.name}
                       <span style={{ color: GOLD }}>{"★".repeat(r.rating)}</span>
-                      <span className="rounded bg-green-50 px-1.5 py-0.5 text-[10px] font-bold" style={{ color: GREEN }}>
-                        ✓ Verified Purchase
-                      </span>
                       <span className="font-normal text-gray-400">{r.date}</span>
                     </p>
                     <p className="mt-1 text-[13px] leading-relaxed text-gray-700">{r.text}</p>
@@ -1023,9 +1017,6 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                         <div className="min-w-0 flex-1">
                           <p className="flex items-center gap-1.5 text-[13px] font-bold text-gray-900">
                             {details.sellerName}
-                            <span className="rounded-full px-1.5 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: GREEN }}>
-                              ✓ Verified Seller
-                            </span>
                           </p>
                           <p className="text-[13px] font-bold text-gray-800">
                             {SELLER_NUMBER} <span className="font-normal text-gray-500">(Personal)</span>

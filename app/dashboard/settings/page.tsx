@@ -4,32 +4,40 @@
  * Love Bazar Seller Dashboard — Settings
  * Route: app/dashboard/settings/page.tsx
  *
- * Six sections, each in its own card:
- *  1. Seller Profile — name + phone, saved to the vendors row.
- *  2. Account & Security — password change (supabase.auth.updateUser)
- *     and Logout (supabase.auth.signOut, then /account).
- *  3. Business Information — store name + phone (same vendor fields
- *     as the My Store page).
- *  4. Payment Details — the vendor's own bKash / Nagad numbers for
- *     receiving payouts (vendors.payment_details, migration 0007).
- *     Until the column exists, numbers are kept in session state only,
- *     clearly labelled.
+ * Five sections, each in its own card:
+ *  1. Seller Profile — name only (phone lives on My Store only), saved
+ *     to the vendors row.
+ *  2. Account & Security — password change (supabase.auth.updateUser).
+ *     Sign-out lives on the Account page only.
+ *  3. Payment Details — the vendor's own bKash / Nagad numbers.
+ *     Customers pay the seller DIRECTLY on these numbers (COD cash
+ *     comes via the courier); Love Bazar never holds seller money, so
+ *     these are not a payout / withdrawal destination. Saved to
+ *     vendors.payment_details in the database. Numbers are loaded back
+ *     from the database — never kept only in this session. A load or
+ *     save failure shows the real error and never claims success.
+ *  4. Marketing & Pixels — Facebook Pixel ID, CAPI token, TikTok
+ *     Pixel ID (moved here from the Products page, their only home).
  *  5. Courier Settings — a link card to /dashboard/shipping (no
  *     duplication of the shipping page).
  *  6. Notification Preferences — order sound + new-order / payment /
- *     stock toggles, persisted in localStorage (lb-notif-prefs).
+ *     stock toggles, persisted in localStorage (lb-notif-prefs). The
+ *     toggles are read by the notifications page and the header bell
+ *     (see ../_lib/notifications) — turning one off hides that type.
+ *
+ * Store name, phone, slug and address live on My Store only — there is
+ * no Business Information section here. The vendor's phone is edited
+ * in exactly one place (My Store → Contact Number).
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   Bell,
-  Building2,
   CreditCard,
   KeyRound,
-  LogOut,
+  Megaphone,
   ShieldCheck,
   Truck,
   UserRound,
@@ -38,22 +46,20 @@ import {
 import { getDashboardSupabase, useDashboard } from "../_lib/data";
 import { BD_MOBILE_RE } from "../_lib/types";
 import {
-  BtnOutline,
   BtnPrimary,
   Card,
   Field,
   PageHeader,
-  SetupNote,
   Toggle,
   inputCls,
 } from "../_lib/ui";
+import {
+  DEFAULT_NOTIF_PREFS,
+  NOTIF_PREFS_KEY,
+  readNotifPrefs,
+  type NotifPrefs,
+} from "../_lib/notifications";
 import { cn } from "../../../lib/utils/cn";
-
-const NOTIF_PREFS_KEY = "lb-notif-prefs";
-
-type NotifPrefs = { newOrder: boolean; payment: boolean; stock: boolean };
-
-const DEFAULT_PREFS: NotifPrefs = { newOrder: true, payment: true, stock: true };
 
 function SectionTitle({ icon, title, hint }: { icon: React.ReactNode; title: string; hint?: string }) {
   return (
@@ -71,53 +77,47 @@ function SectionTitle({ icon, title, hint }: { icon: React.ReactNode; title: str
 
 export default function SettingsPage() {
   const d = useDashboard();
-  const router = useRouter();
 
   /* ---------------- Seller Profile ---------------- */
   const [fullName, setFullName] = useState("");
-  const [phone, setPhone] = useState("");
   const [profileMsg, setProfileMsg] = useState<string | null>(null);
   const [profileBusy, setProfileBusy] = useState(false);
-
-  /* ---------------- Business Information ---------------- */
-  const [storeName, setStoreName] = useState("");
-  const [storePhone, setStorePhone] = useState("");
-  const [businessMsg, setBusinessMsg] = useState<string | null>(null);
-  const [businessBusy, setBusinessBusy] = useState(false);
 
   /* ---------------- Account & Security ---------------- */
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [passwordMsg, setPasswordMsg] = useState<string | null>(null);
   const [passwordBusy, setPasswordBusy] = useState(false);
-  const [logoutBusy, setLogoutBusy] = useState(false);
 
   /* ---------------- Payment Details ---------------- */
   const [bkash, setBkash] = useState("");
   const [nagad, setNagad] = useState("");
-  const [paymentColumnMissing, setPaymentColumnMissing] = useState(false);
+  const [paymentLoadError, setPaymentLoadError] = useState<string | null>(null);
   const [paymentLoaded, setPaymentLoaded] = useState(false);
+  /* Bumped on window focus after a failed load, so the payment
+   * numbers get another chance without a full page reload. */
+  const [paymentRetry, setPaymentRetry] = useState(0);
   const [paymentMsg, setPaymentMsg] = useState<string | null>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
 
   /* ---------------- Notification Preferences ---------------- */
-  const [prefs, setPrefs] = useState<NotifPrefs>(DEFAULT_PREFS);
+  const [prefs, setPrefs] = useState<NotifPrefs>(DEFAULT_NOTIF_PREFS);
   const [prefsLoaded, setPrefsLoaded] = useState(false);
 
   const vendorId = d.vendor?.id ?? null;
   const vendorEmail = d.vendor?.email ?? "";
 
-  // Fill the forms once the vendor loads.
+  // Fill the form once the vendor loads.
   useEffect(() => {
     if (!d.vendor) return;
     setFullName(d.vendor.full_name ?? "");
-    setPhone(d.vendor.phone ?? "");
-    setStoreName(d.vendor.store_name ?? "");
-    setStorePhone(d.vendor.phone ?? "");
   }, [d.vendor]);
 
-  // Detect whether vendors.payment_details (migration 0007) exists yet,
-  // and load the saved numbers when it does.
+  // Load the saved payment numbers from vendors.payment_details.
+  // On a load failure, say so honestly — never fall back to keeping
+  // numbers on this device only. The guard is only set on SUCCESS:
+  // after a failure the load is retried when the page regains focus,
+  // so one failed attempt never blocks the section forever.
   useEffect(() => {
     if (!vendorId || paymentLoaded) return;
     let cancelled = false;
@@ -131,46 +131,49 @@ export default function SettingsPage() {
           .single();
         if (cancelled) return;
         if (error) {
-          setPaymentColumnMissing(true);
-        } else {
-          const details = (data as { payment_details?: unknown } | null)?.payment_details as
-            | { bkash?: unknown; nagad?: unknown }
-            | null;
-          if (details && typeof details === "object") {
-            if (typeof details.bkash === "string") setBkash(details.bkash);
-            if (typeof details.nagad === "string") setNagad(details.nagad);
-          }
-          setPaymentColumnMissing(false);
+          setPaymentLoadError("Could not load payment details — please try again.");
+          return;
         }
+        const details = (data as { payment_details?: unknown } | null)?.payment_details as
+          | { bkash?: unknown; nagad?: unknown }
+          | null;
+        if (details && typeof details === "object") {
+          if (typeof details.bkash === "string") setBkash(details.bkash);
+          if (typeof details.nagad === "string") setNagad(details.nagad);
+        }
+        setPaymentLoadError(null);
+        setPaymentLoaded(true);
       } catch {
-        if (!cancelled) setPaymentColumnMissing(true);
-      } finally {
-        if (!cancelled) setPaymentLoaded(true);
+        if (!cancelled) setPaymentLoadError("Could not load payment details — please try again.");
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [vendorId, paymentLoaded]);
+  }, [vendorId, paymentLoaded, paymentRetry]);
+
+  // Retry the payment-details load when the page regains focus after
+  // a failure (paymentLoaded stays false until a load succeeds).
+  useEffect(() => {
+    if (!paymentLoadError) return;
+    const onFocus = () => setPaymentRetry((n) => n + 1);
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [paymentLoadError]);
 
   // Notification preferences live in localStorage (UI preferences only).
+  // They are read through the shared helper so Settings, the
+  // notifications page and the header bell all use the same key/defaults.
   useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(NOTIF_PREFS_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Partial<NotifPrefs>;
-        setPrefs({
-          newOrder: parsed.newOrder !== false,
-          payment: parsed.payment !== false,
-          stock: parsed.stock !== false,
-        });
-      }
-    } catch {
-      /* corrupted prefs — keep defaults */
-    }
+    setPrefs(readNotifPrefs());
     setPrefsLoaded(true);
   }, []);
 
+  /* The header bell only refreshes on mount/focus, so every change of
+   * a notification toggle dispatches 'lb-notif-changed' for the
+   * layout listener. The first run (initial load from storage) is
+   * skipped — nothing changed yet. */
+  const prefsFirstRun = useRef(true);
   useEffect(() => {
     if (!prefsLoaded) return;
     try {
@@ -178,6 +181,11 @@ export default function SettingsPage() {
     } catch {
       /* storage unavailable — preferences stay for this session */
     }
+    if (prefsFirstRun.current) {
+      prefsFirstRun.current = false;
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("lb-notif-changed"));
   }, [prefs, prefsLoaded]);
 
   /* ---------------- Actions ---------------- */
@@ -187,13 +195,8 @@ export default function SettingsPage() {
     setProfileMsg(null);
     if (!vendorId) return;
     const name = fullName.trim();
-    const cleanPhone = phone.trim();
     if (name.length < 2) {
       setProfileMsg("Please enter your full name.");
-      return;
-    }
-    if (cleanPhone && !BD_MOBILE_RE.test(cleanPhone)) {
-      setProfileMsg("Enter a valid 11-digit mobile number (01XXXXXXXXX).");
       return;
     }
     setProfileBusy(true);
@@ -201,7 +204,7 @@ export default function SettingsPage() {
       const supabase = getDashboardSupabase();
       const { error } = await supabase
         .from("vendors")
-        .update({ full_name: name, phone: cleanPhone || null })
+        .update({ full_name: name })
         .eq("id", vendorId);
       if (error) throw error;
       setProfileMsg("Profile saved.");
@@ -211,38 +214,6 @@ export default function SettingsPage() {
       setProfileMsg(err instanceof Error ? err.message : "Could not save your profile.");
     } finally {
       setProfileBusy(false);
-    }
-  };
-
-  const saveBusiness = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusinessMsg(null);
-    if (!vendorId) return;
-    const name = storeName.trim();
-    const cleanPhone = storePhone.trim();
-    if (name.length < 2) {
-      setBusinessMsg("Please enter your store name.");
-      return;
-    }
-    if (cleanPhone && !BD_MOBILE_RE.test(cleanPhone)) {
-      setBusinessMsg("Enter a valid 11-digit mobile number (01XXXXXXXXX).");
-      return;
-    }
-    setBusinessBusy(true);
-    try {
-      const supabase = getDashboardSupabase();
-      const { error } = await supabase
-        .from("vendors")
-        .update({ store_name: name, phone: cleanPhone || null })
-        .eq("id", vendorId);
-      if (error) throw error;
-      setBusinessMsg("Business information saved.");
-      d.showToast("Business information saved.");
-      await d.refresh();
-    } catch (err) {
-      setBusinessMsg(err instanceof Error ? err.message : "Could not save business information.");
-    } finally {
-      setBusinessBusy(false);
     }
   };
 
@@ -273,22 +244,11 @@ export default function SettingsPage() {
     }
   };
 
-  const logout = async () => {
-    setLogoutBusy(true);
-    try {
-      const supabase = getDashboardSupabase();
-      await supabase.auth.signOut();
-      router.push("/account");
-    } finally {
-      setLogoutBusy(false);
-    }
-  };
-
   const savePaymentDetails = async (e: React.FormEvent) => {
     e.preventDefault();
     setPaymentMsg(null);
-    const cleanBkash = bkash.trim();
-    const cleanNagad = nagad.trim();
+    const cleanBkash = bkash.trim().replace(/[\s-]/g, "");
+    const cleanNagad = nagad.trim().replace(/[\s-]/g, "");
     if (cleanBkash && !BD_MOBILE_RE.test(cleanBkash)) {
       setPaymentMsg("Enter a valid 11-digit bKash number (01XXXXXXXXX).");
       return;
@@ -306,17 +266,16 @@ export default function SettingsPage() {
         .update({ payment_details: { bkash: cleanBkash || null, nagad: cleanNagad || null } })
         .eq("id", vendorId);
       if (error) throw error;
-      setPaymentColumnMissing(false);
-      setPaymentMsg("Payment details saved — payouts will be sent to these numbers.");
+      setPaymentLoadError(null);
+      setPaymentMsg("Payment details saved — customers pay you directly on these numbers.");
       d.showToast("Payment details saved.");
-    } catch {
-      // payment_details column does not exist yet (migration 0007) —
-      // keep the numbers in this session only.
-      setPaymentColumnMissing(true);
+    } catch (err) {
+      // Save failed: show the REAL error and do NOT claim it saved.
+      // The numbers stay in the form so the vendor can retry; they are
+      // never silently kept "on this device only".
       setPaymentMsg(
-        "Saved on this device only — run migration 0007 in Supabase to save these numbers permanently."
+        `Could not save payment details: ${err instanceof Error ? err.message : "Unknown error."} Please try again.`
       );
-      d.showToast("Saved on this device only — migration 0007 is not run yet.");
     } finally {
       setPaymentBusy(false);
     }
@@ -344,7 +303,7 @@ export default function SettingsPage() {
     <div className="space-y-4 px-3 sm:px-0">
       <PageHeader
         title="Settings"
-        subtitle="Your profile, account security, business details, payouts and notification preferences."
+        subtitle="Your profile, account security, direct-payment numbers, marketing pixels and notification preferences."
       />
 
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -369,16 +328,13 @@ export default function SettingsPage() {
               <Field label="Email" hint="Your login email cannot be changed here.">
                 <input className={cn(inputCls, "bg-gray-50 text-gray-500")} value={vendorEmail} readOnly />
               </Field>
-              <Field label="Phone">
-                <input
-                  className={inputCls}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  inputMode="tel"
-                  maxLength={11}
-                />
-              </Field>
+              <p className="text-[12px] leading-relaxed text-gray-500">
+                Your contact number is edited on the{" "}
+                <Link href="/dashboard/store" className="font-bold text-[#F85606] underline">
+                  My Store
+                </Link>{" "}
+                page.
+              </p>
               {profileMsg && (
                 <p className={cn("text-[12px] font-bold", profileMsg === "Profile saved." ? "text-[#008B74]" : "text-red-600")}>
                   {profileMsg}
@@ -395,7 +351,7 @@ export default function SettingsPage() {
             <SectionTitle
               icon={<ShieldCheck size={16} />}
               title="Account & Security"
-              hint="Change your password or sign out of this device."
+              hint="Change your password. To sign out, use Log Out on the Account page."
             />
             <form onSubmit={changePassword} className="space-y-3">
               <Field label="New password" hint="At least 6 characters.">
@@ -428,14 +384,9 @@ export default function SettingsPage() {
                   {passwordMsg}
                 </p>
               )}
-              <div className="flex flex-wrap gap-2">
-                <BtnPrimary type="submit" disabled={passwordBusy}>
-                  <KeyRound size={15} /> {passwordBusy ? "Changing…" : "Change Password"}
-                </BtnPrimary>
-                <BtnOutline type="button" onClick={() => void logout()} disabled={logoutBusy}>
-                  <LogOut size={15} /> {logoutBusy ? "Signing out…" : "Logout"}
-                </BtnOutline>
-              </div>
+              <BtnPrimary type="submit" disabled={passwordBusy}>
+                <KeyRound size={15} /> {passwordBusy ? "Changing…" : "Change Password"}
+              </BtnPrimary>
             </form>
           </Card>
 
@@ -457,84 +408,44 @@ export default function SettingsPage() {
         </div>
 
         <div className="space-y-4">
-          {/* 3. Business Information */}
-          <Card className="p-4 sm:p-5">
-            <SectionTitle
-              icon={<Building2 size={16} />}
-              title="Business Information"
-              hint="Also shown on your My Store page."
-            />
-            <form onSubmit={saveBusiness} className="space-y-3">
-              <Field label="Store name">
-                <input
-                  className={inputCls}
-                  value={storeName}
-                  onChange={(e) => setStoreName(e.target.value)}
-                  placeholder="Your store name"
-                  maxLength={80}
-                />
-              </Field>
-              <Field label="Store phone">
-                <input
-                  className={inputCls}
-                  value={storePhone}
-                  onChange={(e) => setStorePhone(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  inputMode="tel"
-                  maxLength={11}
-                />
-              </Field>
-              {businessMsg && (
-                <p className={cn("text-[12px] font-bold", businessMsg.includes("saved") ? "text-[#008B74]" : "text-red-600")}>
-                  {businessMsg}
-                </p>
-              )}
-              <BtnPrimary type="submit" disabled={businessBusy}>
-                {businessBusy ? "Saving…" : "Save Business Info"}
-              </BtnPrimary>
-            </form>
-          </Card>
-
           {/* 4. Payment Details */}
           <Card className="p-4 sm:p-5">
             <SectionTitle
               icon={<CreditCard size={16} />}
               title="Payment Details"
-              hint="Your own bKash and Nagad numbers — payouts for your sales are sent here."
+              hint="Your own bKash and Nagad numbers — customers pay you directly on these numbers. Love Bazar never holds your money."
             />
-            {paymentColumnMissing && (
-              <SetupNote>
-                Payment details save permanently once migration 0007 is run in
-                Supabase. Until then, numbers entered here are kept on this
-                device only.
-              </SetupNote>
+            {paymentLoadError && (
+              <p className="mb-3 text-[12px] font-bold leading-relaxed text-red-600">
+                {paymentLoadError}
+              </p>
             )}
             <form onSubmit={savePaymentDetails} className="space-y-3">
-              <Field label="bKash number (for payouts)">
+              <Field label="bKash number (customers pay you directly)">
                 <input
                   className={inputCls}
                   value={bkash}
                   onChange={(e) => setBkash(e.target.value)}
                   placeholder="01XXXXXXXXX"
                   inputMode="tel"
-                  maxLength={11}
+                  maxLength={13}
                 />
               </Field>
-              <Field label="Nagad number (for payouts)">
+              <Field label="Nagad number (customers pay you directly)">
                 <input
                   className={inputCls}
                   value={nagad}
                   onChange={(e) => setNagad(e.target.value)}
                   placeholder="01XXXXXXXXX"
                   inputMode="tel"
-                  maxLength={11}
+                  maxLength={13}
                 />
               </Field>
               {paymentMsg && (
                 <p
                   className={cn(
                     "text-[12px] font-bold leading-relaxed",
-                    paymentMsg.includes("saved — payouts") ? "text-[#008B74]" : "text-amber-700"
+                    paymentMsg.startsWith("Payment details saved") ? "text-[#008B74]" : "text-red-600"
                   )}
                 >
                   {paymentMsg}
@@ -542,6 +453,47 @@ export default function SettingsPage() {
               )}
               <BtnPrimary type="submit" disabled={paymentBusy}>
                 {paymentBusy ? "Saving…" : "Save Payment Details"}
+              </BtnPrimary>
+            </form>
+          </Card>
+
+          {/* 4. Marketing & Pixels */}
+          <Card className="p-4 sm:p-5">
+            <SectionTitle
+              icon={<Megaphone size={16} />}
+              title="Marketing & Pixels"
+              hint="Connect your ad pixels so Facebook and TikTok can track sales from your store and landing pages."
+            />
+            <form onSubmit={(e) => void d.pixels.save(e)} className="space-y-3">
+              <Field label="Facebook Pixel ID">
+                <input
+                  value={d.pixels.pixel}
+                  onChange={(e) => d.pixels.setPixel(e.target.value)}
+                  placeholder="e.g. 123456789012345"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Facebook CAPI Token">
+                <input
+                  value={d.pixels.capi}
+                  onChange={(e) => d.pixels.setCapi(e.target.value)}
+                  placeholder="Paste your CAPI access token"
+                  type="password"
+                  autoComplete="off"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="TikTok Pixel ID">
+                <input
+                  value={d.pixels.tiktok}
+                  onChange={(e) => d.pixels.setTiktok(e.target.value)}
+                  placeholder="e.g. C1234567890"
+                  className={inputCls}
+                />
+              </Field>
+              {d.pixels.msg && <p className="text-[12px] font-bold text-[#008B74]">{d.pixels.msg}</p>}
+              <BtnPrimary type="submit" disabled={d.pixels.busy}>
+                {d.pixels.busy ? "Saving…" : "Save Settings"}
               </BtnPrimary>
             </form>
           </Card>
@@ -573,6 +525,9 @@ export default function SettingsPage() {
               {prefRow("payment", "Payment notifications", "Show a notification about credits and recharges.")}
               {prefRow("stock", "Low-stock notifications", "Show a notification when a product runs low on stock.")}
             </div>
+            <p className="mt-3 text-[12px] leading-relaxed text-gray-500">
+              These apply the next time notifications load.
+            </p>
           </Card>
         </div>
       </div>

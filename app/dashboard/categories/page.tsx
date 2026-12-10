@@ -4,18 +4,20 @@
  * Organise products into categories. Real data only: categories come from
  * d.categories, product counts are counted live from d.products. Products
  * with no category show under "Uncategorized". Deleting a category moves
- * its products to Uncategorized (the provider only removes the category row;
- * products keep their category_id, which no longer matches anything).
+ * its products to Uncategorized (deleteCategory nulls out their
+ * category_id in the database first, so the move is real, not just a
+ * broken link). Renaming a category never changes its slug, so existing
+ * product links keep working.
  */
 "use client";
 
 import { useMemo, useState } from "react";
-import Link from "next/link";
 import {
   ChevronRight,
   FolderOpen,
   LayoutGrid,
   Package,
+  Pencil,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -41,6 +43,34 @@ export default function CategoriesPage() {
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editBusy, setEditBusy] = useState(false);
+  /* Name of the category whose rename was saved on this device only
+   * (the categories table is not set up yet). Shown as an honest note
+   * until the tables are ready. */
+  const [localRenameNote, setLocalRenameNote] = useState<string | null>(null);
+  async function handleRename(id: string) {
+    const clean = editName.trim();
+    if (!clean) {
+      setEditError("Enter a category name.");
+      return;
+    }
+    setEditError(null);
+    setEditBusy(true);
+    /* Name only — the provider never touches the slug, so existing
+     * product links keep working. */
+    const err = await d.renameCategory(id, clean);
+    setEditBusy(false);
+    if (err) {
+      setEditError(err);
+      return;
+    }
+    setEditingId(null);
+    /* A rename in local-only mode is session-only: say so honestly. */
+    setLocalRenameNote(!d.tablesReady.categories ? clean : null);
+  }
 
   const countFor = (categoryId: string | null) =>
     d.products.filter((p) => (p.category_id ?? null) === categoryId).length;
@@ -55,11 +85,6 @@ export default function CategoriesPage() {
     if (selectedId === UNCATEGORIZED_ID) return d.products.filter((p) => !p.category_id);
     return d.products.filter((p) => p.category_id === selectedId);
   }, [selectedId, d.products]);
-
-  const selectedName =
-    selectedId === UNCATEGORIZED_ID
-      ? "Uncategorized"
-      : d.categories.find((c) => c.id === selectedId)?.name ?? "";
 
   async function handleAdd(e: React.FormEvent) {
     e.preventDefault();
@@ -84,8 +109,12 @@ export default function CategoriesPage() {
     if (!ok) return;
     setDeletingId(id);
     try {
-      await d.deleteCategory(id);
-      if (selectedId === id) setSelectedId(null);
+      /* deleteCategory returns null on success, an error string on
+       * failure (shared contract). Clear the selection only when the
+       * delete really succeeded — on failure the category is still
+       * there and stays selected. */
+      const err = (await d.deleteCategory(id)) as unknown as string | null;
+      if (!err && selectedId === id) setSelectedId(null);
     } finally {
       setDeletingId(null);
     }
@@ -102,6 +131,13 @@ export default function CategoriesPage() {
         <SetupNote>
           Categories save permanently once migration 0007 is run in Supabase — until then they work on this device.
         </SetupNote>
+      )}
+
+      {localRenameNote && !d.tablesReady.categories && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12.5px] font-bold leading-relaxed text-amber-800">
+          &ldquo;{localRenameNote}&rdquo; was renamed on this device only — it will save
+          permanently once the categories table is set up.
+        </p>
       )}
 
       {/* Add category */}
@@ -155,6 +191,7 @@ export default function CategoriesPage() {
             {d.categories.map((cat) => {
               const count = countFor(cat.id);
               const isSelected = selectedId === cat.id;
+              const name = cat.name;
               return (
                 <li key={cat.id} className={isSelected ? "bg-orange-50/50" : ""}>
                   <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
@@ -175,7 +212,7 @@ export default function CategoriesPage() {
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[14px] font-extrabold text-gray-900">
-                          {cat.name}
+                          {name}
                         </span>
                         <span className="mt-0.5 block text-[12px] text-gray-500">
                           {count} product{count === 1 ? "" : "s"}
@@ -188,14 +225,70 @@ export default function CategoriesPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleDelete(cat.id, cat.name)}
+                      onClick={() => {
+                        setEditingId(cat.id);
+                        setEditName(name);
+                        setEditError(null);
+                        setLocalRenameNote(null);
+                      }}
+                      aria-label={`Rename ${name}`}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+                    >
+                      <Pencil size={16} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(cat.id, name)}
                       disabled={deletingId === cat.id}
-                      aria-label={`Delete ${cat.name}`}
+                      aria-label={`Delete ${name}`}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-gray-400 transition hover:bg-red-50 hover:text-red-600 disabled:opacity-60"
                     >
                       <Trash2 size={16} />
                     </button>
                   </div>
+
+                  {editingId === cat.id && (
+                    <div className="border-t border-gray-100 bg-white px-4 py-3 sm:px-5">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                        <input
+                          value={editName}
+                          onChange={(e) => {
+                            setEditName(e.target.value);
+                            if (editError) setEditError(null);
+                          }}
+                          aria-label={`New name for ${name}`}
+                          className={inputCls}
+                        />
+                        <div className="flex shrink-0 gap-2">
+                          <BtnPrimary
+                            type="button"
+                            onClick={() => void handleRename(cat.id)}
+                            disabled={editBusy}
+                          >
+                            Save
+                          </BtnPrimary>
+                          <BtnOutline
+                            type="button"
+                            onClick={() => {
+                              setEditingId(null);
+                              setEditError(null);
+                            }}
+                          >
+                            Cancel
+                          </BtnOutline>
+                        </div>
+                      </div>
+                      {editError && (
+                        <p className="mt-1.5 text-[12px] font-semibold leading-relaxed text-red-600">
+                          {editError}
+                        </p>
+                      )}
+                      <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+                        Renaming only changes the name — the category link
+                        stays the same, so existing product links never break.
+                      </p>
+                    </div>
+                  )}
 
                   {isSelected && (
                     <div className="border-t border-gray-100 bg-white px-4 py-3 sm:px-5">
@@ -207,8 +300,10 @@ export default function CategoriesPage() {
                         <ul className="divide-y divide-gray-100">
                           {selectedProducts.map((p) => (
                             <li key={p.id}>
-                              <Link
-                                href="/dashboard/products"
+                              <a
+                                href={`${d.storeUrl}/${p.slug}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
                                 className="flex items-center gap-3 py-2.5 transition hover:bg-gray-50"
                               >
                                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -229,7 +324,7 @@ export default function CategoriesPage() {
                                   </span>
                                 </span>
                                 <ChevronRight size={15} className="shrink-0 text-gray-400" />
-                              </Link>
+                              </a>
                             </li>
                           ))}
                         </ul>
@@ -285,8 +380,10 @@ export default function CategoriesPage() {
                     <ul className="divide-y divide-gray-100">
                       {selectedProducts.map((p) => (
                         <li key={p.id}>
-                          <Link
-                            href="/dashboard/products"
+                          <a
+                            href={`${d.storeUrl}/${p.slug}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="flex items-center gap-3 py-2.5 transition hover:bg-gray-50"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -307,7 +404,7 @@ export default function CategoriesPage() {
                               </span>
                             </span>
                             <ChevronRight size={15} className="shrink-0 text-gray-400" />
-                          </Link>
+                          </a>
                         </li>
                       ))}
                     </ul>

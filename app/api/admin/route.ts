@@ -21,6 +21,10 @@
  *                                      totalActiveVendors, totalOrders }
  *  GET  /api/admin?type=queue    -> pending recharge requests (with vendor)
  *  GET  /api/admin?type=vendors&q=... -> vendor list + order counts
+ *  GET  /api/admin?type=tickets  -> ALL support tickets, newest first
+ *                                      (with vendor store)
+ *  GET  /api/admin?type=ticket_replies&ticket_id=... -> replies on one
+ *                                      ticket, oldest first
  *  POST /api/admin { action: "approve", transaction_id }
  *       -> calls approve_credit_recharge RPC (atomic), returns new balance
  *  POST /api/admin { action: "reject", transaction_id }
@@ -29,6 +33,13 @@
  *       -> calls adjust_vendor_credits RPC (atomic), returns new balance
  *  POST /api/admin { action: "toggle", vendor_id, is_active }
  *       -> flips the vendor's is_active (suspend / activate)
+ *  POST /api/admin { action: "ticket_reply", ticket_id, body }
+ *       -> inserts a ticket_replies row as admin and sets the ticket
+ *          status to "answered" (refused when the ticket is closed)
+ *  POST /api/admin { action: "ticket_answered", ticket_id }
+ *       -> open -> answered (no reply text)
+ *  POST /api/admin { action: "ticket_close", ticket_id }
+ *       -> open/answered -> closed
  */
 
 import { NextResponse, type NextRequest } from "next/server";
@@ -107,6 +118,9 @@ export async function GET(req: NextRequest) {
       // Revenue + credits sold: approved/completed recharge amounts.
       // NEW MODEL (2026-12-10): 1 credit = ৳5, so revenue (BDT) is the
       // credit sum × 5, while credits sold is the sum itself.
+      // Manual admin adjustments write transaction_type 'adjustment'
+      // (migration 0009), so they are EXCLUDED here by the filter
+      // below — only real recharges count as credits sold / revenue.
       const { data: txs, error: txErr } = await service
         .from("credit_transactions")
         .select("amount")
@@ -184,6 +198,32 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ vendors: list });
     }
 
+    if (type === "tickets") {
+      const { data, error } = await service
+        .from("support_tickets")
+        .select("*, vendors(store_name, store_slug)")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return NextResponse.json({ tickets: data ?? [] });
+    }
+
+    if (type === "ticket_replies") {
+      const ticketId = req.nextUrl.searchParams.get("ticket_id") ?? "";
+      if (!ticketId) {
+        return NextResponse.json(
+          { error: "ticket_id is required." },
+          { status: 400 }
+        );
+      }
+      const { data, error } = await service
+        .from("ticket_replies")
+        .select("id, ticket_id, vendor_id, author_role, body, created_at")
+        .eq("ticket_id", ticketId)
+        .order("created_at", { ascending: true });
+      if (error) throw error;
+      return NextResponse.json({ replies: data ?? [] });
+    }
+
     return NextResponse.json({ error: "Unknown type." }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Server error.";
@@ -192,7 +232,7 @@ export async function GET(req: NextRequest) {
 }
 
 /* ------------------------------------------------------------------ */
-/* POST — approve / reject / adjust / toggle                           */
+/* POST — approve / reject / adjust / toggle / tickets               */
 /* ------------------------------------------------------------------ */
 
 export async function POST(req: NextRequest) {
@@ -225,12 +265,22 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      const { error } = await service
+      // Reject only a PENDING recharge — and check that a row actually
+      // matched, so rejecting an already-approved/rejected request
+      // reports a 409 instead of a silent success.
+      const { data, error } = await service
         .from("credit_transactions")
         .update({ status: "rejected" })
         .eq("id", transactionId)
-        .eq("status", "pending");
+        .eq("status", "pending")
+        .select("id");
       if (error) throw new Error(error.message);
+      if (!data || data.length === 0) {
+        return NextResponse.json(
+          { error: "Recharge not found, or it is no longer pending." },
+          { status: 409 }
+        );
+      }
       return NextResponse.json({ success: true });
     }
 
@@ -266,6 +316,122 @@ export async function POST(req: NextRequest) {
         .eq("id", vendorId);
       if (error) throw new Error(error.message);
       return NextResponse.json({ success: true, is_active: isActive });
+    }
+
+    if (action === "ticket_reply") {
+      const ticketId = body.ticket_id as string | undefined;
+      const replyBody =
+        typeof body.body === "string" ? body.body.trim() : "";
+      if (!ticketId) {
+        return NextResponse.json(
+          { error: "ticket_id is required." },
+          { status: 400 }
+        );
+      }
+      if (replyBody.length < 1 || replyBody.length > 2000) {
+        return NextResponse.json(
+          { error: "Reply must be 1–2000 characters." },
+          { status: 400 }
+        );
+      }
+      // Load the ticket first: ticket_replies.vendor_id is NOT NULL,
+      // and a closed ticket must not accept new replies.
+      const { data: ticket, error: tErr } = await service
+        .from("support_tickets")
+        .select("id, vendor_id, status")
+        .eq("id", ticketId)
+        .maybeSingle();
+      if (tErr) throw new Error(tErr.message);
+      if (!ticket) {
+        return NextResponse.json(
+          { error: "Ticket not found." },
+          { status: 404 }
+        );
+      }
+      if (ticket.status === "closed") {
+        return NextResponse.json(
+          { error: "This ticket is closed." },
+          { status: 409 }
+        );
+      }
+      const { data: reply, error: rErr } = await service
+        .from("ticket_replies")
+        .insert({
+          ticket_id: ticketId,
+          vendor_id: ticket.vendor_id,
+          author_role: "admin",
+          body: replyBody,
+        })
+        .select("id")
+        .single();
+      if (rErr || !reply) throw new Error(rErr?.message ?? "Could not save the reply.");
+      // The ticket may have been closed between the check above and
+      // this update: .neq("status", "closed") + the matched-row check
+      // make that visible. If nothing matched, the reply must NOT be
+      // left orphaned on a closed ticket — delete it and report 409.
+      const { data: updated, error: uErr } = await service
+        .from("support_tickets")
+        .update({ status: "answered" })
+        .eq("id", ticketId)
+        .neq("status", "closed")
+        .select("id");
+      if (uErr) throw new Error(uErr.message);
+      if (!updated || updated.length === 0) {
+        await service.from("ticket_replies").delete().eq("id", reply.id);
+        return NextResponse.json(
+          { error: "This ticket was closed before the reply was saved." },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === "ticket_answered") {
+      const ticketId = body.ticket_id as string | undefined;
+      if (!ticketId) {
+        return NextResponse.json(
+          { error: "ticket_id is required." },
+          { status: 400 }
+        );
+      }
+      const { data, error } = await service
+        .from("support_tickets")
+        .update({ status: "answered" })
+        .eq("id", ticketId)
+        .eq("status", "open")
+        .select("id");
+      if (error) throw new Error(error.message);
+      if (!data || data.length === 0) {
+        return NextResponse.json(
+          { error: "Ticket not found, or it is not open." },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ success: true });
+    }
+
+    if (action === "ticket_close") {
+      const ticketId = body.ticket_id as string | undefined;
+      if (!ticketId) {
+        return NextResponse.json(
+          { error: "ticket_id is required." },
+          { status: 400 }
+        );
+      }
+      const { data, error } = await service
+        .from("support_tickets")
+        .update({ status: "closed" })
+        .eq("id", ticketId)
+        .in("status", ["open", "answered"])
+        .select("id");
+      if (error) throw new Error(error.message);
+      if (!data || data.length === 0) {
+        return NextResponse.json(
+          { error: "Ticket not found, or it is already closed." },
+          { status: 409 }
+        );
+      }
+      return NextResponse.json({ success: true });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });

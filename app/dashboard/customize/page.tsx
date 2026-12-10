@@ -15,7 +15,7 @@
  * primitives, and banner/section edits go through d.customize.update.
  */
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -24,7 +24,6 @@ import {
   Globe,
   ImagePlus,
   LayoutGrid,
-  MessageCircle,
   Monitor,
   Palette,
   Plus,
@@ -37,7 +36,6 @@ import {
   Trash2,
   Truck,
   Undo2,
-  Video,
 } from "lucide-react";
 import { useDashboard } from "../_lib/data";
 import {
@@ -54,10 +52,43 @@ import { formatBdt } from "../_lib/helpers";
 import {
   DEFAULT_STORE_SETTINGS,
   FONT_OPTIONS,
+  RETURN_POLICY_DAYS,
   THEME_PRESETS,
   type BannerSlide,
   type StoreSectionItem,
 } from "../_lib/types";
+
+/** Valid hex colour: #RGB or #RRGGBB. */
+function isValidHex(value: string): boolean {
+  return /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(value.trim());
+}
+
+/** A partial hex the vendor is still typing (e.g. "#" or "#F85") — not an error yet. */
+function isPartialHex(value: string): boolean {
+  return /^#?[0-9a-fA-F]{0,6}$/.test(value);
+}
+
+/** Expand #RGB to #RRGGBB for the native colour picker, which needs 6 digits. */
+function toSixDigitHex(value: string, fallback: string): string {
+  const v = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(v)) return v;
+  const m = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(v);
+  if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
+  return fallback;
+}
+
+/**
+ * A banner button link is only rendered as a real link when it is a safe
+ * URL (absolute http(s) or site-relative). Anything else — including a
+ * javascript: URL — renders as a plain span, never as a link.
+ */
+function safeBannerLink(link: string | undefined | null): string | null {
+  const l = (link ?? "").trim();
+  if (l.startsWith("http://") || l.startsWith("https://") || l.startsWith("/")) {
+    return l;
+  }
+  return null;
+}
 
 function SectionCard({
   step,
@@ -90,12 +121,16 @@ function ToggleRow({
   checked,
   onChange,
   accent,
+  disabled,
 }: {
   label: string;
   note?: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   accent?: boolean;
+  /** Disabled toggles cannot be changed — used for settings that have
+   *  nothing real behind them yet (e.g. sold counts). */
+  disabled?: boolean;
 }) {
   return (
     <div
@@ -108,7 +143,9 @@ function ToggleRow({
         <p className="text-[13px] font-bold text-gray-900">{label}</p>
         {note && <p className="text-[11px] leading-relaxed text-gray-500">{note}</p>}
       </div>
-      <Toggle checked={checked} onChange={onChange} label={label} />
+      <span className={disabled ? "pointer-events-none opacity-40" : undefined}>
+        <Toggle checked={checked} onChange={disabled ? () => {} : onChange} label={label} />
+      </span>
     </div>
   );
 }
@@ -119,9 +156,85 @@ export default function CustomizePage() {
   const s = c.settings;
   const [previewDevice, setPreviewDevice] = useState<"mobile" | "desktop">("mobile");
 
+  /* ---- Custom colour text inputs: draft locally, apply only valid hex ---- */
+  const [primaryText, setPrimaryText] = useState(s.primaryColor);
+  const [accentText, setAccentText] = useState(s.accentColor);
+  const [primaryError, setPrimaryError] = useState("");
+  const [accentError, setAccentError] = useState("");
+  // A theme preset or Reset changes the saved colours — keep the drafts in sync.
+  useEffect(() => {
+    setPrimaryText(s.primaryColor);
+  }, [s.primaryColor]);
+  useEffect(() => {
+    setAccentText(s.accentColor);
+  }, [s.accentColor]);
+
+  function applyColour(which: "primary" | "accent", value: string) {
+    const trimmed = value.trim();
+    if (isValidHex(trimmed)) {
+      if (which === "primary") {
+        setPrimaryError("");
+        c.update({ primaryColor: trimmed, themeId: "custom" });
+      } else {
+        setAccentError("");
+        c.update({ accentColor: trimmed, themeId: "custom" });
+      }
+    } else if (trimmed !== "" && !isPartialHex(trimmed)) {
+      // Invalid hex: show an inline error and do NOT apply the value.
+      const msg = "Enter a valid hex colour, e.g. #F85606 (#RGB or #RRGGBB).";
+      if (which === "primary") setPrimaryError(msg);
+      else setAccentError(msg);
+    } else {
+      if (which === "primary") setPrimaryError("");
+      else setAccentError("");
+    }
+  }
+
+  /* ---- Per-section preview lists (real products only) ----
+   * These use the EXACT same section logic as the live storefront
+   * (app/[store_slug]/page.tsx) so the preview never promises a
+   * different order than customers see:
+   * - Featured: pinned products (all products if none are pinned), in
+   *   load order (newest first). The Default Sort Order applies only
+   *   to the store's main product list, not to homepage sections.
+   * - Best Sellers: newest first. No sold_count exists anywhere, so
+   *   "most ordered" ranking is impossible on the live store — the
+   *   preview must not rank by orders either.
+   * - New Arrivals: newest first (d.products already arrives newest-first).
+   * - Flash Deals: offer price below the regular price, in load order
+   *   (the live store does NOT sort by biggest discount).
+   * Reviews: the dashboard provider does not load reviews, so the
+   * preview shows neutral copy that claims nothing about review counts;
+   * the live store shows the real approved reviews.
+   */
+  const sectionLists = useMemo(() => {
+    const all = d.products;
+    const pinned = all.filter((p) => p.pinned);
+    const deals = all.filter(
+      (p) => p.offer_price !== null && p.offer_price < p.regular_price
+    );
+    return {
+      featured: (pinned.length > 0 ? pinned : all).slice(0, 6),
+      best: all.slice(0, 6),
+      newArrivals: all.slice(0, 6),
+      deals: deals.slice(0, 6),
+    };
+  }, [d.products]);
+
   const fontStack =
     FONT_OPTIONS.find((f) => f.id === s.fontFamily)?.stack ??
     FONT_OPTIONS[0].stack;
+
+  /* Hero banner — the live storefront shows the FIRST banner WITH an
+   * image, so the preview does exactly the same (never just banners[0],
+   * and no carousel dots: the live store has no carousel). */
+  const previewBanner = s.banners.find((b) => b?.image);
+
+  /* Grid columns — the same responsive classes as the live storefront:
+   * always 2 columns on mobile; 3 columns from the sm breakpoint only
+   * when the vendor chose 3 columns. */
+  const previewGridCls =
+    s.gridCols === 3 ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "grid grid-cols-2 gap-2";
 
   /* ---- Local edit helpers (all edits go through d.customize.update) ---- */
   function updateBanner(idx: number, patch: Partial<BannerSlide>) {
@@ -137,6 +250,13 @@ export default function CustomizePage() {
     });
   }
   function resetDesign() {
+    if (
+      !window.confirm(
+        "Reset all customizations to the default theme? Your unsaved changes will be lost."
+      )
+    ) {
+      return;
+    }
     const fresh = JSON.parse(JSON.stringify(DEFAULT_STORE_SETTINGS)) as typeof s;
     c.update(fresh);
   }
@@ -233,33 +353,49 @@ export default function CustomizePage() {
                 <span className="mt-1 flex items-center gap-2">
                   <input
                     type="color"
-                    value={s.primaryColor}
+                    value={toSixDigitHex(s.primaryColor, "#F85606")}
                     onChange={(e) => c.update({ primaryColor: e.target.value, themeId: "custom" })}
                     className="h-11 w-11 shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white p-1"
                     aria-label="Primary color"
                   />
                   <input
-                    value={s.primaryColor}
-                    onChange={(e) => c.update({ primaryColor: e.target.value, themeId: "custom" })}
+                    value={primaryText}
+                    onChange={(e) => {
+                      setPrimaryText(e.target.value);
+                      applyColour("primary", e.target.value);
+                    }}
+                    placeholder="#F85606"
                     className={`${inputCls} font-bold uppercase`}
+                    aria-invalid={primaryError !== ""}
                   />
                 </span>
+                {primaryError && (
+                  <p className="mt-1 text-[12px] font-bold text-red-600">{primaryError}</p>
+                )}
               </Field>
               <Field label="Accent Color">
                 <span className="mt-1 flex items-center gap-2">
                   <input
                     type="color"
-                    value={s.accentColor}
+                    value={toSixDigitHex(s.accentColor, "#FF6A00")}
                     onChange={(e) => c.update({ accentColor: e.target.value, themeId: "custom" })}
                     className="h-11 w-11 shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white p-1"
                     aria-label="Accent color"
                   />
                   <input
-                    value={s.accentColor}
-                    onChange={(e) => c.update({ accentColor: e.target.value, themeId: "custom" })}
+                    value={accentText}
+                    onChange={(e) => {
+                      setAccentText(e.target.value);
+                      applyColour("accent", e.target.value);
+                    }}
+                    placeholder="#FF6A00"
                     className={`${inputCls} font-bold uppercase`}
+                    aria-invalid={accentError !== ""}
                   />
                 </span>
+                {accentError && (
+                  <p className="mt-1 text-[12px] font-bold text-red-600">{accentError}</p>
+                )}
               </Field>
             </div>
             <div className="mt-2.5">
@@ -332,6 +468,17 @@ export default function CustomizePage() {
                   className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
                 />
               </Field>
+              <Field
+                label="Store Video URL"
+                hint="A video file URL (e.g. https://…/store.mp4) — shown in the Store Video section of your live store. Leave empty for no video."
+              >
+                <input
+                  value={s.storeVideoUrl}
+                  onChange={(e) => c.update({ storeVideoUrl: e.target.value })}
+                  placeholder="https://…/store.mp4"
+                  className={inputCls}
+                />
+              </Field>
               <ToggleRow
                 label="Announcement Bar"
                 note="Shown at the very top of your store"
@@ -400,11 +547,10 @@ export default function CustomizePage() {
                       </button>
                       <button
                         type="button"
-                        disabled={s.banners.length <= 1}
                         onClick={() =>
                           c.update({ banners: s.banners.filter((_, bi) => bi !== idx) })
                         }
-                        className="rounded-full bg-red-50 p-1.5 text-red-500 disabled:opacity-40"
+                        className="rounded-full bg-red-50 p-1.5 text-red-500"
                         aria-label="Delete slide"
                       >
                         <Trash2 size={13} />
@@ -461,7 +607,7 @@ export default function CustomizePage() {
                     <input
                       value={b.buttonLink}
                       onChange={(e) => updateBanner(idx, { buttonLink: e.target.value })}
-                      placeholder="/dashboard/products or a product link"
+                      placeholder={`e.g. ${d.storeUrl} or ${d.storeUrl}/product-slug`}
                       className="mt-0.5 h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-[12px] outline-none focus:border-[#F85606]"
                     />
                   </div>
@@ -565,9 +711,10 @@ export default function CustomizePage() {
               />
               <ToggleRow
                 label="Sold count"
-                note="Show how many units sold under each product"
+                note="Sold counts aren't tracked yet — this setting has no effect for now and will work once sold counts are tracked."
                 checked={s.showSold}
                 onChange={(v) => c.update({ showSold: v })}
+                disabled
               />
             </div>
             <div className="mt-3">
@@ -631,7 +778,7 @@ export default function CustomizePage() {
               <div className="space-y-2">
                 <ToggleRow
                   label="Return Policy"
-                  note="Show the 7-day return policy on your store"
+                  note={`Show the ${RETURN_POLICY_DAYS}-day return policy on your store`}
                   checked={s.showReturnPolicy}
                   onChange={(v) => c.update({ showReturnPolicy: v })}
                 />
@@ -661,11 +808,11 @@ export default function CustomizePage() {
           <SectionCard
             step="7"
             title="SEO & Share"
-            desc="How your store looks on Google and when shared on Facebook."
+            desc="The store title and description update in the browser when customers visit your store. They are set with JavaScript, so search engines do not see them as live SEO — only the share image is used when the store link is shared on Facebook."
             icon={<Globe size={17} />}
           >
             <div className="space-y-2.5">
-              <Field label="Store Title (Google)">
+              <Field label="Store Title (browser tab)">
                 <input
                   value={s.seoTitle}
                   onChange={(e) => c.update({ seoTitle: e.target.value })}
@@ -678,7 +825,7 @@ export default function CustomizePage() {
                   value={s.seoDescription}
                   onChange={(e) => c.update({ seoDescription: e.target.value })}
                   rows={2}
-                  placeholder="A short description for Google search results…"
+                  placeholder="A short description shown in the browser…"
                   className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
                 />
               </Field>
@@ -729,8 +876,24 @@ export default function CustomizePage() {
               </span>
             </div>
             <p className="mt-1 text-[12px] text-gray-500">
-              This is exactly how customers will see your store. Edit anything
+              Preview — most settings apply to your live store. Edit anything
               on the left — the preview updates instantly.
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400">
+              Live on your store now: section order and titles, product
+              badges, grid columns, font, announcement, banner, social
+              links, policies and payment badges.
+            </p>
+            <p className="mt-0.5 text-[11px] text-gray-400">
+              Preview-only differences: Rocket / Visa payment badges (the
+              live store shows only bKash, Nagad, COD); the Default Sort
+              Order applies to the store&apos;s main product list, which this
+              preview does not show; reviews and per-product ratings on the
+              live store use your real approved reviews, while this preview
+              shows neutral placeholders because it cannot load them; the
+              store title / description update in the browser only and are
+              not live SEO for search engines; accent colour is not used by
+              the store design yet.
             </p>
 
             <div
@@ -765,46 +928,42 @@ export default function CustomizePage() {
                   </p>
                   <p className="truncate text-[11px] text-gray-500">{s.slogan}</p>
                 </div>
-                <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#008B74]">
-                  <ShieldCheck size={10} /> Verified
-                </span>
               </div>
 
-              {s.banners.length > 0 && s.banners[0].image ? (
+              {previewBanner ? (
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={s.banners[0].image}
-                    alt={s.banners[0].headline || "Store banner"}
+                    src={previewBanner.image}
+                    alt={previewBanner.headline || "Store banner"}
                     className="aspect-[16/8] w-full object-cover"
                   />
                   <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                   <div className="absolute inset-x-3 bottom-3">
                     <p className="text-[14px] font-extrabold leading-tight text-white">
-                      {s.banners[0].headline}
+                      {previewBanner.headline}
                     </p>
-                    {s.banners[0].subtext && (
-                      <p className="mt-0.5 text-[11px] text-white/85">{s.banners[0].subtext}</p>
+                    {previewBanner.subtext && (
+                      <p className="mt-0.5 text-[11px] text-white/85">{previewBanner.subtext}</p>
                     )}
-                    {s.banners[0].buttonText && (
-                      <span
-                        className="mt-2 inline-block rounded-full px-3.5 py-1.5 text-[11px] font-bold text-white"
-                        style={{ backgroundColor: s.primaryColor }}
-                      >
-                        {s.banners[0].buttonText}
-                      </span>
-                    )}
-                  </div>
-                  {s.banners.length > 1 && (
-                    <span className="absolute bottom-2 right-2 flex gap-1">
-                      {s.banners.map((_, bi) => (
+                    {previewBanner.buttonText &&
+                      (safeBannerLink(previewBanner.buttonLink) ? (
+                        <a
+                          href={safeBannerLink(previewBanner.buttonLink) as string}
+                          className="mt-2 inline-block rounded-full px-3.5 py-1.5 text-[11px] font-bold text-white"
+                          style={{ backgroundColor: s.primaryColor }}
+                        >
+                          {previewBanner.buttonText}
+                        </a>
+                      ) : (
                         <span
-                          key={bi}
-                          className={`h-1.5 w-1.5 rounded-full ${bi === 0 ? "bg-white" : "bg-white/50"}`}
-                        />
+                          className="mt-2 inline-block rounded-full px-3.5 py-1.5 text-[11px] font-bold text-white"
+                          style={{ backgroundColor: s.primaryColor }}
+                        >
+                          {previewBanner.buttonText}
+                        </span>
                       ))}
-                    </span>
-                  )}
+                  </div>
                 </div>
               ) : (
                 <div className="flex h-24 items-center justify-center gap-2 border-b border-gray-100 bg-gray-50 px-3 text-[12px] font-bold text-gray-400">
@@ -814,37 +973,62 @@ export default function CustomizePage() {
 
               {s.sections
                 .filter((sec) => sec.enabled)
-                .map((sec) => (
+                .map((sec) => {
+                  // Each product section shows its own list (see sectionLists above).
+                  const list =
+                    sec.id === "featured"
+                      ? sectionLists.featured
+                      : sec.id === "best"
+                        ? sectionLists.best
+                        : sec.id === "new"
+                          ? sectionLists.newArrivals
+                          : sec.id === "deals"
+                            ? sectionLists.deals
+                            : [];
+                  return (
                   <div key={sec.id} className="border-b border-gray-50 px-3 py-3">
                     <p className="text-[13px] font-extrabold text-gray-900">{sec.title}</p>
+                    {sec.id === "best" && (
+                      <p className="mt-0.5 text-[11px] text-gray-500">
+                        Newest first — sold counts aren&apos;t tracked on this store yet.
+                      </p>
+                    )}
                     {sec.id === "story" ? (
                       <p className="mt-1 text-[12px] leading-relaxed text-gray-600">
                         {s.about || "Tell customers why your store is special."}
                       </p>
                     ) : sec.id === "video" ? (
-                      <div className="mt-2 flex h-24 items-center justify-center rounded-xl bg-gray-900 text-white">
-                        <span className="flex items-center gap-2 text-[12px] font-bold">
-                          <Video size={15} /> Your store video plays here
-                        </span>
-                      </div>
+                      s.storeVideoUrl.trim() ? (
+                        // eslint-disable-next-line jsx-a11y/media-has-caption
+                        <video
+                          src={s.storeVideoUrl.trim()}
+                          controls
+                          className="mt-2 aspect-video w-full rounded-xl bg-black"
+                        />
+                      ) : (
+                        <p className="mt-1 text-[12px] leading-relaxed text-gray-500">
+                          No store video added yet — add a video URL to show it here.
+                        </p>
+                      )
                     ) : sec.id === "reviews" ? (
                       <p className="mt-1 text-[12px] leading-relaxed text-gray-500">
-                        No customer reviews yet — reviews will appear here when
+                        Customer reviews appear here on your live store once
                         customers review your products.
                       </p>
-                    ) : c.previewProducts.length === 0 ? (
+                    ) : list.length === 0 ? (
                       <div className="mt-2 rounded-xl border border-dashed border-gray-300 bg-gray-50 p-3 text-center text-[12px] leading-relaxed text-gray-500">
-                        No products yet — add products from the Products page
-                        and they will appear here.
+                        {sec.id === "deals"
+                          ? "No flash deals yet — set an offer price below the regular price on a product and it will appear here."
+                          : "No products yet — add products from the Products page and they will appear here."}
                       </div>
                     ) : (
                       <div
-                        className={`mt-2 grid gap-2 ${s.gridCols === 3 ? "grid-cols-3" : "grid-cols-2"}`}
+                        className={`mt-2 ${previewGridCls}`}
                       >
-                        {c.previewProducts.map((p) => {
+                        {list.map((p) => {
                           const price = p.offer_price ?? p.regular_price;
                           const discount =
-                            p.offer_price !== null
+                            p.offer_price !== null && p.offer_price < p.regular_price
                               ? Math.max(1, Math.round((1 - p.offer_price / p.regular_price) * 100))
                               : 0;
                           return (
@@ -870,14 +1054,14 @@ export default function CustomizePage() {
                                 >
                                   {formatBdt(price)}
                                 </p>
-                                {p.offer_price !== null && s.showDiscountBadge && (
+                                {discount > 0 && s.showDiscountBadge && (
                                   <span className="mt-0.5 inline-block rounded-full bg-red-50 px-1.5 py-0.5 text-[10px] font-extrabold text-red-600">
                                     -{discount}%
                                   </span>
                                 )}
                                 {s.showRating && (
                                   <p className="mt-0.5 flex items-center gap-0.5 text-[10px] font-bold text-gray-400">
-                                    <Star size={10} className="text-amber-500" /> No ratings yet
+                                    <Star size={10} className="text-amber-500" /> Ratings appear once customers review
                                   </p>
                                 )}
                                 {s.showSold && p.sold_count > 0 && (
@@ -895,7 +1079,8 @@ export default function CustomizePage() {
                       </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
 
               <div className="px-3 py-3">
                 <p className="text-[11px] font-bold text-gray-500">Follow us</p>
@@ -915,12 +1100,7 @@ export default function CustomizePage() {
                       YouTube
                     </span>
                   )}
-                  {s.inAppChatEnabled && (
-                    <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-[#008B74]">
-                      <MessageCircle size={11} /> Chat in Love Bazar
-                    </span>
-                  )}
-                  {!s.facebookUrl && !s.tiktokUrl && !s.youtubeUrl && !s.inAppChatEnabled && (
+                  {!s.facebookUrl && !s.tiktokUrl && !s.youtubeUrl && (
                     <span className="text-[11px] text-gray-400">No social links set yet</span>
                   )}
                 </p>
@@ -928,7 +1108,7 @@ export default function CustomizePage() {
                   <p className="mt-2 flex flex-wrap gap-1.5">
                     {s.showReturnPolicy && (
                       <span className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-bold text-gray-600">
-                        <Undo2 size={11} /> 7-Day Return
+                        <Undo2 size={11} /> {RETURN_POLICY_DAYS}-Day Return
                       </span>
                     )}
                     {s.showDeliveryPolicy && (
@@ -960,20 +1140,6 @@ export default function CustomizePage() {
                 </p>
               </div>
             </div>
-
-            <BtnPrimary onClick={() => void c.save()} disabled={c.busy} className="mt-3 w-full">
-              <Save size={15} />
-              {c.busy ? "Publishing…" : "Save & Publish Design"}
-            </BtnPrimary>
-            {saveMsg && (
-              <p
-                className={`mt-2 text-center text-[12.5px] font-bold ${
-                  saveMsgIsError ? "text-red-600" : "text-[#008B74]"
-                }`}
-              >
-                {saveMsg}
-              </p>
-            )}
           </Card>
 
           {d.products.length === 0 && (

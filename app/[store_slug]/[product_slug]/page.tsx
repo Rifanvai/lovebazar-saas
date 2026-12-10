@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
+import { LOW_STOCK_AT, RETURN_POLICY_DAYS } from "../../dashboard/_lib/types";
 
 /* ------------------------------------------------------------------ */
 /* Supabase browser client (public anon key). RLS (Part 1) allows      */
@@ -52,6 +53,8 @@ type Vendor = {
   is_active: boolean;
 };
 
+type ProductVariant = { size: string; color: string; stock: number };
+
 type Product = {
   id: string;
   vendor_id: string;
@@ -67,6 +70,12 @@ type Product = {
   review_images: string[] | null;
   delivery_inside_dhaka: number;
   delivery_outside_dhaka: number;
+  free_delivery_above: number | null;
+  /** Real variants as stored by the dashboard (size/color/stock each).
+   *  The dashboard stores a single { size: "Standard", color: "Black" }
+   *  variant when the vendor entered no variants — that means "no
+   *  variants", not a real choice. */
+  variants: ProductVariant[] | null;
   is_active: boolean;
 };
 
@@ -74,7 +83,6 @@ type DeliveryZone = "inside_dhaka" | "outside_dhaka";
 
 const PHONE_RE = /^01[3-9]\d{8}$/;
 const BRAND = "#F85606";
-const LOW_STOCK_AT = 20;
 const STOCK_BAR_MAX = 50;
 
 /* ------------------------------------------------------------------ */
@@ -264,12 +272,71 @@ export default function ProductLandingPage() {
   const [placed, setPlaced] = useState(false);
   const [orderNumber, setOrderNumber] = useState<number | null>(null);
   const [placedTotal, setPlacedTotal] = useState(0);
+  /* API-authoritative confirmation totals (never the client estimate). */
+  const [placedDiscount, setPlacedDiscount] = useState(0);
+  const [placedDelivery, setPlacedDelivery] = useState(0);
+  const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
+  /* The variant that was actually ordered (shown in the confirmation). */
+  const [placedVariant, setPlacedVariant] = useState("");
+
+  /* ---- Coupon (validated by GET /api/coupons/validate; API is authoritative) ---- */
+  const [couponCode, setCouponCode] = useState("");
+  const [appliedCouponCode, setAppliedCouponCode] = useState("");
+  const [couponDiscount, setCouponDiscount] = useState<number | null>(null);
+  const [couponError, setCouponError] = useState("");
+  const [couponApplying, setCouponApplying] = useState(false);
+
+  /* ---- Reseller ref (?ref= … / localStorage 'lb-ref') ---- */
+  const [resellerCode, setResellerCode] = useState("");
+
+  /* ---- Approved customer reviews (GET /api/reviews, approved only) ---- */
+  type ApprovedReview = {
+    customer_name: string;
+    rating: number;
+    comment: string;
+    created_at: string;
+  };
+  const [approvedReviews, setApprovedReviews] = useState<ApprovedReview[]>([]);
+  const [reviewsLoading, setReviewsLoading] = useState(false);
+  const [reviewName, setReviewName] = useState("");
+  const [reviewRating, setReviewRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState("");
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const [reviewSuccess, setReviewSuccess] = useState(false);
+
+  /* ---- Order chat (confirmation view) ---- */
+  type OrderMessage = {
+    sender_role: string;
+    sender_name: string | null;
+    body: string;
+    created_at: string;
+  };
+  const [orderMessages, setOrderMessages] = useState<OrderMessage[]>([]);
+  const [chatLoading, setChatLoading] = useState(false);
+  const [chatError, setChatError] = useState("");
+  const [chatInput, setChatInput] = useState("");
+  const [chatSending, setChatSending] = useState(false);
+
+  /* ---- Lead capture (checkout abandonment): at most once per page load ---- */
+  const leadSentRef = useRef(false);
+  const leadFormRef = useRef({
+    name: "",
+    phone: "",
+    vendorId: "",
+    productTitle: "",
+    productImg: "",
+    placed: false,
+  });
 
   const countdown = useCountdownToMidnight();
   const touchStartX = useRef<number | null>(null);
 
   /* ---- Load vendor + product ---- */
   useEffect(() => {
+    // A different product must not inherit the previous one's variant.
+    setSize("");
+    setColor("");
     if (!storeSlug || !productSlug) {
       setLoadError("Invalid store or product link.");
       setLoading(false);
@@ -298,7 +365,7 @@ export default function ProductLandingPage() {
         const { data: p, error: pErr } = await sb
           .from("products")
           .select(
-            "id, vendor_id, title, slug, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, is_active"
+            "id, vendor_id, title, slug, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active"
           )
           .eq("vendor_id", vendorRow.id)
           .eq("slug", productSlug)
@@ -314,6 +381,29 @@ export default function ProductLandingPage() {
         if (!cancelled) {
           setVendor(vendorRow);
           setProduct(p as Product);
+          // Real variants only: auto-select the first in-stock size/color
+          // pair so the variant is recorded with the order. A single
+          // { size: "Standard", color: "Black" } variant means the vendor
+          // entered no variants — no picker, no selection.
+          const vs = (((p as Product).variants ?? []) as ProductVariant[]).filter(
+            (v) => v && (v.size || v.color)
+          );
+          const real =
+            vs.length > 1 ||
+            (vs.length === 1 && !(vs[0].size === "Standard" && vs[0].color === "Black"));
+          if (real) {
+            const firstSize = [...new Set(vs.map((v) => v.size).filter(Boolean))].find(
+              (s) => vs.some((v) => v.size === s && Number(v.stock) > 0)
+            );
+            if (firstSize) {
+              setSize(firstSize);
+              const firstColor = [...new Set(vs.map((v) => v.color).filter(Boolean))].find(
+                (c) =>
+                  (vs.find((v) => v.size === firstSize && v.color === c)?.stock ?? 0) > 0
+              );
+              if (firstColor) setColor(firstColor);
+            }
+          }
           setLoading(false);
         }
       } catch {
@@ -335,6 +425,332 @@ export default function ProductLandingPage() {
     if (vendor.tiktok_pixel_id) initTikTokPixel(vendor.tiktok_pixel_id);
   }, [vendor]);
 
+  /* ---- Link-visit analytics: count this customer visit once per browser
+     session (POST /api/link-click, kind 'product'). The vendor's own
+     dashboard clicks are never counted — the Links page does not fire. ---- */
+  useEffect(() => {
+    if (!vendor || !product) return;
+    try {
+      const key = `lb-link-product-${product.id}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, "1");
+      void fetch("/api/link-click", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ vendor_id: vendor.id, kind: "product", ref_id: product.id }),
+        keepalive: true,
+      }).catch(() => {
+        /* Link tracking must never disturb the product page. */
+      });
+    } catch {
+      /* sessionStorage unavailable — skip tracking silently. */
+    }
+  }, [vendor, product]);
+
+  /* ---- Reseller ref: ?ref= on load wins, else the stored 'lb-ref' ---- */
+  useEffect(() => {
+    try {
+      const fromUrl = new URLSearchParams(window.location.search)
+        .get("ref")
+        ?.trim();
+      if (fromUrl) {
+        setResellerCode(fromUrl);
+        window.localStorage.setItem("lb-ref", fromUrl);
+      } else {
+        const stored = window.localStorage.getItem("lb-ref")?.trim();
+        if (stored) setResellerCode(stored);
+      }
+    } catch {
+      /* Storage / URL unavailable — reseller code simply stays empty. */
+    }
+  }, []);
+
+  /* ---- Approved reviews for this product (approved only, via the API) ---- */
+  useEffect(() => {
+    if (!vendor || !product) return;
+    let cancelled = false;
+    setReviewsLoading(true);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/reviews?product_id=${encodeURIComponent(product.id)}&vendor_id=${encodeURIComponent(vendor.id)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && data?.success && Array.isArray(data.reviews)) {
+          setApprovedReviews(data.reviews as ApprovedReview[]);
+        }
+      } catch {
+        /* Reviews failing to load must not block the product page. */
+      } finally {
+        if (!cancelled) setReviewsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vendor, product]);
+
+  /* ---- Lead capture: keep the latest checkout details in a ref so the
+     page-exit listener (registered once) never reads stale state. ---- */
+  useEffect(() => {
+    leadFormRef.current = {
+      name,
+      phone,
+      vendorId: vendor?.id ?? "",
+      productTitle: product?.title ?? "",
+      productImg: (product?.images ?? [])[0] ?? "",
+      placed,
+    };
+  }, [name, phone, vendor, product, placed]);
+
+  /* Capture a lead at most once per page load. Returns true if a lead
+     was actually sent (beacon or fetch); false if already sent or the
+     customer has not filled a valid name + phone. */
+  const captureLead = async (useBeacon: boolean): Promise<boolean> => {
+    if (leadSentRef.current) return false;
+    const f = leadFormRef.current;
+    if (f.placed || !f.vendorId) return false;
+    if (f.name.trim().length < 2 || !PHONE_RE.test(f.phone.trim())) return false;
+    leadSentRef.current = true;
+    const payload = JSON.stringify({
+      vendor_id: f.vendorId,
+      customer_name: f.name.trim(),
+      customer_phone: f.phone.trim(),
+      product_title: f.productTitle,
+      product_img: f.productImg || undefined,
+    });
+    try {
+      if (useBeacon && typeof navigator !== "undefined" && navigator.sendBeacon) {
+        /* Blob with a JSON content type so /api/leads parses the body;
+           the payload is exactly the JSON object above. */
+        navigator.sendBeacon(
+          "/api/leads",
+          new Blob([payload], { type: "application/json" })
+        );
+      } else {
+        await fetch("/api/leads", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: payload,
+          keepalive: true,
+        });
+      }
+    } catch {
+      /* Lead capture must never disturb the customer. */
+    }
+    return true;
+  };
+
+  /* ---- Lead capture on page exit (abandoned checkout) ---- */
+  useEffect(() => {
+    const onExit = () => {
+      void captureLead(true);
+    };
+    window.addEventListener("beforeunload", onExit);
+    window.addEventListener("pagehide", onExit);
+    return () => {
+      window.removeEventListener("beforeunload", onExit);
+      window.removeEventListener("pagehide", onExit);
+    };
+    // captureLead reads only refs, so registering once is correct.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* ---- Order chat thread (confirmation view) ---- */
+  useEffect(() => {
+    if (!placed || !placedOrderId || !vendor) return;
+    let cancelled = false;
+    setChatLoading(true);
+    setChatError("");
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/messages?order_id=${encodeURIComponent(placedOrderId)}&vendor_id=${encodeURIComponent(vendor.id)}`
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) {
+          if (res.ok && data?.success && Array.isArray(data.messages)) {
+            setOrderMessages(data.messages as OrderMessage[]);
+          } else {
+            setChatError("Could not load messages. Please try again.");
+          }
+        }
+      } catch {
+        if (!cancelled) setChatError("Could not load messages. Please try again.");
+      } finally {
+        if (!cancelled) setChatLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [placed, placedOrderId, vendor]);
+
+  async function sendChatMessage(e: React.FormEvent) {
+    e.preventDefault();
+    if (!vendor || !placedOrderId || chatSending) return;
+    const body = chatInput.trim();
+    if (!body) return;
+    setChatSending(true);
+    setChatError("");
+    try {
+      const res = await fetch("/api/messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          order_id: placedOrderId,
+          vendor_id: vendor.id,
+          sender_role: "customer",
+          sender_name: name.trim() || undefined,
+          body,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setChatError(
+          (data?.error as string) || "Could not send the message. Please try again."
+        );
+        return;
+      }
+      setOrderMessages((prev) => [
+        ...prev,
+        {
+          sender_role: "customer",
+          sender_name: name.trim() || null,
+          body,
+          created_at: new Date().toISOString(),
+        },
+      ]);
+      setChatInput("");
+    } catch {
+      setChatError("Network error. Please check your connection and try again.");
+    } finally {
+      setChatSending(false);
+    }
+  }
+
+  /* ---- Coupon: validate against the API with the current subtotal ---- */
+  function clearCoupon() {
+    setCouponDiscount(null);
+    setAppliedCouponCode("");
+    setCouponError("");
+  }
+
+  async function applyCoupon() {
+    if (!vendor || couponApplying) return;
+    const code = couponCode.trim();
+    if (!code) {
+      setCouponError("Enter a coupon code.");
+      return;
+    }
+    setCouponApplying(true);
+    setCouponError("");
+    try {
+      const res = await fetch(
+        `/api/coupons/validate?vendor_id=${encodeURIComponent(vendor.id)}&code=${encodeURIComponent(code)}&subtotal=${subtotal}`
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.valid) {
+        setCouponDiscount(null);
+        setAppliedCouponCode("");
+        setCouponError(
+          (data?.error as string) || "Could not validate the coupon. Please try again."
+        );
+        return;
+      }
+      setCouponDiscount(Number(data.discount) || 0);
+      setAppliedCouponCode(code.toUpperCase());
+      setCouponError("");
+    } catch {
+      setCouponDiscount(null);
+      setAppliedCouponCode("");
+      setCouponError("Network error. Please check your connection and try again.");
+    } finally {
+      setCouponApplying(false);
+    }
+  }
+
+  /* Quantity change invalidates an applied coupon: the discount was
+     validated against the old subtotal, so it must be applied again. */
+  function changeQty(next: number) {
+    if (couponDiscount !== null) clearCoupon();
+    setQty(next);
+  }
+
+  /* Variant pickers: tapping the selected option clears it. The quantity
+   * is clamped to the newly selected combination's stock. */
+  function clampQtyToVariant(s: string, c: string) {
+    if (!s || !c) return;
+    const stock = variantFor(s, c)?.stock ?? 0;
+    if (stock > 0) setQty((q) => Math.min(q, Math.max(1, stock)));
+  }
+  function pickSize(next: string) {
+    const s = size === next ? "" : next;
+    setSize(s);
+    clampQtyToVariant(s, color);
+  }
+  function pickColor(next: string) {
+    const c = color === next ? "" : next;
+    setColor(c);
+    clampQtyToVariant(size, c);
+  }
+
+  /* ---- Review form: POSTs to /api/reviews (stored as 'pending') ---- */
+  async function handleReviewSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!vendor || !product || reviewSubmitting) return;
+    if (reviewName.trim().length < 2) {
+      setReviewError("Please enter your name.");
+      return;
+    }
+    if (reviewRating < 1 || reviewRating > 5) {
+      setReviewError("Please choose a star rating from 1 to 5.");
+      return;
+    }
+    if (reviewComment.trim().length < 3) {
+      setReviewError("Please write a short review (at least 3 characters).");
+      return;
+    }
+    setReviewSubmitting(true);
+    setReviewError("");
+    setReviewSuccess(false);
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vendor_id: vendor.id,
+          product_id: product.id,
+          product_title: product.title,
+          customer_name: reviewName.trim(),
+          rating: reviewRating,
+          comment: reviewComment.trim(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        setReviewError(
+          (data?.error as string) || "Could not submit your review. Please try again."
+        );
+        return;
+      }
+      setReviewSuccess(true);
+      setReviewName("");
+      setReviewRating(0);
+      setReviewComment("");
+    } catch {
+      setReviewError("Network error. Please check your connection and try again.");
+    } finally {
+      setReviewSubmitting(false);
+    }
+  }
+
+  const avgRating =
+    approvedReviews.length > 0
+      ? approvedReviews.reduce((s, r) => s + Number(r.rating || 0), 0) /
+        approvedReviews.length
+      : 0;
+
   /* ---- Derived values ---- */
   const images = useMemo(() => (product?.images ?? []).filter(Boolean), [product]);
   const video = useMemo(() => toVideoEmbed(product?.video_url), [product]);
@@ -346,19 +762,74 @@ export default function ProductLandingPage() {
   const savingsPct =
     hasDiscount && product ? Math.round((savings / product.regular_price) * 100) : 0;
   const inStock = (product?.stock_quantity ?? 0) > 0;
-  const maxQty = Math.max(1, product?.stock_quantity ?? 1);
+
+  /* ---- Real variants (size/color/stock as stored by the dashboard) ----
+   * Only the product's own options are offered — never hardcoded sizes
+   * or colours. A single { size: "Standard", color: "Black" } variant
+   * is the dashboard's "no variants" placeholder: no picker at all. */
+  const variants = useMemo(
+    () => (product?.variants ?? []).filter((v) => v && (v.size || v.color)),
+    [product]
+  );
+  const hasRealVariants =
+    variants.length > 1 ||
+    (variants.length === 1 &&
+      !(variants[0].size === "Standard" && variants[0].color === "Black"));
+  const sizes = useMemo(
+    () => [...new Set(variants.map((v) => v.size).filter(Boolean))],
+    [variants]
+  );
+  const colors = useMemo(
+    () => [...new Set(variants.map((v) => v.color).filter(Boolean))],
+    [variants]
+  );
+  const variantFor = (s: string, c: string) =>
+    variants.find((v) => v.size === s && v.color === c);
+  /* An option is disabled when no in-stock variant exists for it (given
+   * the other axis, when one is already chosen). */
+  const sizeDisabled = (s: string) => {
+    if (!hasRealVariants) return false;
+    if (color) return (variantFor(s, color)?.stock ?? 0) <= 0;
+    return !variants.some((v) => v.size === s && v.stock > 0);
+  };
+  const colorDisabled = (c: string) => {
+    if (!hasRealVariants) return false;
+    if (size) return (variantFor(size, c)?.stock ?? 0) <= 0;
+    return !variants.some((v) => v.color === c && v.stock > 0);
+  };
+  const selectedVariant = size && color ? variantFor(size, color) : undefined;
+  const variantOutOfStock =
+    hasRealVariants && size !== "" && color !== "" && (selectedVariant?.stock ?? 0) <= 0;
+  /* With real variants the order must carry one: a missing or
+   * out-of-stock combination cannot be ordered. */
+  const variantInvalid =
+    hasRealVariants && (!size || !color || variantOutOfStock);
+  const maxQty = selectedVariant
+    ? Math.max(1, selectedVariant.stock)
+    : Math.max(1, product?.stock_quantity ?? 1);
   const isLowStock =
     !!product && product.stock_quantity > 0 && product.stock_quantity <= LOW_STOCK_AT;
   const stockPct = product
     ? Math.max(4, Math.min(100, Math.round((product.stock_quantity / STOCK_BAR_MAX) * 100)))
     : 0;
   const subtotal = unitPrice * qty;
-  const deliveryCharge = product
+  /* Coupon discount shown in the summary is an estimate only: the
+     /api/orders/create response is authoritative for the confirmation. */
+  const discount = couponDiscount ?? 0;
+  const baseDeliveryCharge = product
     ? zone === "inside_dhaka"
       ? product.delivery_inside_dhaka
       : product.delivery_outside_dhaka
     : 0;
-  const grandTotal = subtotal + deliveryCharge;
+  /* Free delivery — mirrors /api/orders/create exactly: free when
+     free_delivery_above is set and (subtotal − discount) reaches it. */
+  const isFreeDelivery =
+    !!product &&
+    product.free_delivery_above !== null &&
+    product.free_delivery_above !== undefined &&
+    subtotal - discount >= Number(product.free_delivery_above);
+  const deliveryCharge = isFreeDelivery ? 0 : baseDeliveryCharge;
+  const grandTotal = subtotal - discount + deliveryCharge;
   const contact = vendor ? vendor.whatsapp_number || vendor.phone : null;
   const telLink = toTelLink(contact);
 
@@ -404,6 +875,14 @@ export default function ProductLandingPage() {
       setAddressError("");
     }
     if (!ok) return;
+    if (hasRealVariants && (!size || !color)) {
+      setSubmitError("Please choose a size and color before ordering.");
+      return;
+    }
+    if (variantOutOfStock) {
+      setSubmitError("This size and color combination is out of stock — please choose another.");
+      return;
+    }
 
     setSubmitting(true);
     setSubmitError("");
@@ -426,6 +905,8 @@ export default function ProductLandingPage() {
           customer_address: address.trim(),
           delivery_zone: zone,
           variant: variant || undefined,
+          coupon_code: appliedCouponCode || undefined,
+          reseller_code: resellerCode.trim() || undefined,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -433,15 +914,25 @@ export default function ProductLandingPage() {
         setSubmitError(
           (data?.error as string) || "Could not place your order. Please try again."
         );
+        /* Order failed after the customer submitted: capture a lead
+           (once per page load — the same guard as the exit beacon). */
+        await captureLead(false);
         setSubmitting(false);
         return;
       }
-      setPlacedTotal(grandTotal);
+      /* Confirmation shows the API's numbers, never the client estimate. */
+      setPlacedTotal(Number(data.total_amount ?? grandTotal));
+      setPlacedDiscount(Number(data.discount_amount ?? 0));
+      setPlacedDelivery(Number(data.delivery_charge ?? 0));
+      setPlacedOrderId(typeof data.order_id === "string" ? data.order_id : null);
+      setPlacedVariant(variant);
       setOrderNumber(data.order_number as number);
       setPlaced(true);
-      trackPurchase(grandTotal, vendor);
+      trackPurchase(Number(data.total_amount ?? grandTotal), vendor);
     } catch {
       setSubmitError("Network error. Please check your connection and try again.");
+      /* Network failure after submit: capture a lead (once per page load). */
+      await captureLead(false);
     } finally {
       setSubmitting(false);
     }
@@ -538,10 +1029,101 @@ export default function ProductLandingPage() {
             <p className="mt-3 text-sm text-gray-700">
               Total (Cash on Delivery): <span className="font-bold">{fmt(placedTotal)}</span>
             </p>
+            {placedVariant && (
+              <p className="mt-2 text-sm text-gray-700">
+                Variant: <span className="font-bold">{placedVariant}</span>
+              </p>
+            )}
+            {(placedDiscount > 0 || placedDelivery === 0) && (
+              <div className="mx-auto mt-3 max-w-xs rounded-xl bg-gray-50 p-3 text-left text-sm">
+                {placedDiscount > 0 && (
+                  <div className="flex justify-between py-0.5">
+                    <span className="text-gray-600">Coupon discount</span>
+                    <span className="font-semibold text-green-700">
+                      −{fmt(placedDiscount)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between py-0.5">
+                  <span className="text-gray-600">Delivery Charge</span>
+                  <span className="font-semibold">
+                    {placedDelivery === 0 ? "FREE" : fmt(placedDelivery)}
+                  </span>
+                </div>
+              </div>
+            )}
             <p className="mt-3 text-sm text-gray-600">
               We will call you shortly to confirm your order. Please keep your
               phone nearby.
             </p>
+          </div>
+
+          {/* Message the seller about this order */}
+          <div className="mt-4 rounded-2xl bg-white p-5 shadow-sm">
+            <h2 className="text-base font-extrabold text-gray-900">
+              Message the seller about this order
+            </h2>
+            <p className="mt-1 text-xs text-gray-500">
+              Ask about delivery, payment, or anything else about order #
+              {orderNumber}.
+            </p>
+            {chatLoading ? (
+              <p className="mt-4 text-sm text-gray-500">Loading messages...</p>
+            ) : orderMessages.length === 0 ? (
+              <p className="mt-4 rounded-xl bg-gray-50 px-3 py-3 text-sm text-gray-500">
+                No messages yet
+              </p>
+            ) : (
+              <div className="mt-4 space-y-2">
+                {orderMessages.map((m, i) => (
+                  <div
+                    key={i}
+                    className={`flex ${m.sender_role === "customer" ? "justify-end" : "justify-start"}`}
+                  >
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-3.5 py-2.5 text-sm ${
+                        m.sender_role === "customer"
+                          ? "rounded-br-sm text-white"
+                          : "rounded-bl-sm bg-gray-100 text-gray-800"
+                      }`}
+                      style={
+                        m.sender_role === "customer"
+                          ? { backgroundColor: BRAND }
+                          : undefined
+                      }
+                    >
+                      <p className="text-[11px] font-bold opacity-80">
+                        {m.sender_role === "customer"
+                          ? m.sender_name || "You"
+                          : vendor.store_name}
+                      </p>
+                      <p className="mt-0.5 whitespace-pre-line">{m.body}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {chatError && (
+              <p className="mt-3 text-xs font-semibold text-red-600">{chatError}</p>
+            )}
+            <form onSubmit={sendChatMessage} className="mt-4 flex gap-2">
+              <input
+                type="text"
+                value={chatInput}
+                onChange={(e) => setChatInput(e.target.value)}
+                placeholder="Write a message to the seller..."
+                maxLength={2000}
+                className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+              />
+              <button
+                type="submit"
+                disabled={chatSending || !chatInput.trim()}
+                className="shrink-0 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                style={{ backgroundColor: BRAND }}
+              >
+                {chatSending ? "Sending..." : "Send"}
+              </button>
+            </form>
           </div>
         </main>
       </div>
@@ -574,16 +1156,6 @@ export default function ProductLandingPage() {
               <p className="truncate text-sm font-bold leading-tight">
                 {vendor.store_name}
               </p>
-              <span className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-green-50 px-2 py-0.5 text-[11px] font-semibold text-green-700">
-                <svg className="h-3 w-3" fill="currentColor" viewBox="0 0 20 20">
-                  <path
-                    fillRule="evenodd"
-                    d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z"
-                    clipRule="evenodd"
-                  />
-                </svg>
-                Verified Store
-              </span>
             </div>
           </div>
           <button
@@ -701,28 +1273,41 @@ export default function ProductLandingPage() {
               </>
             )}
           </div>
+          {product.free_delivery_above !== null &&
+            product.free_delivery_above !== undefined && (
+              <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
+                FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
+              </p>
+            )}
         </section>
 
-        {/* (3) Urgency & scarcity */}
+        {/* (3) Urgency & scarcity — the countdown renders ONLY when the
+            product actually has an offer (offer_price < regular_price);
+            showing "Special offer ends in" on a full-price product would
+            invent an offer that does not exist. */}
         <section className="mt-4 rounded-2xl border border-orange-100 bg-orange-50 p-4">
-          <p className="text-sm font-bold text-orange-800">
-            Special offer ends in:
-          </p>
-          <div className="mt-2 flex items-center gap-1.5 text-center">
-            {[
-              { v: pad(countdown.h), l: "Hours" },
-              { v: pad(countdown.m), l: "Mins" },
-              { v: pad(countdown.s), l: "Secs" },
-            ].map((u) => (
-              <div key={u.l} className="flex-1">
-                <div className="rounded-lg bg-white py-2 text-xl font-extrabold text-gray-900 shadow-sm">
-                  {u.v}
-                </div>
-                <p className="mt-1 text-[11px] font-semibold text-orange-700">{u.l}</p>
+          {hasDiscount && (
+            <>
+              <p className="text-sm font-bold text-orange-800">
+                Special offer ends in:
+              </p>
+              <div className="mt-2 flex items-center gap-1.5 text-center">
+                {[
+                  { v: pad(countdown.h), l: "Hours" },
+                  { v: pad(countdown.m), l: "Mins" },
+                  { v: pad(countdown.s), l: "Secs" },
+                ].map((u) => (
+                  <div key={u.l} className="flex-1">
+                    <div className="rounded-lg bg-white py-2 text-xl font-extrabold text-gray-900 shadow-sm">
+                      {u.v}
+                    </div>
+                    <p className="mt-1 text-[11px] font-semibold text-orange-700">{u.l}</p>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-          <div className="mt-4">
+            </>
+          )}
+          <div className={hasDiscount ? "mt-4" : ""}>
             <p
               className={`text-sm font-bold ${isLowStock ? "text-red-600" : "text-gray-700"}`}
             >
@@ -770,14 +1355,20 @@ export default function ProductLandingPage() {
           </section>
         )}
 
-        {/* Highlights */}
+        {/* Highlights — only claims backed by real data: Cash on
+            Delivery is the payment method, delivery covers Bangladesh,
+            and the return line is the store's own policy
+            (RETURN_POLICY_DAYS). No "genuine product", no invented
+            warranty, no "best price guaranteed". */}
         <section className="mt-6">
           <h2 className="text-lg font-extrabold">Highlights</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-gray-700">
-            <li>100% genuine product — quality checked before dispatch.</li>
-            <li>Fast delivery across Bangladesh with cash on delivery.</li>
-            <li>Easy 7-day return if the product has any defect.</li>
-            <li>Best price guaranteed — save {product.offer_price ? Math.round((1 - product.offer_price / product.regular_price) * 100) : 0}% today.</li>
+            <li>Cash on Delivery — pay when you receive the product.</li>
+            <li>Delivery across Bangladesh.</li>
+            <li>
+              {RETURN_POLICY_DAYS}-day return policy — return products within{" "}
+              {RETURN_POLICY_DAYS} days of delivery.
+            </li>
           </ul>
         </section>
 
@@ -803,23 +1394,28 @@ export default function ProductLandingPage() {
               </tr>
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Delivery Inside Dhaka</td>
-                <td className="py-2 text-gray-800">৳{product.delivery_inside_dhaka} · 24–48 hours</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_inside_dhaka}</td>
               </tr>
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Delivery Outside Dhaka</td>
-                <td className="py-2 text-gray-800">৳{product.delivery_outside_dhaka} · 48–72 hours</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_outside_dhaka}</td>
               </tr>
+              {product.free_delivery_above !== null &&
+                product.free_delivery_above !== undefined && (
+                  <tr className="border-b border-gray-100">
+                    <td className="py-2 pr-2 font-bold text-gray-500">Free Delivery</td>
+                    <td className="py-2 text-gray-800">
+                      FREE on orders of {fmt(Number(product.free_delivery_above))} or more
+                    </td>
+                  </tr>
+                )}
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Payment</td>
                 <td className="py-2 text-gray-800">Cash on Delivery (COD)</td>
               </tr>
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Return</td>
-                <td className="py-2 text-gray-800">7-day easy return</td>
-              </tr>
-              <tr>
-                <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
-                <td className="py-2 text-gray-800">7-day replacement warranty</td>
+                <td className="py-2 text-gray-800">{RETURN_POLICY_DAYS}-day return policy</td>
               </tr>
             </tbody>
           </table>
@@ -827,20 +1423,135 @@ export default function ProductLandingPage() {
 
         {product.review_images && product.review_images.filter(Boolean).length > 0 && (
           <section className="mt-6">
-            <h2 className="text-lg font-extrabold">What Customers Say</h2>
+            <h2 className="text-lg font-extrabold">Photos shared by the seller</h2>
             <div className="mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
               {product.review_images.filter(Boolean).map((src, i) => (
                 <img
                   key={i}
                   src={src}
-                  alt={`Customer review ${i + 1}`}
+                  alt={`Photo shared by the seller ${i + 1}`}
                   className="h-56 w-44 shrink-0 snap-start rounded-xl border border-gray-100 object-cover"
                 />
               ))}
             </div>
-            <p className="mt-1 text-xs text-gray-500">Swipe to see more reviews</p>
+            <p className="mt-1 text-xs text-gray-500">
+              Photos shared by the seller — not customer reviews. Swipe to see more.
+            </p>
           </section>
         )}
+
+        {/* Customer reviews (approved only) + write a review */}
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Customer Reviews</h2>
+          {reviewsLoading ? (
+            <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
+          ) : approvedReviews.length === 0 ? (
+            <p className="mt-2 text-sm text-gray-600">No customer reviews yet.</p>
+          ) : (
+            <>
+              <p className="mt-2 text-sm font-bold text-gray-800">
+                {avgRating.toFixed(1)} ★ ({approvedReviews.length}{" "}
+                {approvedReviews.length === 1 ? "review" : "reviews"})
+              </p>
+              <ul className="mt-3 space-y-3">
+                {approvedReviews.map((r, i) => (
+                  <li key={i} className="rounded-xl border border-gray-100 bg-gray-50 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-gray-800">
+                        {r.customer_name}
+                      </span>
+                      <span className="text-sm font-bold text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
+                        {"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}
+                        {"☆".repeat(5 - Math.max(0, Math.min(5, Number(r.rating) || 0)))}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-sm text-gray-700">
+                      {r.comment}
+                    </p>
+                    {r.created_at && (
+                      <p className="mt-1.5 text-xs text-gray-400">
+                        {new Date(r.created_at).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          <div className="mt-5 rounded-2xl border border-gray-200 p-4">
+            <h3 className="text-base font-extrabold">Write a review</h3>
+            <form onSubmit={handleReviewSubmit} className="mt-3 space-y-3" noValidate>
+              <div>
+                <label htmlFor="review-name" className="text-sm font-bold text-gray-800">
+                  Your Name
+                </label>
+                <input
+                  id="review-name"
+                  type="text"
+                  value={reviewName}
+                  onChange={(e) => setReviewName(e.target.value)}
+                  placeholder="Your name"
+                  autoComplete="name"
+                  className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                />
+              </div>
+              <div>
+                <span className="text-sm font-bold text-gray-800">Rating</span>
+                <div className="mt-1.5 flex gap-1" role="radiogroup" aria-label="Star rating">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      role="radio"
+                      aria-checked={reviewRating === n}
+                      aria-label={`${n} star${n > 1 ? "s" : ""}`}
+                      onClick={() => setReviewRating(n)}
+                      className={`h-10 w-10 rounded-lg text-xl ${
+                        reviewRating >= n ? "text-amber-500" : "text-gray-300"
+                      }`}
+                    >
+                      ★
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div>
+                <label htmlFor="review-comment" className="text-sm font-bold text-gray-800">
+                  Your Review
+                </label>
+                <textarea
+                  id="review-comment"
+                  value={reviewComment}
+                  onChange={(e) => setReviewComment(e.target.value)}
+                  placeholder="Share your experience with this product..."
+                  rows={3}
+                  className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                />
+              </div>
+              {reviewError && (
+                <p className="text-xs font-semibold text-red-600">{reviewError}</p>
+              )}
+              {reviewSuccess && (
+                <p className="rounded-lg bg-green-50 px-3 py-2.5 text-sm font-semibold text-green-700">
+                  Thanks! Your review is pending approval.
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={reviewSubmitting}
+                className="rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                style={{ backgroundColor: BRAND }}
+              >
+                {reviewSubmitting ? "Submitting..." : "Submit Review"}
+              </button>
+            </form>
+          </div>
+        </section>
 
         {/* (5) One-page checkout form */}
         <section id="order-form" className="mt-8 scroll-mt-20 rounded-2xl border border-gray-200 p-4 shadow-sm sm:p-5">
@@ -857,7 +1568,7 @@ export default function ProductLandingPage() {
                 <button
                   type="button"
                   aria-label="Decrease quantity"
-                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  onClick={() => changeQty(Math.max(1, qty - 1))}
                   disabled={qty <= 1}
                   className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
                 >
@@ -867,7 +1578,7 @@ export default function ProductLandingPage() {
                 <button
                   type="button"
                   aria-label="Increase quantity"
-                  onClick={() => setQty((q) => Math.min(maxQty, q + 1))}
+                  onClick={() => changeQty(Math.min(maxQty, qty + 1))}
                   disabled={qty >= maxQty || !inStock}
                   className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
                 >
@@ -879,49 +1590,58 @@ export default function ProductLandingPage() {
               </div>
             </div>
 
-            {/* Size / Color — optional */}
-            <div>
-              <label className="text-sm font-bold text-gray-800">
-                Size <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {["S", "M", "L", "XL"].map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => setSize(size === s ? "" : s)}
-                    className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${
-                      size === s
-                        ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                        : "border-gray-300 text-gray-700"
-                    }`}
-                  >
-                    {s}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="text-sm font-bold text-gray-800">
-                Color <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <div className="mt-1.5 flex flex-wrap gap-2">
-                {["Black", "White", "Red", "Blue"].map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(color === c ? "" : c)}
-                    className={`rounded-full border px-4 py-1.5 text-sm font-semibold ${
-                      color === c
-                        ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                        : "border-gray-300 text-gray-700"
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
-              </div>
-            </div>
+            {/* Size / Color — the product's REAL variants only, with
+                out-of-stock options disabled. No picker at all when the
+                product has no variants. */}
+            {hasRealVariants && (
+              <>
+                <div>
+                  <label className="text-sm font-bold text-gray-800">Size</label>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {sizes.map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        disabled={sizeDisabled(s)}
+                        onClick={() => pickSize(s)}
+                        className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                          size === s
+                            ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                            : "border-gray-300 text-gray-700"
+                        }`}
+                      >
+                        {s}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="text-sm font-bold text-gray-800">Color</label>
+                  <div className="mt-1.5 flex flex-wrap gap-2">
+                    {colors.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        disabled={colorDisabled(c)}
+                        onClick={() => pickColor(c)}
+                        className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                          color === c
+                            ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                            : "border-gray-300 text-gray-700"
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {variantOutOfStock && (
+                  <p className="text-xs font-semibold text-red-600">
+                    This size and color combination is out of stock — please choose another.
+                  </p>
+                )}
+              </>
+            )}
 
             {/* Name */}
             <div>
@@ -1008,7 +1728,11 @@ export default function ProductLandingPage() {
                   >
                     <span className="block text-sm font-bold">{z.label}</span>
                     <span className="block text-xs text-gray-600">
-                      Delivery {fmt(z.charge)}
+                      {isFreeDelivery ? (
+                        <span className="font-bold text-green-700">FREE delivery</span>
+                      ) : (
+                        <>Delivery {fmt(z.charge)}</>
+                      )}
                     </span>
                   </button>
                 ))}
@@ -1031,6 +1755,57 @@ export default function ProductLandingPage() {
               </div>
             </div>
 
+            {/* Coupon code */}
+            <div>
+              <label htmlFor="coupon-code" className="text-sm font-bold text-gray-800">
+                Coupon Code <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  id="coupon-code"
+                  type="text"
+                  value={couponCode}
+                  onChange={(e) => {
+                    setCouponCode(e.target.value.toUpperCase());
+                    /* A changed code invalidates the previously applied discount. */
+                    if (couponDiscount !== null) clearCoupon();
+                  }}
+                  placeholder="Enter coupon code"
+                  autoComplete="off"
+                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] uppercase outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                />
+                <button
+                  type="button"
+                  onClick={applyCoupon}
+                  disabled={couponApplying || !couponCode.trim()}
+                  className="shrink-0 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                  style={{ backgroundColor: BRAND }}
+                >
+                  {couponApplying ? "Checking..." : "Apply"}
+                </button>
+              </div>
+              {couponDiscount !== null && appliedCouponCode && (
+                <p className="mt-1.5 flex items-center justify-between text-xs font-semibold text-green-700">
+                  <span>
+                    Coupon {appliedCouponCode} applied — you save {fmt(couponDiscount)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearCoupon();
+                      setCouponCode("");
+                    }}
+                    className="font-bold text-gray-500 underline"
+                  >
+                    Remove
+                  </button>
+                </p>
+              )}
+              {couponError && (
+                <p className="mt-1 text-xs font-semibold text-red-600">{couponError}</p>
+              )}
+            </div>
+
             {/* Live totals */}
             <div className="rounded-xl bg-gray-50 p-3.5 text-sm">
               <div className="flex justify-between py-0.5">
@@ -1039,11 +1814,24 @@ export default function ProductLandingPage() {
                 </span>
                 <span className="font-semibold">{fmt(subtotal)}</span>
               </div>
+              {discount > 0 && (
+                <div className="flex justify-between py-0.5">
+                  <span className="text-gray-600">Coupon Discount</span>
+                  <span className="font-semibold text-green-700">−{fmt(discount)}</span>
+                </div>
+              )}
               <div className="flex justify-between py-0.5">
                 <span className="text-gray-600">
                   Delivery Charge ({zone === "inside_dhaka" ? "Inside Dhaka" : "Outside Dhaka"})
+                  {isFreeDelivery && (
+                    <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
+                      FREE delivery
+                    </span>
+                  )}
                 </span>
-                <span className="font-semibold">{fmt(deliveryCharge)}</span>
+                <span className="font-semibold">
+                  {isFreeDelivery ? "৳0" : fmt(deliveryCharge)}
+                </span>
               </div>
               <div className="mt-1.5 flex justify-between border-t border-gray-200 pt-2 text-base">
                 <span className="font-bold">Grand Total</span>
@@ -1051,6 +1839,9 @@ export default function ProductLandingPage() {
                   {fmt(grandTotal)}
                 </span>
               </div>
+              <p className="mt-1 text-xs text-gray-500">
+                Estimated total — the final amount is confirmed when your order is placed.
+              </p>
             </div>
 
             {submitError && (
@@ -1061,7 +1852,7 @@ export default function ProductLandingPage() {
 
             <button
               type="submit"
-              disabled={submitting || !inStock}
+              disabled={submitting || !inStock || variantInvalid}
               className="w-full rounded-xl py-4 text-lg font-extrabold text-white shadow-lg disabled:opacity-60"
               style={{ backgroundColor: BRAND }}
             >

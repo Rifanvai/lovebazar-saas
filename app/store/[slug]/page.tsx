@@ -138,9 +138,6 @@ export default function StorefrontPage({ params }: { params: { slug: string } })
             <div>
               <p className="flex items-center gap-1.5 text-[18px] font-extrabold">
                 {store.name}
-                <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: GREEN }}>
-                  ✓ Verified Seller
-                </span>
               </p>
               <p className="mt-0.5 text-[12px] text-white/90">
                 <span style={{ color: "#FFD700" }}>★</span> {store.rating} · {store.followers} Followers · Joined {store.joined}

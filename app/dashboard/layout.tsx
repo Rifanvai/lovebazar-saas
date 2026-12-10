@@ -10,11 +10,10 @@
  */
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  BadgeCheck,
   Bell,
   Check,
   CheckCircle2,
@@ -23,16 +22,45 @@ import {
   Menu,
   Printer,
   Store,
-  Volume2,
-  VolumeX,
   Wallet,
   X,
 } from "lucide-react";
 import { DashboardProvider, useDashboard } from "./_lib/data";
 import { NAV_FOOTER_ITEMS, NAV_ITEMS, TOKENS } from "./_lib/ui";
 import { RECHARGE_PACKAGES } from "./_lib/types";
-import { formatBdt, playChime, qrUrl } from "./_lib/helpers";
+import { formatBdt, qrUrl, timeAgo } from "./_lib/helpers";
+import {
+  applyNotifPrefs,
+  buildNotifications,
+  loadReadIds,
+  NOTIF_PREFS_KEY,
+  NOTIF_READ_KEY,
+  readNotifPrefs,
+  saveReadIds,
+  unreadCount as countUnread,
+  type NotifItem,
+  type NotifPrefs,
+} from "./_lib/notifications";
 import { cn } from "../../lib/utils/cn";
+
+/** Escape text for interpolation into print HTML (store QR modal) —
+ * vendor-controlled store data must never break out of the markup. */
+function escapeHtml(value: string | number | null | undefined): string {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
+}
 
 function Shell({ children }: { children: React.ReactNode }) {
   const d = useDashboard();
@@ -51,6 +79,25 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const isActive = (href: string) =>
     href === "/dashboard" ? pathname === "/dashboard" : pathname === href || pathname.startsWith(`${href}/`);
+
+  /* Keep order data fresh while the dashboard sits open: the provider
+   * otherwise loads only on mount, so a new order would never be
+   * noticed (and the new-order chime could never fire). Refresh
+   * silently — no full-screen loading flash — on window focus and
+   * every 60 seconds. Skipped until a vendor is loaded. */
+  const vendorForRefresh = d.vendor;
+  useEffect(() => {
+    if (!vendorForRefresh) return;
+    const refreshNow = () => {
+      void d.refresh({ silent: true });
+    };
+    window.addEventListener("focus", refreshNow);
+    const id = window.setInterval(refreshNow, 60000);
+    return () => {
+      window.removeEventListener("focus", refreshNow);
+      window.clearInterval(id);
+    };
+  }, [d.refresh, vendorForRefresh]);
 
   /* ---------------- Gate states ---------------- */
   if (d.loading) {
@@ -142,7 +189,54 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const vendor = d.vendor;
   const monogram = vendor.store_name?.slice(0, 2).toUpperCase() ?? "LB";
-  const unreadCount = d.lockedOrders.length;
+
+  // Bell badge + dropdown share the notifications module with the
+  // notifications page, so all three always agree. Read state persists
+  // in localStorage; the Settings toggles filter what shows here too.
+  const [bellReadIds, setBellReadIds] = useState<ReadonlySet<string>>(new Set());
+  const [bellPrefs, setBellPrefs] = useState<NotifPrefs>(() => readNotifPrefs());
+  useEffect(() => {
+    const refresh = () => {
+      setBellReadIds(loadReadIds());
+      setBellPrefs(readNotifPrefs());
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    // The layout does not remount on SPA navigation, so marking items
+    // read on the Notifications page would otherwise leave the bell red
+    // until the next focus/refresh. Listen for both the cross-tab
+    // 'storage' event (keys lb-notif-read / lb-notif-prefs) and the
+    // in-page 'lb-notif-changed' CustomEvent dispatched after saving
+    // read ids/prefs.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === NOTIF_READ_KEY || e.key === NOTIF_PREFS_KEY) {
+        refresh();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("lb-notif-changed", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("lb-notif-changed", refresh);
+    };
+  }, []);
+  const bellItems = useMemo(
+    () => applyNotifPrefs(buildNotifications(d), bellPrefs),
+    [d, bellPrefs]
+  );
+  const unreadCount = countUnread(bellItems, bellReadIds);
+  const unreadPreview = bellItems.filter((i) => !bellReadIds.has(i.id)).slice(0, 3);
+
+  const openBellItem = (item: NotifItem) => {
+    const next = new Set(bellReadIds).add(item.id);
+    setBellReadIds(next);
+    saveReadIds(next);
+    setBellOpen(false);
+    if (item.target === "orders") router.push("/dashboard/orders");
+    else if (item.target === "inventory") router.push("/dashboard/inventory");
+    else d.recharge.setOpen(true);
+  };
 
   const navList = (onNavigate?: () => void) => (
     <nav className="mt-4 space-y-1">
@@ -210,9 +304,6 @@ function Shell({ children }: { children: React.ReactNode }) {
           </span>
           <div className="min-w-0">
             <p className="truncate text-[14px] font-extrabold text-white">{vendor.store_name}</p>
-            <p className="flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-              <BadgeCheck size={12} /> Verified Official Store
-            </p>
           </div>
         </div>
 
@@ -251,9 +342,6 @@ function Shell({ children }: { children: React.ReactNode }) {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[14px] font-extrabold text-white">{vendor.store_name}</p>
-                <p className="flex items-center gap-1 text-[11px] font-bold text-emerald-300">
-                  <BadgeCheck size={12} /> Verified Official Store
-                </p>
               </div>
               <button onClick={() => setDrawerOpen(false)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-white" aria-label="Close menu">
                 <X size={18} />
@@ -280,11 +368,8 @@ function Shell({ children }: { children: React.ReactNode }) {
               {monogram}
             </span>
             <div className="min-w-0 flex-1">
-              <p className="flex items-center gap-1.5 truncate text-[14px] font-extrabold text-gray-900">
+              <p className="truncate text-[14px] font-extrabold text-gray-900">
                 {vendor.store_name}
-                <span className="flex shrink-0 items-center gap-0.5 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold text-[#008B74]">
-                  <BadgeCheck size={10} /> Verified
-                </span>
               </p>
               <p className="text-[11px] font-bold text-gray-500">
                 <span className="whitespace-nowrap rounded-full bg-orange-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#F85606]">
@@ -292,21 +377,8 @@ function Shell({ children }: { children: React.ReactNode }) {
                 </span>
               </p>
             </div>
-            <button
-              onClick={() => {
-                const next = !d.soundOn;
-                d.setSoundOn(next);
-                if (next) playChime();
-              }}
-              className={cn(
-                "flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-bold",
-                d.soundOn ? "bg-emerald-50 text-[#008B74]" : "bg-gray-100 text-gray-500"
-              )}
-              aria-label="Toggle order sound"
-            >
-              {d.soundOn ? <Volume2 size={14} /> : <VolumeX size={14} />}
-              <span className="hidden sm:inline">Sound: {d.soundOn ? "ON" : "OFF"}</span>
-            </button>
+            {/* Order sound lives in Settings → Notification Preferences
+                only — the header has no second toggle for it. */}
             <div className="relative shrink-0">
               <button
                 onClick={() => setBellOpen((b) => !b)}
@@ -323,21 +395,20 @@ function Shell({ children }: { children: React.ReactNode }) {
               {bellOpen && (
                 <div className="absolute right-0 top-11 w-[280px] rounded-2xl bg-white p-3 shadow-xl" style={{ border: "1px solid #EAEAEA" }}>
                   <p className="text-[13px] font-extrabold text-gray-900">Notifications</p>
-                  {d.lockedOrders.length === 0 ? (
-                    <p className="mt-2 text-[12px] leading-relaxed text-gray-500">No new locked orders. You are all caught up!</p>
+                  {unreadPreview.length === 0 ? (
+                    <p className="mt-2 text-[12px] leading-relaxed text-gray-500">No unread notifications. You are all caught up!</p>
                   ) : (
                     <div className="mt-2 space-y-2">
-                      {d.lockedOrders.slice(0, 3).map((o) => (
+                      {unreadPreview.map((item) => (
                         <button
-                          key={o.id}
-                          onClick={() => {
-                            setBellOpen(false);
-                            router.push("/dashboard/orders?filter=locked");
-                          }}
+                          key={item.id}
+                          onClick={() => openBellItem(item)}
                           className="w-full rounded-xl bg-orange-50 p-2.5 text-left"
                         >
-                          <p className="text-[12px] font-bold text-gray-900">New order #LB-{o.order_number} — {formatBdt(o.total_amount)}</p>
-                          <p className="truncate text-[11px] text-gray-500">{o.product_title} • {o.minutes_ago}m ago</p>
+                          <p className="text-[12px] font-bold text-gray-900">{item.title}</p>
+                          <p className="truncate text-[11px] text-gray-500">
+                            {item.minutesAgo === null ? "Ongoing" : timeAgo(item.minutesAgo)}
+                          </p>
                         </button>
                       ))}
                     </div>
@@ -351,15 +422,6 @@ function Shell({ children }: { children: React.ReactNode }) {
                     style={{ borderColor: "#D1D5DB" }}
                   >
                     View All Notifications
-                  </button>
-                  <button
-                    onClick={() => {
-                      setBellOpen(false);
-                      d.simulateNewOrder();
-                    }}
-                    className="mt-2 w-full rounded-full bg-[#F85606] py-2 text-[12px] font-bold text-white"
-                  >
-                    Test New Order Sound
                   </button>
                 </div>
               )}
@@ -571,7 +633,10 @@ function QrModal() {
             onClick={() => {
               const win = window.open("", "_blank", "width=500,height=600");
               if (!win) return;
-              win.document.write(`<html><head><title>Store QR</title></head><body style="text-align:center;font-family:Arial;padding:24px"><h2>${storeName}</h2><img src="${qrUrl(storeUrl, 400)}" style="width:320px;height:320px"><p>${storeUrl}</p><p>Scan to visit our store</p><script>window.onload=function(){window.print();}</script></body></html>`);
+              // Store name/URL are vendor-controlled: escape them so a
+              // crafted store name cannot break out of this print HTML
+              // (stored XSS in the dashboard origin).
+              win.document.write(`<html><head><title>Store QR</title></head><body style="text-align:center;font-family:Arial;padding:24px"><h2>${escapeHtml(storeName)}</h2><img src="${escapeHtml(qrUrl(storeUrl, 400))}" style="width:320px;height:320px"><p>${escapeHtml(storeUrl)}</p><p>Scan to visit our store</p><script>window.onload=function(){window.print();}</script></body></html>`);
               win.document.close();
             }}
             className="flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] py-2.5 text-[12px] font-bold text-white"

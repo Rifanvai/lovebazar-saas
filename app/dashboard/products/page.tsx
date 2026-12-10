@@ -6,14 +6,21 @@
  *
  * Product catalogue for the vendor's own store: search + filter chips,
  * product cards (price, discount, stock, active toggle, edit/delete,
- * copy links, ad poster), a full Add/Edit product modal, CSV
- * import/export, and Marketing & Pixel settings at the bottom.
+ * copy links, ad poster), a full Add/Edit product modal, and CSV
+ * import/export. Marketing & Pixel settings live in Settings.
  *
  * All persistence lives in the shared provider (_lib/data.tsx):
- * saveProduct validates + saves, toggleProductActive / deleteProduct /
- * generatePoster / exportCsv / importCsv do the work. This page owns
- * only the form state and passes a plain ProductFormInput object.
- * Real data only — no seeded or invented products.
+ * saveProduct validates + saves (and updates when an id is supplied),
+ * toggleProductActive / deleteProduct / generatePoster do the work.
+ * CSV import/export live in this page: the import is validated here
+ * (shared validator below) and saved row by row through saveProduct,
+ * so a failed row never appears in the local list. Import is an
+ * UPSERT — a row whose slug already exists for this vendor updates
+ * that product instead of being skipped, and blank cells keep the
+ * product's current values.
+ * This page owns only the form state and passes a plain
+ * ProductFormInput object. Real data only — no seeded or invented
+ * products.
  */
 
 import { useMemo, useRef, useState } from "react";
@@ -25,7 +32,6 @@ import {
   Edit,
   Eye,
   Image as ImageIcon,
-  Megaphone,
   Package,
   Pin,
   Plus,
@@ -35,7 +41,7 @@ import {
   Users,
   Zap,
 } from "lucide-react";
-import { useDashboard, type ProductFormInput } from "../_lib/data";
+import { getDashboardSupabase, useDashboard, type ProductFormInput } from "../_lib/data";
 import {
   BtnOutline,
   BtnPrimary,
@@ -146,6 +152,91 @@ const FILTERS: { id: FilterId; label: string }[] = [
 ];
 
 /* ------------------------------------------------------------------ */
+/* Shared product validation (form + CSV import use the same rules)    */
+/* ------------------------------------------------------------------ */
+
+const EMPTY_SLUG_MESSAGE =
+  "Use English letters for the product link (e.g. 'blue-shirt') — a Bengali title can't make a link by itself.";
+const SLUG_TAKEN_MESSAGE =
+  "This link is already used by another product — choose a different link.";
+
+type ProductValidationInput = {
+  title: string;
+  slug: string;
+  regular_price: number;
+  offer_price: number | null;
+  stock_quantity: number;
+  images: string[];
+  allow_resellers: boolean;
+  wholesale_price: number | null;
+};
+
+/** Every rule the form enforces, in one place, so the CSV import runs
+ * the exact same checks before inserting anything. Returns a list of
+ * human-readable problems (empty = valid). */
+function validateProductInput(input: ProductValidationInput): string[] {
+  const errors: string[] = [];
+  if (!input.title.trim()) errors.push("Product title is required.");
+  if (!input.slug) {
+    errors.push(EMPTY_SLUG_MESSAGE);
+  } else if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug)) {
+    errors.push("Product link may only use lowercase letters, numbers and hyphens.");
+  }
+  if (!Number.isFinite(input.regular_price) || input.regular_price <= 0)
+    errors.push("price must be greater than ৳0.");
+  if (input.offer_price !== null) {
+    if (!Number.isFinite(input.offer_price) || input.offer_price <= 0)
+      errors.push("offer price must be greater than ৳0.");
+    else if (input.offer_price > input.regular_price)
+      errors.push("offer price must not be more than the regular price.");
+  }
+  if (!Number.isInteger(input.stock_quantity) || input.stock_quantity < 0)
+    errors.push("stock must be 0 or more.");
+  if (input.images.length === 0) errors.push("Add at least one product image.");
+  if (
+    input.allow_resellers &&
+    (input.wholesale_price === null ||
+      !Number.isFinite(input.wholesale_price) ||
+      input.wholesale_price <= 0)
+  )
+    errors.push("Enter a valid reseller wholesale price.");
+  return errors;
+}
+
+/** Map a save failure to the friendly message vendors see. A DB
+ * unique-violation (23505) means the slug is taken. */
+function friendlySaveError(error?: string): string {
+  if (!error) return "Could not save the product.";
+  if (error.includes("23505") || /duplicate key/i.test(error)) return SLUG_TAKEN_MESSAGE;
+  return error;
+}
+
+/** Minimal CSV line parser: handles quoted fields and "" escapes. */
+function parseCsvLine(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let inQ = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQ && line[i + 1] === '"') {
+        cur += '"';
+        i++;
+      } else {
+        inQ = !inQ;
+      }
+    } else if (ch === "," && !inQ) {
+      out.push(cur);
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur);
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -161,12 +252,25 @@ export default function ProductsPage() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
-  const [savedLinks, setSavedLinks] = useState<{ landing: string; store: string } | null>(null);
+  const [savedLinks, setSavedLinks] = useState<{ landing: string; store: string; adText: string } | null>(null);
 
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvMsg, setCsvMsg] = useState<string | null>(null);
+  const [csvMsgWarn, setCsvMsgWarn] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const imageUploadRef = useRef<HTMLInputElement>(null);
+
+  /* Variant stock reconciliation: when variants exist, total stock is
+   * the sum of the variant stocks (shown read-only in the form). */
+  const variantTotal = useMemo(
+    () => form.variants.reduce((s, v) => s + (Number.isFinite(v.stock) ? v.stock : 0), 0),
+    [form.variants]
+  );
+  const hasVariants = form.variants.length > 0;
 
   /* ---- Counts + filtering ---------------------------------------- */
   const counts = useMemo(() => {
@@ -175,7 +279,9 @@ export default function ProductsPage() {
       if (p.is_active) c.active += 1;
       else c.draft += 1;
       if (p.stock_quantity === 0) c.out += 1;
-      if (p.stock_quantity <= LOW_STOCK_AT) c.low += 1;
+      /* Low stock is 1–5, same as the Overview card and the Inventory
+       * page — 0 is "Out of Stock", not low stock. */
+      if (p.stock_quantity > 0 && p.stock_quantity <= LOW_STOCK_AT) c.low += 1;
     }
     return c;
   }, [d.products]);
@@ -192,7 +298,7 @@ export default function ProductsPage() {
         case "out":
           return p.stock_quantity === 0;
         case "low":
-          return p.stock_quantity <= LOW_STOCK_AT;
+          return p.stock_quantity > 0 && p.stock_quantity <= LOW_STOCK_AT;
         default:
           return true;
       }
@@ -237,6 +343,66 @@ export default function ProductsPage() {
     setForm((f) => ({ ...f, [key]: [...f[key], ""] }));
   }
 
+  /* ---- Slug uniqueness (DB check before saving) ------------------- */
+  async function isSlugTaken(slug: string, excludeId: string | null): Promise<boolean> {
+    if (!d.vendor) return false;
+    try {
+      const supabase = getDashboardSupabase();
+      let query = supabase
+        .from("products")
+        .select("id")
+        .eq("vendor_id", d.vendor.id)
+        .eq("slug", slug)
+        .limit(1);
+      if (excludeId) query = query.neq("id", excludeId);
+      const { data, error } = await query;
+      // On a lookup failure, fall through to the DB unique constraint
+      // (23505) backstop in handleSave instead of blocking the save.
+      if (error) return false;
+      return (data?.length ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /* ---- Image upload (Supabase Storage bucket "product-images") ----- */
+  async function handleImageUpload(file: File) {
+    setUploadError(null);
+    if (!file.type.startsWith("image/")) {
+      setUploadError("Please choose an image file (JPG, PNG or WebP).");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setUploadError("Image must be under 5 MB.");
+      return;
+    }
+    if (!d.vendor) {
+      setUploadError("Store not loaded yet — please try again in a moment.");
+      return;
+    }
+    setUploadingImage(true);
+    try {
+      const supabase = getDashboardSupabase();
+      const sanitized = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "-") || "image";
+      const path = `${d.vendor.id}/${Date.now()}-${sanitized}`;
+      const { error } = await supabase.storage.from("product-images").upload(path, file);
+      if (error) throw error;
+      const { data } = supabase.storage.from("product-images").getPublicUrl(path);
+      const publicUrl = data.publicUrl;
+      setForm((f) => ({
+        ...f,
+        images:
+          f.images.length === 1 && f.images[0].trim() === ""
+            ? [publicUrl]
+            : [publicUrl, ...f.images],
+      }));
+    } catch (err) {
+      setUploadError(err instanceof Error ? err.message : "Image upload failed. Please try again.");
+    } finally {
+      setUploadingImage(false);
+    }
+  }
+
   /* ---- Submit ------------------------------------------------------ */
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -248,7 +414,7 @@ export default function ProductsPage() {
       regular_price: parseFloat(form.regular) || 0,
       offer_price: form.offer.trim() === "" ? null : parseFloat(form.offer) || 0,
       buying_cost: parseFloat(form.buying) || 0,
-      stock_quantity: parseInt(form.stock, 10) || 0,
+      stock_quantity: hasVariants ? variantTotal : parseInt(form.stock, 10) || 0,
       images: form.images.map((s) => s.trim()).filter(Boolean),
       video_url: form.video.trim() || null,
       description: form.description.trim(),
@@ -270,31 +436,373 @@ export default function ProductsPage() {
       is_active: form.isActive,
       category_id: form.categoryId || null,
     };
+    // Same validation as the CSV import — before any save attempt.
+    const errors = validateProductInput({
+      title: input.title,
+      slug: input.slug,
+      regular_price: input.regular_price,
+      offer_price: input.offer_price,
+      stock_quantity: input.stock_quantity,
+      images: input.images,
+      allow_resellers: input.allow_resellers,
+      wholesale_price: input.wholesale_price,
+    });
+    if (errors.length > 0) {
+      setSaveBusy(false);
+      setSaveError(errors[0]);
+      return;
+    }
+    // Slug uniqueness: no other product of this vendor may use the link.
+    if (await isSlugTaken(input.slug, editingId)) {
+      setSaveBusy(false);
+      setSaveError(SLUG_TAKEN_MESSAGE);
+      return;
+    }
     const res = await d.saveProduct(input, editingId);
     setSaveBusy(false);
     if (!res.ok) {
-      setSaveError(res.error ?? "Could not save the product.");
+      setSaveError(friendlySaveError(res.error));
       return;
     }
     const slug = res.slug ?? input.slug;
-    setSavedLinks({ landing: `${d.storeUrl}/${slug}`, store: d.storeUrl });
+    const landing = `${d.storeUrl}/${slug}`;
+    const priceLine =
+      input.offer_price !== null
+        ? `Price: ${formatBdt(input.offer_price)} (Regular: ${formatBdt(input.regular_price)})`
+        : `Price: ${formatBdt(input.regular_price)}`;
+    setSavedLinks({
+      landing,
+      store: d.storeUrl,
+      adText: `${input.title}\n${priceLine}\nOrder now: ${landing}`,
+    });
   }
 
   /* ---- CSV --------------------------------------------------------- */
+
+  /** Columns the export writes (and the import understands), in order.
+   * The first seven are the original export columns; the rest are
+   * appended so older exports still import. The import is
+   * header-driven: a column is used when its header name is present. */
+  const CSV_COLUMNS = [
+    "title",
+    "slug",
+    "regular_price",
+    "offer_price",
+    "stock_quantity",
+    "images",
+    "description",
+    "is_active",
+    "buying_cost",
+    "delivery_inside_dhaka",
+    "delivery_outside_dhaka",
+    "free_delivery_above",
+    "wholesale_price",
+    "category",
+  ] as const;
+
+  function csvCell(value: string): string {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+
+  /** Export all products with the full round-trip columns, so an
+   * exported file re-imports to the same products (see
+   * handleImportFile). The provider's exportCsv only writes the
+   * first seven columns, so this page exports locally. */
+  function handleExportCsv() {
+    if (!d.vendor) return;
+    const header = `${CSV_COLUMNS.join(",")}\n`;
+    const rows = d.products
+      .map((p) => {
+        const categoryName =
+          d.categories.find((c) => c.id === p.category_id)?.name ?? "";
+        const values: Record<string, string> = {
+          title: p.title,
+          slug: p.slug,
+          regular_price: String(p.regular_price),
+          offer_price: p.offer_price === null ? "" : String(p.offer_price),
+          stock_quantity: String(p.stock_quantity),
+          images: p.images.join("|"),
+          description: p.description ?? "",
+          is_active: p.is_active ? "true" : "false",
+          buying_cost: p.buying_cost ? String(p.buying_cost) : "",
+          delivery_inside_dhaka: String(p.delivery_inside_dhaka),
+          delivery_outside_dhaka: String(p.delivery_outside_dhaka),
+          free_delivery_above:
+            p.free_delivery_above === null ? "" : String(p.free_delivery_above),
+          wholesale_price:
+            p.wholesale_price === null ? "" : String(p.wholesale_price),
+          category: categoryName,
+        };
+        return CSV_COLUMNS.map((col) => csvCell(values[col])).join(",");
+      })
+      .join("\n");
+    const blob = new Blob([header + rows], { type: "text/csv" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${d.vendor.store_slug}-products.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    d.showToast("Products exported as CSV.");
+  }
+
+  /** Parse an optional boolean cell ("true"/"false"/"1"/"0"/"yes"/"no").
+   * Null = column missing or cell blank (caller keeps the current value). */
+  function parseCsvBool(raw: string | null): boolean | null {
+    if (raw === null) return null;
+    const v = raw.trim().toLowerCase();
+    if (v === "") return null;
+    if (v === "true" || v === "1" || v === "yes" || v === "y") return true;
+    if (v === "false" || v === "0" || v === "no" || v === "n") return false;
+    return null;
+  }
+
+  /** Parse an optional number cell. Null = column missing, cell blank,
+   * or not a number (caller keeps the current value). */
+  function parseCsvNum(raw: string | null): number | null {
+    if (raw === null) return null;
+    const v = raw.trim();
+    if (v === "") return null;
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  /** UPSERT import: a row whose slug already exists for this vendor
+   * UPDATES that product (saveProduct with its id); a new slug
+   * creates a product. Optional columns (is_active, buying cost,
+   * delivery charges, free_delivery_above, wholesale price,
+   * category) are taken from the CSV when the column exists and the
+   * cell has a value — otherwise the product's current value is
+   * kept, so bulk price/stock edits never silently reset anything.
+   * Fields the CSV has no column for (video, bullets, review images,
+   * options, variants, reseller flag) are always kept as-is. */
   async function handleImportFile(file: File) {
     setCsvBusy(true);
     setCsvMsg(null);
+    setCsvMsgWarn(false);
     try {
-      const res = await d.importCsv(file);
-      setCsvMsg(`Imported ${res.imported} products (${res.saved} saved to your store).`);
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).filter((l) => l.trim());
+      if (lines.length < 2) {
+        setCsvMsg("CSV is empty — add at least one product row under the header.");
+        setCsvMsgWarn(true);
+        return;
+      }
+      // Header-driven columns: the export writes a header row, and a
+      // column is honoured when its name appears in it. Files without
+      // a recognisable header fall back to the original fixed order.
+      const headerCells = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+      const colIndex = new Map<string, number>();
+      headerCells.forEach((h, i) => {
+        if (!colIndex.has(h)) colIndex.set(h, i);
+      });
+      const headerDriven = colIndex.has("title") && colIndex.has("slug");
+      const col = (name: string, fallback: number): number | null => {
+        if (headerDriven) {
+          const idx = colIndex.get(name);
+          return idx === undefined ? null : idx;
+        }
+        return fallback < 0 ? null : fallback;
+      };
+      const titleIdx = col("title", 0);
+      const slugIdx = col("slug", 1);
+      const regularIdx = col("regular_price", 2);
+      const offerIdx = col("offer_price", 3);
+      const stockIdx = col("stock_quantity", 4);
+      const imagesIdx = col("images", 5);
+      const descIdx = col("description", 6);
+      const isActiveIdx = col("is_active", -1);
+      const buyingIdx = col("buying_cost", -1);
+      const delInIdx = col("delivery_inside_dhaka", -1);
+      const delOutIdx = col("delivery_outside_dhaka", -1);
+      const freeAboveIdx = col("free_delivery_above", -1);
+      const wholesaleIdx = col("wholesale_price", -1);
+      const categoryIdx = col("category", -1);
+      const cell = (cols: string[], idx: number | null): string | null =>
+        idx === null || idx >= cols.length ? null : cols[idx];
+      // Products already in the store, by slug — the update target for
+      // rows that re-import an existing product.
+      const existingBySlug = new Map<string, ProductRow>(
+        d.products.map((p) => [p.slug, p])
+      );
+      // Slugs already in use (DB is the source of truth; the local list
+      // is the fallback if the lookup fails).
+      const existingSlugs = new Set<string>(d.products.map((p) => p.slug));
+      if (d.vendor) {
+        try {
+          const supabase = getDashboardSupabase();
+          const { data, error } = await supabase
+            .from("products")
+            .select("slug")
+            .eq("vendor_id", d.vendor.id);
+          if (!error && data) {
+            for (const row of data as Array<{ slug?: unknown }>) {
+              if (typeof row.slug === "string") existingSlugs.add(row.slug);
+            }
+          }
+        } catch {
+          /* keep the local-list fallback */
+        }
+      }
+      const seenInFile = new Set<string>();
+      const skipped: string[] = [];
+      let created = 0;
+      let updated = 0;
+      for (let i = 1; i < lines.length; i++) {
+        const rowNum = i + 1; // header is row 1
+        const cols = parseCsvLine(lines[i]);
+        if (cols.length < 5) {
+          skipped.push(
+            `row ${rowNum}: not enough columns (need title, slug, regular_price, offer_price, stock_quantity)`
+          );
+          continue;
+        }
+        const title = (cell(cols, titleIdx) ?? "").trim();
+        const slug = slugify((cell(cols, slugIdx) ?? "").trim() || title);
+        const regular = parseFloat(cell(cols, regularIdx) ?? "") || 0;
+        const offerRaw = (cell(cols, offerIdx) ?? "").trim();
+        const offer = offerRaw === "" ? null : parseFloat(offerRaw);
+        const stockText = (cell(cols, stockIdx) ?? "").trim();
+        const stockParsed = parseInt(stockText, 10);
+        const stock = Number.isFinite(stockParsed) ? stockParsed : 0;
+        const csvImages = (cell(cols, imagesIdx) ?? "")
+          .split("|")
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const description = (cell(cols, descIdx) ?? "").trim();
+
+        const existing = existingBySlug.get(slug) ?? null;
+        // Optional columns: keep the current value when the column is
+        // missing or the cell is blank.
+        const isActive = parseCsvBool(cell(cols, isActiveIdx)) ?? existing?.is_active ?? true;
+        const buying = parseCsvNum(cell(cols, buyingIdx)) ?? existing?.buying_cost ?? 0;
+        const delIn = parseCsvNum(cell(cols, delInIdx));
+        const delInVal =
+          delIn === null ? (existing?.delivery_inside_dhaka ?? 60) : Math.trunc(delIn);
+        const delOut = parseCsvNum(cell(cols, delOutIdx));
+        const delOutVal =
+          delOut === null ? (existing?.delivery_outside_dhaka ?? 120) : Math.trunc(delOut);
+        const freeAbove =
+          parseCsvNum(cell(cols, freeAboveIdx)) ?? existing?.free_delivery_above ?? null;
+        const wholesale =
+          parseCsvNum(cell(cols, wholesaleIdx)) ?? existing?.wholesale_price ?? null;
+        // Category is matched by name (case-insensitive). An unknown
+        // name keeps the existing category instead of guessing.
+        const categoryRaw = (cell(cols, categoryIdx) ?? "").trim();
+        let categoryId: string | null = existing?.category_id ?? null;
+        if (categoryRaw !== "") {
+          const match = d.categories.find(
+            (c) => c.name.trim().toLowerCase() === categoryRaw.toLowerCase()
+          );
+          if (match) categoryId = match.id;
+        }
+        // An empty images cell on an update keeps the product's images;
+        // a new product still needs at least one (validation below).
+        const images = csvImages.length > 0 ? csvImages : (existing?.images ?? []);
+
+        // Same validation as the form — before any insert/update.
+        // allow_resellers/wholesale come from the existing product on
+        // update, so a reseller product keeps its valid wholesale price.
+        const errors = validateProductInput({
+          title,
+          slug,
+          regular_price: regular,
+          offer_price: offer,
+          stock_quantity: stock,
+          images,
+          allow_resellers: existing?.allow_resellers ?? false,
+          wholesale_price: wholesale,
+        });
+        if (stockText !== "" && !/^-?\d+$/.test(stockText)) errors.push("stock must be a whole number.");
+        if (errors.length > 0) {
+          skipped.push(`row ${rowNum}: ${errors.join("; ")}`);
+          continue;
+        }
+        if (seenInFile.has(slug)) {
+          skipped.push(`row ${rowNum}: link "${slug}" is already used by an earlier row in this file`);
+          continue;
+        }
+        if (!existing && existingSlugs.has(slug)) {
+          // In the DB but not in the loaded list (e.g. added in
+          // another tab) — reload the page and import again to update it.
+          skipped.push(
+            `row ${rowNum}: link "${slug}" already exists — reload the page and import again to update it`
+          );
+          continue;
+        }
+        seenInFile.add(slug);
+        // saveProduct updates when an id is supplied, and only adds the
+        // row locally on a successful save (with the real DB id) —
+        // a failed row never appears in the local list.
+        const res = await d.saveProduct(
+          {
+            title,
+            slug,
+            regular_price: regular,
+            offer_price: offer,
+            buying_cost: buying,
+            stock_quantity: stock,
+            images,
+            video_url: existing?.video_url ?? null,
+            description,
+            bullet_benefits: existing?.bullet_benefits ?? [],
+            review_images: existing?.review_images ?? [],
+            delivery_inside_dhaka: delInVal,
+            delivery_outside_dhaka: delOutVal,
+            free_delivery_above: freeAbove,
+            open_box_check: existing?.open_box_check ?? true,
+            pinned: existing?.pinned ?? false,
+            allow_resellers: existing?.allow_resellers ?? false,
+            wholesale_price: wholesale,
+            variants: existing?.variants?.length
+              ? existing.variants.map((v) => ({ ...v }))
+              : [{ size: "Standard", color: "Black", stock }],
+            is_active: isActive,
+            category_id: categoryId,
+          },
+          existing ? existing.id : null
+        );
+        if (!res.ok) {
+          skipped.push(`row ${rowNum}: ${friendlySaveError(res.error)}`);
+          continue;
+        }
+        if (existing) {
+          updated += 1;
+        } else {
+          created += 1;
+          existingSlugs.add(slug);
+        }
+      }
+      const total = created + updated;
+      const skippedCount = skipped.length;
+      setCsvMsg(
+        `Imported ${total} (${created} created, ${updated} updated), skipped ${skippedCount}${
+          skippedCount > 0
+            ? ` — ${skipped.slice(0, 10).join("; ")}${skipped.length > 10 ? `; …and ${skipped.length - 10} more` : ""}`
+            : "."
+        }`
+      );
+      setCsvMsgWarn(skippedCount > 0);
     } catch (err) {
       setCsvMsg(err instanceof Error ? err.message : "Import failed. Please check the file and try again.");
+      setCsvMsgWarn(true);
     } finally {
       setCsvBusy(false);
     }
   }
 
   const productUrl = (p: ProductRow) => `${d.storeUrl}/${p.slug}`;
+
+  /** Ready-to-post ad text: title + price + offer + store product link.
+   * (Unlike "Copy Product Link", this copies more than the bare URL.) */
+  function adTextForProduct(p: ProductRow): string {
+    const url = productUrl(p);
+    const priceLine =
+      p.offer_price !== null
+        ? `Price: ${formatBdt(p.offer_price)} (Regular: ${formatBdt(p.regular_price)})`
+        : `Price: ${formatBdt(p.regular_price)}`;
+    return `${p.title}\n${priceLine}\nOrder now: ${url}`;
+  }
 
   /* ---- Render ------------------------------------------------------ */
   return (
@@ -307,12 +815,13 @@ export default function ProductsPage() {
             <BtnOutline
               onClick={() => {
                 setCsvMsg(null);
+                setCsvMsgWarn(false);
                 setCsvOpen(true);
               }}
             >
               <Upload size={15} /> Import CSV
             </BtnOutline>
-            <BtnOutline onClick={() => d.exportCsv()}>
+            <BtnOutline onClick={() => handleExportCsv()}>
               <Download size={15} /> Export CSV
             </BtnOutline>
             <BtnPrimary onClick={openAdd}>
@@ -387,11 +896,15 @@ export default function ProductsPage() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {visibleProducts.map((p) => {
             const price = p.offer_price ?? p.regular_price;
+            /* No badge when the offer equals the regular price — that
+             * used to render a "-0%" badge. */
+            const hasDiscount =
+              p.offer_price !== null && p.offer_price < p.regular_price;
             const offPct =
-              p.offer_price !== null && p.regular_price > 0
+              p.offer_price !== null && p.offer_price < p.regular_price
                 ? Math.round((1 - p.offer_price / p.regular_price) * 100)
                 : 0;
-            const lowStock = p.stock_quantity <= LOW_STOCK_AT;
+            const lowStock = p.stock_quantity > 0 && p.stock_quantity <= LOW_STOCK_AT;
             const outOfStock = p.stock_quantity === 0;
             const url = productUrl(p);
             return (
@@ -422,7 +935,7 @@ export default function ProductsPage() {
 
                   <p className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span className="text-[17px] font-extrabold text-[#F85606]">{formatBdt(price)}</span>
-                    {p.offer_price !== null && (
+                    {hasDiscount && (
                       <>
                         <span className="text-[12px] text-gray-400 line-through">
                           {formatBdt(p.regular_price)}
@@ -498,13 +1011,17 @@ export default function ProductsPage() {
 
                   <div className="mt-3 grid grid-cols-3 gap-2">
                     <button
-                      onClick={() => void d.handleCopy(`ad-${p.id}`, url, "Ad landing page link copied!")}
+                      title="Copies ready-to-post ad text: title, price and product link"
+                      onClick={() =>
+                        void d.handleCopy(`ad-${p.id}`, adTextForProduct(p), "Ad text copied — paste it into your Facebook/TikTok ad!")
+                      }
                       className="flex items-center justify-center gap-1 rounded-full bg-[#F85606] px-2 py-2 text-[11px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
                     >
                       {d.copiedKey === `ad-${p.id}` ? <Check size={13} /> : <Zap size={13} />}
-                      Ad Landing Page
+                      Copy Ad Text
                     </button>
                     <button
+                      title="Copies just the product link"
                       onClick={() => void d.handleCopy(`link-${p.id}`, url, "Product link copied!")}
                       className="flex items-center justify-center gap-1 rounded-full border border-gray-300 bg-white px-2 py-2 text-[11px] font-bold text-gray-700 transition hover:bg-gray-50 active:scale-[0.98]"
                     >
@@ -525,49 +1042,6 @@ export default function ProductsPage() {
         </div>
       )}
 
-      {/* Marketing & Pixel settings */}
-      <Card className="p-4 sm:p-5">
-        <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <Megaphone size={16} style={{ color: "#F85606" }} /> Marketing &amp; Pixel Settings
-        </p>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
-          Connect your ad pixels so Facebook and TikTok can track sales from your store and landing
-          pages.
-        </p>
-        <form onSubmit={(e) => void d.pixels.save(e)} className="mt-4 space-y-3">
-          <Field label="Facebook Pixel ID">
-            <input
-              value={d.pixels.pixel}
-              onChange={(e) => d.pixels.setPixel(e.target.value)}
-              placeholder="e.g. 123456789012345"
-              className={inputCls}
-            />
-          </Field>
-          <Field label="Facebook CAPI Token">
-            <input
-              value={d.pixels.capi}
-              onChange={(e) => d.pixels.setCapi(e.target.value)}
-              placeholder="Paste your CAPI access token"
-              type="password"
-              autoComplete="off"
-              className={inputCls}
-            />
-          </Field>
-          <Field label="TikTok Pixel ID">
-            <input
-              value={d.pixels.tiktok}
-              onChange={(e) => d.pixels.setTiktok(e.target.value)}
-              placeholder="e.g. C1234567890"
-              className={inputCls}
-            />
-          </Field>
-          {d.pixels.msg && <p className="text-[12px] font-bold text-[#008B74]">{d.pixels.msg}</p>}
-          <BtnPrimary type="submit" disabled={d.pixels.busy} className="w-full sm:w-auto">
-            {d.pixels.busy ? "Saving…" : "Save Settings"}
-          </BtnPrimary>
-        </form>
-      </Card>
-
       {/* Add / Edit product modal */}
       {modalOpen && (
         <Modal
@@ -585,16 +1059,29 @@ export default function ProductsPage() {
                 Your landing page is live — share it in your Facebook/TikTok ads.
               </p>
               <div className="mt-3 space-y-2">
+                {/* Each row displays exactly what its button copies. */}
                 <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
                   <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
                     {savedLinks.landing}
                   </span>
                   <button
                     type="button"
-                    onClick={() => void d.handleCopy("saved-landing", savedLinks.landing, "Landing page link copied!")}
+                    onClick={() => void d.handleCopy("saved-landing", savedLinks.landing, "Product link copied!")}
                     className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
                   >
-                    {d.copiedKey === "saved-landing" ? "Copied!" : "Copy Ad Link"}
+                    {d.copiedKey === "saved-landing" ? "Copied!" : "Copy Link"}
+                  </button>
+                </div>
+                <div className="flex items-start gap-2 rounded-xl bg-white px-3 py-2.5">
+                  <span className="min-w-0 flex-1 whitespace-pre-line break-words text-[12px] font-semibold leading-relaxed text-gray-700">
+                    {savedLinks.adText}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void d.handleCopy("saved-adtext", savedLinks.adText, "Ad text copied — paste it into your Facebook/TikTok ad!")}
+                    className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                  >
+                    {d.copiedKey === "saved-adtext" ? "Copied!" : "Copy Ad Text"}
                   </button>
                 </div>
                 <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
@@ -660,14 +1147,18 @@ export default function ProductsPage() {
                         ))}
                       </select>
                     </Field>
-                    <Field label="Stock Quantity *">
+                    <Field
+                      label="Stock Quantity *"
+                      hint={hasVariants ? "Total stock is the sum of variant stocks." : undefined}
+                    >
                       <input
                         type="number"
                         min={0}
-                        value={form.stock}
+                        value={hasVariants ? String(variantTotal) : form.stock}
+                        readOnly={hasVariants}
                         onChange={(e) => setForm((f) => ({ ...f, stock: e.target.value }))}
                         placeholder="10"
-                        className={inputCls}
+                        className={cn(inputCls, hasVariants && "bg-gray-50 text-gray-500")}
                       />
                     </Field>
                   </div>
@@ -709,7 +1200,7 @@ export default function ProductsPage() {
                   </Field>
                   <Field
                     label="Buying Cost ৳ (hidden)"
-                    hint="Hidden from customers. Saved permanently once migration 0007 runs; until then kept with the product on this device."
+                    hint="Hidden from customers. Saved in the database with the product."
                   >
                     <input
                       type="number"
@@ -753,6 +1244,33 @@ export default function ProductsPage() {
                   >
                     + Add Image URL
                   </button>
+                  <div className="pt-1">
+                    <input
+                      ref={imageUploadRef}
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) void handleImageUpload(f);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      disabled={uploadingImage}
+                      onClick={() => imageUploadRef.current?.click()}
+                      className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
+                    >
+                      {uploadingImage ? "Uploading…" : "Upload image"}
+                    </button>
+                    <p className="mt-1 text-[11px] leading-relaxed text-gray-400">
+                      JPG, PNG or WebP, under 5 MB. The uploaded image becomes the cover photo.
+                    </p>
+                    {uploadError && (
+                      <p className="mt-1 text-[12px] font-bold text-red-600">{uploadError}</p>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-3">
                   <Field label="Demo Video URL (YouTube / Facebook)">
@@ -930,6 +1448,12 @@ export default function ProductsPage() {
                   >
                     + Add Variant
                   </button>
+                  {hasVariants && (
+                    <p className="text-[12px] font-bold text-gray-600">
+                      Total stock: {variantTotal} unit{variantTotal === 1 ? "" : "s"} (sum of
+                      variant stocks)
+                    </p>
+                  )}
                 </div>
               </section>
 
@@ -999,7 +1523,7 @@ export default function ProductsPage() {
       {csvOpen && (
         <Modal
           title="Bulk CSV Import / Export"
-          subtitle="Export all your products, edit them in Excel/Sheets, then import the file back. CSV columns: title, slug, regular_price, offer_price, stock_quantity, images, description."
+          subtitle="Export all your products, edit them in Excel/Sheets, then import the file back. A row whose link (slug) already exists updates that product; a new link creates a product. Blank cells keep the product's current value. CSV columns: title, slug, regular_price, offer_price, stock_quantity, images, description, is_active, buying_cost, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, wholesale_price, category."
           onClose={() => setCsvOpen(false)}
         >
           <input
@@ -1014,7 +1538,7 @@ export default function ProductsPage() {
             }}
           />
           <div className="grid grid-cols-2 gap-2">
-            <BtnPrimary onClick={() => d.exportCsv()}>
+            <BtnPrimary onClick={() => handleExportCsv()}>
               <Download size={15} /> Export CSV
             </BtnPrimary>
             <BtnOutline
@@ -1024,7 +1548,16 @@ export default function ProductsPage() {
               <Upload size={15} /> {csvBusy ? "Importing…" : "Import CSV"}
             </BtnOutline>
           </div>
-          {csvMsg && <p className="mt-3 text-[12px] font-bold text-[#008B74]">{csvMsg}</p>}
+          {csvMsg && (
+            <p
+              className={cn(
+                "mt-3 text-[12px] font-bold leading-relaxed",
+                csvMsgWarn ? "text-amber-700" : "text-[#008B74]"
+              )}
+            >
+              {csvMsg}
+            </p>
+          )}
         </Modal>
       )}
     </div>

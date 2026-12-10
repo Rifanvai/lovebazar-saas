@@ -34,7 +34,7 @@ before moving on.**
   `px-4 sm:px-6 py-5`, bottom padding for the mobile footer space.
 - Mobile: hamburger opens the navy slide-in drawer (`280px`, overlay `black/50`);
   tapping an item closes it. No horizontal overflow anywhere.
-- Header: sticky white bar, store monogram + name + Verified badge,
+- Header: sticky white bar, store monogram + name (the Verified badge was removed — no verification process exists),
   `0% Commission` pill (never wraps), sound toggle, bell, View Live Store.
 - Grids: metrics `grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4`; lists stack on mobile.
 - Tables: desktop table with `12px` semibold gray-500 header row, `13px` rows,
@@ -70,7 +70,7 @@ before moving on.**
   sales, orders, ratings, reviews or "connected" statuses.
 - Keep existing menu names EXACTLY: Dashboard, Orders, Incomplete Leads,
   Products, Resellers & Coupons, Store Customize, View Live Store, Shop Home,
-  Account & Settings.
+  My Account.
 - 1 Credit = ৳5 per order unlock. 0% commission. 25 free credits on signup.
 - Every page: `PageHeader` at the top, consistent `px-3 sm:px-0` content rhythm,
   consistent spacing (`space-y-4` between sections, `gap-3` in grids).

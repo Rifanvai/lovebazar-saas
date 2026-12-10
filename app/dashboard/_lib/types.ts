@@ -20,6 +20,29 @@ export const CREDIT_PRICE_BDT = 5; // 1 Credit = ৳5
 export const UNLOCK_COST_CREDITS = 1; // unlocking one order costs 1 Credit
 export const SIGNUP_BONUS_CREDITS = 25; // 25 Free Credits = ৳125 = 25 free orders
 export const LOW_STOCK_AT = 5; // stock <= 5 counts as low stock
+export const RETURN_POLICY_DAYS = 7; // single source of truth for the 7-day return policy
+
+/**
+ * Slugs a store may NOT use: they collide with real Next.js routes
+ * (static pages / API routes), which take precedence over the
+ * /[store_slug] route — a store saved under one of these would be
+ * unreachable at its own link. Enforced by the My Store page.
+ */
+export const RESERVED_SLUGS = [
+  "dashboard",
+  "login",
+  "signup",
+  "admin",
+  "api",
+  "account",
+  "store",
+  "product",
+  "checkout",
+  "cart",
+  "search",
+  "_next",
+  "favicon.ico",
+] as const;
 
 // Admin bKash / Nagad numbers vendors send recharge money to.
 // TODO (Md): replace with the real admin numbers before real sellers recharge.
@@ -226,6 +249,8 @@ export type StoreSettings = {
   fontFamily: string;
   banners: BannerSlide[];
   sections: StoreSectionItem[];
+  /** Optional video file URL for the Store Video section (empty = no video). */
+  storeVideoUrl: string;
   gridCols: number;
   showFreeDeliveryBadge: boolean;
   showDiscountBadge: boolean;
@@ -290,6 +315,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     { image: "", headline: "Welcome to My Store", subtext: "Quality products • Cash on delivery all over Bangladesh", buttonText: "Shop Now", buttonLink: "" },
   ],
   sections: DEFAULT_SECTIONS.map((s) => ({ ...s })),
+  storeVideoUrl: "",
   gridCols: 2,
   showFreeDeliveryBadge: true,
   showDiscountBadge: true,
@@ -315,7 +341,9 @@ export function parseStoreSettings(raw: unknown): StoreSettings {
   if (!raw || typeof raw !== "object") return base;
   const r = raw as Partial<StoreSettings>;
   const merged: StoreSettings = { ...base, ...r };
-  if (Array.isArray(r.banners) && r.banners.length > 0) {
+  // An explicitly saved empty banners array stays empty (the vendor
+  // deleted every banner) instead of silently restoring the default.
+  if (Array.isArray(r.banners)) {
     merged.banners = r.banners.slice(0, 5).map((b) => ({
       image: String((b as BannerSlide | null)?.image ?? ""),
       headline: String((b as BannerSlide | null)?.headline ?? ""),
@@ -325,13 +353,27 @@ export function parseStoreSettings(raw: unknown): StoreSettings {
     }));
   }
   if (Array.isArray(r.sections) && r.sections.length > 0) {
-    const byId = new Map(r.sections.map((s) => [s?.id, s]));
-    merged.sections = DEFAULT_SECTIONS.map((d) => {
-      const s = byId.get(d.id);
-      return s
-        ? { id: d.id, label: d.label, enabled: s.enabled !== false, title: String(s.title ?? d.title) }
-        : { ...d };
-    });
+    // Preserve the vendor's SAVED section order: saved sections first,
+    // in the order they were saved, then any default sections missing
+    // from the saved array appended in default order. (Previously this
+    // rebuilt sections in DEFAULT_SECTIONS order and silently dropped
+    // the saved order.)
+    const ordered: StoreSectionItem[] = [];
+    for (const saved of r.sections) {
+      const d = DEFAULT_SECTIONS.find((x) => x.id === (saved as StoreSectionItem | null)?.id);
+      if (!d) continue;
+      if (ordered.some((o) => o.id === d.id)) continue;
+      ordered.push({
+        id: d.id,
+        label: d.label,
+        enabled: (saved as StoreSectionItem).enabled !== false,
+        title: String((saved as StoreSectionItem).title ?? d.title),
+      });
+    }
+    for (const d of DEFAULT_SECTIONS) {
+      if (!ordered.some((o) => o.id === d.id)) ordered.push({ ...d });
+    }
+    merged.sections = ordered;
   }
   if (merged.gridCols !== 2 && merged.gridCols !== 3) merged.gridCols = 2;
   return merged;

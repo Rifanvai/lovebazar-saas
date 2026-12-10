@@ -11,13 +11,15 @@
  *
  * HONESTY / PRIVACY RULES (Md):
  * - Real data only: when there are no orders, an honest empty state.
- * - Total spent sums only active orders (cancelled / returned orders
- *   never count as spending).
+ * - Total spent sums only DELIVERED orders (pending / unpaid COD orders
+ *   never count as spending; cancelled / returned orders never count).
  * - A customer's full phone and address are shown only when the vendor
  *   has unlocked at least one of that customer's orders — locked
  *   customers stay masked, so this page never bypasses the 1-Credit
- *   order unlock.
- * - VIP = 2+ orders.
+ *   order unlock. The full NAME is masked the same way: locked
+ *   customers show the short name (e.g. "Rana M."), exactly as the
+ *   Orders page does.
+ * - VIP = 2+ orders, excluding cancelled / returned orders.
  */
 
 import { useMemo, useState } from "react";
@@ -31,7 +33,7 @@ import {
   Users,
 } from "lucide-react";
 import { maskPhone, useDashboard } from "../_lib/data";
-import { formatBdt, formatDate } from "../_lib/helpers";
+import { formatBdt, formatDate, normalizePhone } from "../_lib/helpers";
 import type { OrderRow } from "../_lib/types";
 import {
   Card,
@@ -50,22 +52,30 @@ type Customer = {
   latestAddress: string;
   hasUnlockedOrder: boolean;
   orders: OrderRow[];
+  /** Orders that count (excludes cancelled / returned / test) — the
+   * same set VIP and Total Spent are built from. */
+  countableOrderCount: number;
   totalSpent: number;
   lastOrderAt: string;
   isVip: boolean;
 };
 
-const ACTIVE_STATUSES: OrderRow["order_status"][] = [
-  "pending",
-  "confirmed",
-  "shipped",
-  "delivered",
-];
+/** "Rana Mahmud" -> "Rana M." — identical to the shortName on the Orders
+ * page (app/dashboard/orders/page.tsx). Locked customers never show the
+ * full name. */
+function shortName(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length <= 1) return parts[0] ?? "Customer";
+  const lastInitial = parts[parts.length - 1][0] ?? "";
+  return `${parts[0]} ${lastInitial.toUpperCase()}.`;
+}
 
 function groupCustomers(orders: OrderRow[]): Customer[] {
   const byPhone = new Map<string, OrderRow[]>();
   for (const order of orders) {
-    const digits = order.customer_phone.replace(/\D/g, "");
+    /* Canonical phone digits — "+8801712…" and "01712…" are the same
+     * buyer and must group into one customer, not two. */
+    const digits = normalizePhone(order.customer_phone);
     const key = digits || `no-phone-${order.id}`;
     const list = byPhone.get(key) ?? [];
     list.push(order);
@@ -78,8 +88,18 @@ function groupCustomers(orders: OrderRow[]): Customer[] {
         new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
     const latest = sorted[0];
-    const activeOrders = sorted.filter((o) =>
-      ACTIVE_STATUSES.includes(o.order_status)
+    // Orders that count towards VIP: cancelled / returned orders (and test
+    // orders) are not repeat buying — same rule as deriveVipPhones.
+    const countableOrders = sorted.filter(
+      (o) =>
+        !o.is_test &&
+        o.order_status !== "cancelled" &&
+        o.order_status !== "returned"
+    );
+    // Total spent: delivered orders only — pending / unpaid COD orders
+    // have not been paid for yet, so they are not spending.
+    const deliveredOrders = sorted.filter(
+      (o) => !o.is_test && o.order_status === "delivered"
     );
     customers.push({
       key,
@@ -89,9 +109,10 @@ function groupCustomers(orders: OrderRow[]): Customer[] {
       latestAddress: latest.customer_address,
       hasUnlockedOrder: sorted.some((o) => o.is_unlocked),
       orders: sorted,
-      totalSpent: activeOrders.reduce((s, o) => s + o.total_amount, 0),
+      countableOrderCount: countableOrders.length,
+      totalSpent: deliveredOrders.reduce((s, o) => s + o.total_amount, 0),
       lastOrderAt: latest.created_at,
-      isVip: sorted.length >= 2,
+      isVip: countableOrders.length >= 2,
     });
   }
   customers.sort(
@@ -115,11 +136,23 @@ export default function CustomersPage() {
     const q = query.trim().toLowerCase();
     if (!q) return customers;
     const qDigits = q.replace(/\D/g, "");
-    return customers.filter(
-      (c) =>
-        c.name.toLowerCase().includes(q) ||
-        (qDigits.length > 0 && c.phoneDigits.includes(qDigits))
-    );
+    return customers.filter((c) => {
+      /* Locked customers show only the short name and the masked
+       * phone, so search may only match what is displayed — matching
+       * the full name / full phone would confirm unmasked data that
+       * belongs behind the order unlock. */
+      if (c.hasUnlockedOrder) {
+        return (
+          c.name.toLowerCase().includes(q) ||
+          (qDigits.length > 0 && c.phoneDigits.includes(qDigits))
+        );
+      }
+      const maskedDigits = maskPhone(c.phone).replace(/\D/g, "");
+      return (
+        shortName(c.name).toLowerCase().includes(q) ||
+        (qDigits.length > 0 && maskedDigits.includes(qDigits))
+      );
+    });
   }, [customers, query]);
 
   const vipCount = customers.filter((c) => c.isVip).length;
@@ -148,7 +181,7 @@ export default function CustomersPage() {
           iconColor="#B45309"
           label="VIP Customers"
           value={vipCount}
-          sub="2 or more orders"
+          sub="2+ orders, excluding cancelled & returned"
         />
         <StatCard
           icon={<ShoppingBag size={16} />}
@@ -156,7 +189,7 @@ export default function CustomersPage() {
           iconColor="#008B74"
           label="Total Spent"
           value={formatBdt(totalSpent)}
-          sub="Active orders only"
+          sub="Delivered orders only"
         />
       </div>
 
@@ -212,6 +245,9 @@ export default function CustomersPage() {
         <div className="space-y-3">
           {filtered.map((customer) => {
             const expanded = expandedKey === customer.key;
+            const displayName = customer.hasUnlockedOrder
+              ? customer.name
+              : shortName(customer.name);
             const displayPhone = customer.hasUnlockedOrder
               ? customer.phone
               : maskPhone(customer.phone);
@@ -229,12 +265,12 @@ export default function CustomersPage() {
                   className="flex w-full items-center gap-3 p-4 text-left sm:p-5"
                 >
                   <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FFF1E6] text-[15px] font-extrabold text-[#F85606]">
-                    {customer.name.trim().charAt(0).toUpperCase() || "C"}
+                    {displayName.trim().charAt(0).toUpperCase() || "C"}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="flex flex-wrap items-center gap-2">
                       <span className="truncate text-[14px] font-extrabold text-gray-900">
-                        {customer.name}
+                        {displayName}
                       </span>
                       {customer.isVip && (
                         <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-extrabold text-amber-700">
@@ -249,8 +285,8 @@ export default function CustomersPage() {
                       </span>
                       <span aria-hidden="true" className="text-gray-300">•</span>
                       <span>
-                        {customer.orders.length}{" "}
-                        {customer.orders.length === 1 ? "order" : "orders"}
+                        {customer.countableOrderCount}{" "}
+                        {customer.countableOrderCount === 1 ? "order" : "orders"}
                       </span>
                       <span aria-hidden="true" className="text-gray-300">•</span>
                       <span className="font-bold text-gray-700">

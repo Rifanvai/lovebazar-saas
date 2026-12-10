@@ -53,11 +53,11 @@ import {
   type StoreSettings,
   type Vendor,
 } from "./types";
-import { copyText, formatBdt, minutesSince, playChime, qrUrl } from "./helpers";
+import { copyText, codAmount, code39Svg, deriveVipPhones, formatBdt, minutesSince, normalizePhone, playChime, productAmount, productRevenue, qrUrl, timeAgo } from "./helpers";
 import { maskPhone } from "../../../lib/utils/mask-phone";
 import { slugify } from "../../../lib/utils/slugify";
 
-export { formatBdt, maskPhone, qrUrl };
+export { formatBdt, maskPhone, qrUrl, codAmount, productAmount, productRevenue, normalizePhone, deriveVipPhones };
 
 /* ------------------------------------------------------------------ */
 /* Supabase browser client (cookie-based, shared with the middleware)  */
@@ -124,7 +124,7 @@ export type DashboardContextValue = {
   notSignedIn: boolean;
   setupNeeded: boolean;
   storeUrl: string;
-  refresh: () => Promise<void>;
+  refresh: (opts?: { silent?: boolean }) => Promise<void>;
   products: ProductRow[];
   orders: OrderRow[];
   realOrders: OrderRow[];
@@ -134,7 +134,11 @@ export type DashboardContextValue = {
   categories: CategoryRow[];
   storeSettings: StoreSettings;
   lockedOrders: OrderRow[];
+  /** ACTIVE products with stock 1–5 (the Inventory page's definition).
+   * 0-stock products are NOT in here — see outOfStockProducts. */
   lowStockProducts: ProductRow[];
+  /** ACTIVE products with stock 0. */
+  outOfStockProducts: ProductRow[];
   uncontactedLeads: LeadRow[];
   totalStockUnits: number;
   tablesReady: { coupons: boolean; resellers: boolean; leads: boolean; categories: boolean };
@@ -184,9 +188,15 @@ export type DashboardContextValue = {
   adminBkash: string;
   adminNagad: string;
   unlockOrder: (order: OrderRow) => Promise<void>;
+  /** Cancel a LOCKED order without unlocking it first — costs 0 credits. */
+  rejectLockedOrder: (order: OrderRow) => Promise<void>;
   changeOrderStatus: (order: OrderRow, status: OrderStatus) => Promise<void>;
-  shipOrder: (order: OrderRow, courierId: CourierId, trackingId: string) => Promise<void>;
-  simulateNewOrder: () => void;
+  shipOrder: (order: OrderRow, courierId: CourierId, trackingId: string) => Promise<string | null>;
+  /** Preferred courier, loaded from courier_accounts.is_preferred (the
+   * single source of truth). Null = none chosen yet; the courier modal
+   * should fall back to "steadfast" only when this is null. */
+  preferredCourier: CourierId | null;
+  setPreferredCourier: (provider: CourierId) => Promise<void>;
   printInvoice: (order: OrderRow) => void;
   saveProduct: (
     input: ProductFormInput,
@@ -204,7 +214,8 @@ export type DashboardContextValue = {
   toggleReseller: (id: string) => Promise<void>;
   recoverLead: (lead: LeadRow) => Promise<void>;
   addCategory: (name: string) => Promise<string | null>;
-  deleteCategory: (id: string) => Promise<void>;
+  renameCategory: (id: string, newName: string) => Promise<string | null>;
+  deleteCategory: (id: string) => Promise<string | null>;
   updateProductStock: (id: string, qty: number) => Promise<void>;
   pixels: {
     pixel: string;
@@ -316,7 +327,10 @@ function mapOrderRow(o: Record<string, unknown>): OrderRow {
     customer_address: String(o.customer_address ?? ""),
     product_title: typeof joined?.title === "string" && joined.title ? joined.title : "Product",
     product_img: images[0] ?? FALLBACK_IMG,
-    variant: "Standard",
+    // The real variant the customer chose (orders.variant, migration
+    // 0009). "Standard" only when the column is null — legacy rows.
+    variant:
+      typeof o.variant === "string" && o.variant.trim() ? o.variant : "Standard",
     quantity: Number(o.quantity ?? 1),
     total_amount: Number(o.total_amount ?? 0),
     delivery_zone: o.delivery_zone === "outside_dhaka" ? "Outside Dhaka" : "Inside Dhaka",
@@ -335,6 +349,57 @@ function mapOrderRow(o: Record<string, unknown>): OrderRow {
     created_at: createdAt,
     minutes_ago: minutesSince(createdAt),
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Small local helpers                                                 */
+/* ------------------------------------------------------------------ */
+
+/** Escape text for interpolation into print-invoice HTML — customer and
+ * store data must never be able to break out of the markup (stored
+ * XSS: a customer name like <img src=x onerror=...> would otherwise
+ * execute script in the vendor's dashboard origin on print). */
+function escapeHtml(value: string | number | null | undefined): string {
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case "&":
+        return "&amp;";
+      case "<":
+        return "&lt;";
+      case ">":
+        return "&gt;";
+      case '"':
+        return "&quot;";
+      default:
+        return "&#39;";
+    }
+  });
+}
+
+/**
+ * Atomically adjust a product's stock via the adjust_stock RPC
+ * (migration 0009): adds qtyDelta to stock_quantity (negative deltas
+ * are guarded so stock never goes below 0) and, when a real variant is
+ * given, adjusts that variant's stock too. Returns true when applied,
+ * false when it cannot apply (e.g. insufficient stock). Throws on RPC
+ * errors (e.g. the function is missing) so the caller can surface the
+ * real message instead of silently continuing.
+ */
+async function adjustStock(
+  productId: string,
+  qtyDelta: number,
+  variant: string
+): Promise<boolean> {
+  const supabase = getDashboardSupabase();
+  const { data, error } = await supabase.rpc("adjust_stock", {
+    p_product_id: productId,
+    p_qty_delta: qtyDelta,
+    // "Standard" is only the fallback for legacy rows with no variant
+    // stored — there is no such variant to adjust, so pass NULL.
+    p_variant: variant && variant !== "Standard" ? variant : null,
+  });
+  if (error) throw error;
+  return data === true;
 }
 
 /* ------------------------------------------------------------------ */
@@ -367,7 +432,28 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [setupError, setSetupError] = useState<string | null>(null);
 
   const [toast, setToast] = useState("");
-  const [soundOn, setSoundOn] = useState(true);
+  // New-order chime preference, persisted in localStorage (lb-sound-on)
+  // so the Settings toggle survives a refresh instead of resetting to ON.
+  const [soundOn, setSoundOnState] = useState<boolean>(() => {
+    try {
+      if (typeof window === "undefined") return true;
+      const raw = window.localStorage.getItem("lb-sound-on");
+      return raw === null ? true : raw !== "false";
+    } catch {
+      return true;
+    }
+  });
+  const setSoundOn = useCallback((v: boolean | ((s: boolean) => boolean)) => {
+    setSoundOnState((prev) => {
+      const next = typeof v === "function" ? v(prev) : v;
+      try {
+        window.localStorage.setItem("lb-sound-on", next ? "true" : "false");
+      } catch {
+        /* storage unavailable — the in-memory value still applies */
+      }
+      return next;
+    });
+  }, []);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -384,6 +470,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [courierOrder, setCourierOrder] = useState<OrderRow | null>(null);
   const [courierChoice, setCourierChoice] = useState<CourierId>("steadfast");
   const [courierBusy, setCourierBusy] = useState(false);
+  // Preferred courier — single source of truth is courier_accounts.is_preferred
+  // (NOT vendors.preferred_courier, which nothing reads). Loaded in loadAll.
+  const [preferredCourier, setPreferredCourierState] = useState<CourierId | null>(null);
 
   const [chatOrder, setChatOrder] = useState<OrderRow | null>(null);
   const [chatMsgs, setChatMsgs] = useState<ChatMsg[]>([]);
@@ -428,9 +517,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [showToast]
   );
 
-  /* ---------------- Load vendor + data (Supabase, real data only) ---------------- */
-  const loadAll = useCallback(async () => {
-    setLoading(true);
+  /* ---------------- Load vendor + data (Supabase, real data only) ----------------
+   * opts.silent: refresh without flashing the full-screen loading state —
+   * used by the layout's focus / 60s polling refresh while the dashboard
+   * sits open, so a new locked order can be noticed (and the chime can
+   * fire) without interrupting the vendor. */
+  const loadAll = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) setLoading(true);
     setLoadError(null);
     setNotSignedIn(false);
     try {
@@ -439,7 +533,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       const user = auth?.user;
       if (!user) {
         setNotSignedIn(true);
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
       const { data: v, error: vErr } = await supabase
@@ -451,7 +545,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const code = (vErr as unknown as { code?: string } | null)?.code;
         if (vErr && code !== "PGRST116") {
           setLoadError("Could not load your vendor profile. Please try again.");
-          setLoading(false);
+          if (!silent) setLoading(false);
           return;
         }
         // No vendor row for this account yet — offer the in-dashboard
@@ -469,7 +563,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setSetupSlug(slugify(metaName));
         setSetupPhone(metaPhone);
         setSetupNeeded(true);
-        setLoading(false);
+        if (!silent) setLoading(false);
         return;
       }
       const vendorRow = v as Vendor;
@@ -510,18 +604,29 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         );
       }
       if (!ordRes.error && ordRes.data) {
-        setOrders(
-          (ordRes.data as Array<Record<string, unknown>>).map(mapOrderRow)
-        );
+        const mapped = (ordRes.data as Array<Record<string, unknown>>).map(mapOrderRow);
+        // VIP = repeat buyer: 2+ orders from the same phone, compared on
+        // normalized digits and ignoring cancelled/returned orders.
+        const vipPhones = deriveVipPhones(mapped);
+        for (const o of mapped) o.is_vip = vipPhones.has(normalizePhone(o.customer_phone));
+        setOrders(mapped);
       }
 
       // Optional tables (migration 0007). Absent table -> empty list +
       // tablesReady=false; the page shows a setup note, never fake data.
-      const [cpRes, rsRes, ldRes, catRes] = await Promise.all([
+      const [cpRes, rsRes, ldRes, catRes, prefRes] = await Promise.all([
         supabase.from("coupons").select("*").eq("vendor_id", user.id).order("created_at", { ascending: false }),
         supabase.from("resellers").select("*").eq("vendor_id", user.id).order("created_at", { ascending: false }),
         supabase.from("leads").select("*").eq("vendor_id", user.id).order("created_at", { ascending: false }),
         supabase.from("categories").select("*").eq("vendor_id", user.id).order("created_at", { ascending: false }),
+        // Preferred courier — single source of truth is
+        // courier_accounts.is_preferred (vendors.preferred_courier is dead).
+        supabase
+          .from("courier_accounts")
+          .select("provider")
+          .eq("vendor_id", user.id)
+          .eq("is_preferred", true)
+          .limit(1),
       ]);
       setTablesReady({
         coupons: !cpRes.error,
@@ -579,6 +684,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           }))
         );
       }
+      // Preferred courier from courier_accounts (missing table pre-0007 or
+      // no preferred row -> null, i.e. no preference yet).
+      if (!prefRes.error && prefRes.data && prefRes.data.length > 0) {
+        const provider = String((prefRes.data[0] as Record<string, unknown>).provider ?? "");
+        const known = COURIERS.find((c) => c.id === provider);
+        setPreferredCourierState(known ? known.id : null);
+      } else {
+        setPreferredCourierState(null);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       setLoadError(
@@ -587,7 +701,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           : "Could not connect to the database. Check your connection and try again."
       );
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -597,12 +711,35 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   /* ---------------- Derived (real data only; test orders excluded) ---------------- */
   const realOrders = useMemo(() => orders.filter((o) => !o.is_test), [orders]);
+  // Only genuinely waiting locked orders: a cancelled/returned order is
+  // no longer waiting to be unlocked (it can never be unlocked again),
+  // so it must not sit in the Locked tab, the to-do counts, the sidebar
+  // badge or the notifications builder's inputs.
   const lockedOrders = useMemo(
-    () => realOrders.filter((o) => !o.is_unlocked),
+    () =>
+      realOrders.filter(
+        (o) =>
+          !o.is_unlocked &&
+          o.order_status !== "cancelled" &&
+          o.order_status !== "returned"
+      ),
     [realOrders]
   );
+  // Low stock = ACTIVE products with 1–LOW_STOCK_AT units (the Inventory
+  // page's definition). Draft/hidden products never count, and 0-stock
+  // products are out of stock, not low stock — see outOfStockProducts.
   const lowStockProducts = useMemo(
-    () => products.filter((p) => p.stock_quantity <= LOW_STOCK_AT),
+    () =>
+      products.filter(
+        (p) =>
+          p.is_active &&
+          p.stock_quantity > 0 &&
+          p.stock_quantity <= LOW_STOCK_AT
+      ),
+    [products]
+  );
+  const outOfStockProducts = useMemo(
+    () => products.filter((p) => p.is_active && p.stock_quantity === 0),
     [products]
   );
   const uncontactedLeads = useMemo(() => leads.filter((l) => !l.contacted), [leads]);
@@ -611,6 +748,23 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [products]
   );
   const storeUrl = vendor ? `${SITE_URL}/${vendor.store_slug}` : SITE_URL;
+
+  /* New-locked-order chime: the provider previously only played the
+   * chime when the vendor manually toggled sound ON. Now, after every
+   * data refresh (mount, window focus, the layout's 60s poll), the
+   * locked-order ids are compared with the previous set — a genuinely
+   * new locked order plays the chime when sound is on. The first load
+   * only snapshots the ids, so opening the dashboard never chimes for
+   * orders that were already waiting. */
+  const prevLockedIdsRef = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const current = new Set(lockedOrders.map((o) => o.id));
+    const prev = prevLockedIdsRef.current;
+    prevLockedIdsRef.current = current;
+    if (prev === null) return;
+    const hasNew = [...current].some((id) => !prev.has(id));
+    if (hasNew && soundOn) playChime();
+  }, [lockedOrders, soundOn]);
 
   /* ---------------- Recharge (derived) ---------------- */
   const selectedPackage =
@@ -626,47 +780,16 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   /* ---------------- Actions ---------------- */
 
-  const simulateNewOrder = useCallback(() => {
-    const pool = products.length > 0 ? products : null;
-    const prod = pool
-      ? pool[Math.floor(Math.random() * pool.length)]
-      : null;
-    const price = prod ? prod.offer_price ?? prod.regular_price : 500;
-    const names = ["Rana M.", "Sumaiya A.", "Imran K.", "Nadia S."];
-    const phones = ["01755667788", "01922334455", "01633445566", "01844556677"];
-    const idx = Math.floor(Math.random() * names.length);
-    const order: OrderRow = {
-      id: `test-o${Date.now()}`,
-      order_number: 1043 + Math.floor(Math.random() * 50),
-      customer_name: names[idx],
-      customer_phone: phones[idx],
-      customer_address: "House 8, Road 3, Mohammadpur, Dhaka 1207",
-      product_title: prod ? prod.title : "Test Product",
-      product_img: prod?.images[0] ?? FALLBACK_IMG,
-      variant: "Black • Standard",
-      quantity: 1,
-      total_amount: price,
-      delivery_zone: "Inside Dhaka",
-      delivery_charge: 60,
-      payment_method: "COD",
-      trx_id: null,
-      customer_success_rate: 85,
-      is_vip: false,
-      is_unlocked: false,
-      order_status: "pending",
-      courier_tracking_id: null,
-      courier_name: null,
-      created_at: new Date().toISOString(),
-      minutes_ago: 0,
-      is_test: true,
-    };
-    setOrders((prev) => [order, ...prev]);
-    if (soundOn) playChime();
-    showToast(`Test order #LB-${order.order_number} created — this is a test, not a real sale.`);
-  }, [products, soundOn, showToast]);
-
   const unlockOrder = useCallback(
     async (order: OrderRow) => {
+      // A cancelled/returned order can never be unlocked back to
+      // confirmed — unlocking one would resurrect it for 1 credit.
+      if (order.order_status === "cancelled" || order.order_status === "returned") {
+        showToast(
+          `Order #LB-${order.order_number} was ${order.order_status} and cannot be unlocked.`
+        );
+        return;
+      }
       if (order.is_test) {
         setOrders((prev) =>
           prev.map((o) => (o.id === order.id ? { ...o, is_unlocked: true, order_status: "confirmed" } : o))
@@ -705,6 +828,41 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   const changeOrderStatus = useCallback(
     async (order: OrderRow, status: OrderStatus) => {
+      if (status === order.order_status) return;
+      const wasTerminal =
+        order.order_status === "cancelled" || order.order_status === "returned";
+      const willBeTerminal = status === "cancelled" || status === "returned";
+      // Stock only moves across the live <-> terminal boundary, and only
+      // for real orders that have a product to restock: units were
+      // subtracted when the order was created, so cancelling/returning
+      // restores them, and moving back out of cancelled/returned
+      // re-deducts them. A failed re-deduction (insufficient stock)
+      // blocks the transition — the status is never changed.
+      let stockDelta = 0;
+      if (!order.is_test && order.product_id) {
+        if (willBeTerminal && !wasTerminal) stockDelta = order.quantity;
+        else if (!willBeTerminal && wasTerminal) stockDelta = -order.quantity;
+      }
+      if (stockDelta !== 0 && order.product_id) {
+        try {
+          const ok = await adjustStock(order.product_id, stockDelta, order.variant);
+          if (!ok) {
+            showToast(
+              stockDelta > 0
+                ? `Could not restore stock for order #LB-${order.order_number} — the status was not changed.`
+                : `Not enough stock to move order #LB-${order.order_number} back to ${status} — the status was not changed.`
+            );
+            return;
+          }
+        } catch (err) {
+          showToast(
+            `Could not ${stockDelta > 0 ? "restore" : "deduct"} stock for order #LB-${
+              order.order_number
+            }: ${err instanceof Error ? err.message : "database error"} — the status was not changed.`
+          );
+          return;
+        }
+      }
       setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, order_status: status } : o)));
       if (order.is_test) {
         showToast(`Test order #LB-${order.order_number} → ${status}.`);
@@ -717,11 +875,36 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           .update({ order_status: status })
           .eq("id", order.id);
         if (error) throw error;
+        if (stockDelta !== 0 && order.product_id) {
+          const productId = order.product_id;
+          setProducts((prev) =>
+            prev.map((p) =>
+              p.id === productId
+                ? { ...p, stock_quantity: Math.max(0, p.stock_quantity + stockDelta) }
+                : p
+            )
+          );
+        }
         showToast(`Order #LB-${order.order_number} → ${status}.`);
-      } catch {
-        // e.g. "returned" is rejected by the DB check until migration 0007 runs.
+      } catch (err) {
+        // Revert the optimistic change — the screen must never show a
+        // status the database rejected (e.g. "returned" before migration 0007).
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, order_status: order.order_status } : o))
+        );
+        // The stock move above already ran: compensate it best-effort so
+        // a failed status change does not leave stock wrong.
+        if (stockDelta !== 0 && order.product_id) {
+          try {
+            await adjustStock(order.product_id, -stockDelta, order.variant);
+          } catch {
+            /* The error toast below still reports the failed change. */
+          }
+        }
         showToast(
-          `Status shown as ${status} on screen, but the database did not save it yet (migration 0007 adds Returned support).`
+          `Could not change order #LB-${order.order_number} to ${status}: ${
+            err instanceof Error ? err.message : "database error"
+          }`
         );
       }
     },
@@ -729,9 +912,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   );
 
   /** Mark an order shipped with a courier + the REAL tracking ID the vendor
-   * got from the courier's own app/website. Never invents a tracking ID. */
+   * got from the courier's own app/website. Never invents a tracking ID.
+   * The DB update is checked: on failure the local "Shipped" state is
+   * reverted and an error toast shows the real message — never a fake
+   * success. Returns null on success, the error message on failure (the
+   * shipping page relies on this). */
   const shipOrder = useCallback(
-    async (order: OrderRow, courierId: CourierId, trackingId: string) => {
+    async (order: OrderRow, courierId: CourierId, trackingId: string): Promise<string | null> => {
       const courier = COURIERS.find((c) => c.id === courierId) ?? COURIERS[0];
       const tracking = trackingId.trim() || null;
       setCourierBusy(true);
@@ -745,12 +932,31 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (!order.is_test) {
         try {
           const supabase = getDashboardSupabase();
-          await supabase
+          const { error } = await supabase
             .from("orders")
             .update({ order_status: "shipped", courier_tracking_id: tracking, courier_name: courier.label })
             .eq("id", order.id);
-        } catch {
-          /* local state already updated */
+          if (error) throw error;
+        } catch (err) {
+          // Revert: the order is NOT shipped if the database did not save it.
+          setOrders((prev) =>
+            prev.map((o) =>
+              o.id === order.id
+                ? {
+                    ...o,
+                    order_status: order.order_status,
+                    courier_tracking_id: order.courier_tracking_id,
+                    courier_name: order.courier_name,
+                  }
+                : o
+            )
+          );
+          setCourierBusy(false);
+          const msg = `Could not mark order #LB-${order.order_number} as shipped: ${
+            err instanceof Error ? err.message : "database error"
+          }`;
+          showToast(msg);
+          return msg;
         }
       }
       setCourierBusy(false);
@@ -759,8 +965,125 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? `Sent to ${courier.label}! Tracking ID: ${tracking}`
           : `Marked as shipped via ${courier.label}.`
       );
+      return null;
     },
     [showToast]
+  );
+
+  /**
+   * Cancel a LOCKED order without unlocking it first — costs 0 credits.
+   * Sets order_status = 'cancelled' directly in the DB; the unlock RPC is
+   * never called, so no credit is spent. An already-unlocked order must use
+   * the normal status change instead. The units subtracted when the order
+   * was created are restored via adjust_stock; if that restore fails the
+   * vendor is told honestly instead of the failure being swallowed.
+   * Already-cancelled/returned orders are refused so stock is never
+   * restored twice for the same order.
+   */
+  const rejectLockedOrder = useCallback(
+    async (order: OrderRow) => {
+      if (order.is_unlocked) {
+        showToast(`Order #LB-${order.order_number} is already unlocked — cancel it from the order status instead.`);
+        return;
+      }
+      if (order.order_status === "cancelled" || order.order_status === "returned") {
+        showToast(`Order #LB-${order.order_number} is already ${order.order_status}.`);
+        return;
+      }
+      if (order.is_test) {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, order_status: "cancelled" } : o))
+        );
+        showToast(`Test order #LB-${order.order_number} rejected (no credit used).`);
+        return;
+      }
+      if (!vendor) return;
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("orders")
+          .update({ order_status: "cancelled" })
+          .eq("id", order.id)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, order_status: "cancelled" } : o))
+        );
+        // Restore the units that were subtracted when the order was created.
+        if (order.product_id) {
+          try {
+            const ok = await adjustStock(order.product_id, order.quantity, order.variant);
+            if (!ok) {
+              showToast(
+                `Order #LB-${order.order_number} rejected — no credit used — but the stock could not be restored. Check Inventory.`
+              );
+            } else {
+              const productId = order.product_id;
+              setProducts((prev) =>
+                prev.map((p) =>
+                  p.id === productId
+                    ? { ...p, stock_quantity: p.stock_quantity + order.quantity }
+                    : p
+                )
+              );
+              showToast(`Order #LB-${order.order_number} rejected — no credit used, stock restored.`);
+            }
+          } catch (err) {
+            showToast(
+              `Order #LB-${order.order_number} rejected — no credit used — but the stock could not be restored (${
+                err instanceof Error ? err.message : "database error"
+              }). Check Inventory.`
+            );
+          }
+        } else {
+          showToast(`Order #LB-${order.order_number} rejected — no credit used.`);
+        }
+      } catch (err) {
+        showToast(
+          `Could not reject order #LB-${order.order_number}: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+      }
+    },
+    [showToast, vendor]
+  );
+
+  /**
+   * Preferred courier — single source of truth is courier_accounts.
+   * is_preferred (the vendors.preferred_courier column is dead: nothing
+   * reads it, so it is never written here). The switch runs as ONE
+   * transaction via the set_preferred_courier RPC (migration 0009): the
+   * old clear-all-then-upsert could lose the previous preference if the
+   * upsert failed. Local state updates only on RPC success; on failure
+   * the previous preference stays and an error toast shows the real
+   * message.
+   */
+  const setPreferredCourier = useCallback(
+    async (provider: CourierId) => {
+      if (!vendor) {
+        showToast("Store not loaded yet.");
+        return;
+      }
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase.rpc("set_preferred_courier", {
+          p_vendor_id: vendor.id,
+          p_provider: provider,
+        });
+        if (error) throw error;
+        setPreferredCourierState(provider);
+        const label = COURIERS.find((c) => c.id === provider)?.label ?? provider;
+        showToast(`${label} set as your preferred courier.`);
+      } catch (err) {
+        showToast(
+          `Could not save your preferred courier: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+      }
+    },
+    [showToast, vendor]
   );
 
   const submitRecharge = useCallback(
@@ -939,12 +1262,19 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: next } : x)));
       try {
         const supabase = getDashboardSupabase();
-        await supabase.from("products").update({ is_active: next }).eq("id", p.id);
-      } catch {
-        /* local state already updated */
+        const { error } = await supabase.from("products").update({ is_active: next }).eq("id", p.id);
+        if (error) throw error;
+      } catch (err) {
+        // Revert — the screen must not show a state the DB rejected.
+        setProducts((prev) => prev.map((x) => (x.id === p.id ? { ...x, is_active: p.is_active } : x)));
+        showToast(
+          `Could not ${next ? "activate" : "hide"} "${p.title}": ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
       }
     },
-    []
+    [showToast]
   );
 
   const deleteProduct = useCallback(
@@ -953,11 +1283,16 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setProducts((prev) => prev.filter((x) => x.id !== p.id));
       try {
         const supabase = getDashboardSupabase();
-        await supabase.from("products").delete().eq("id", p.id);
-      } catch {
-        /* local state already updated */
+        const { error } = await supabase.from("products").delete().eq("id", p.id);
+        if (error) throw error;
+        showToast("Product deleted.");
+      } catch (err) {
+        // Restore the row — the product is still in the database.
+        setProducts((prev) => [p, ...prev]);
+        showToast(
+          `Could not delete "${p.title}": ${err instanceof Error ? err.message : "database error"}`
+        );
       }
-      showToast("Product deleted.");
     },
     [showToast]
   );
@@ -1086,27 +1421,31 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         showToast("Please allow pop-ups to print the invoice.");
         return;
       }
-      const bars = order.order_number
-        .toString()
-        .split("")
-        .map((d) => {
-          const w = (parseInt(d, 10) % 4) + 1;
-          return `<span style="display:inline-block;width:${w * 3}px;height:48px;background:#111;margin-right:2px;"></span>`;
-        })
-        .join("");
-      win.document.write(`<!DOCTYPE html><html><head><title>Invoice #LB-${order.order_number}</title>
+      const orderNumber = order.order_number.toString();
+      /* Real scannable Code 39 barcode (shared helper) — never
+       * decorative bars. Non-numeric order numbers fall back to
+       * large-type text, same as the Orders page did. */
+      const barcode = code39Svg(orderNumber);
+      const barcodeHtml = barcode
+        ? `<div>${barcode}</div>`
+        : `<p style="font-size:28px;font-weight:bold;letter-spacing:2px">#LB-${escapeHtml(orderNumber)}</p>`;
+      // EVERY interpolated value is escaped: customer/store data is
+      // untrusted input, and an unescaped name like <img src=x
+      // onerror=...> would execute script in the dashboard origin.
+      // barcodeHtml is exempt — it is generated SVG from digits only.
+      win.document.write(`<!DOCTYPE html><html><head><title>Invoice #LB-${escapeHtml(orderNumber)}</title>
       <style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}.total{font-weight:bold;font-size:18px}</style>
       </head><body>
-      <h1>${vendor?.store_name ?? "Love Bazar Store"} — Shipping Memo</h1>
-      <p>Order: <b>#LB-${order.order_number}</b> &nbsp;|&nbsp; Date: ${order.created_at} &nbsp;|&nbsp; ${order.delivery_zone}</p>
-      <div>${bars}</div>
-      <p><b>Customer:</b> ${order.customer_name}<br><b>Phone:</b> ${order.customer_phone}<br><b>Address:</b> ${order.customer_address}</p>
+      <h1>${escapeHtml(vendor?.store_name ?? "Love Bazar Store")} — Shipping Memo</h1>
+      <p>Order: <b>#LB-${escapeHtml(orderNumber)}</b> &nbsp;|&nbsp; Date: ${escapeHtml(order.created_at)} &nbsp;|&nbsp; ${escapeHtml(order.delivery_zone)}</p>
+      ${barcodeHtml}
+      <p><b>Customer:</b> ${escapeHtml(order.customer_name)}<br><b>Phone:</b> ${escapeHtml(order.customer_phone)}<br><b>Address:</b> ${escapeHtml(order.customer_address)}</p>
       <table><tr><th>Product</th><th>Variant</th><th>Qty</th><th>Amount</th></tr>
-      <tr><td>${order.product_title}</td><td>${order.variant}</td><td>${order.quantity}</td><td>${formatBdt(order.total_amount)}</td></tr></table>
-      <p>Delivery charge: ${formatBdt(order.delivery_charge)}</p>
-      <p class="total">COD Amount to collect: ${formatBdt(order.total_amount + order.delivery_charge)}</p>
-      <p>Payment: ${order.payment_method}${order.trx_id ? ` • TrxID: ${order.trx_id}` : ""}</p>
-      <p>Thank you for shopping with ${vendor?.store_name ?? "Love Bazar"}!</p>
+      <tr><td>${escapeHtml(order.product_title)}</td><td>${escapeHtml(order.variant)}</td><td>${escapeHtml(order.quantity)}</td><td>${escapeHtml(formatBdt(productAmount(order)))}</td></tr></table>
+      <p>Delivery charge: ${escapeHtml(formatBdt(order.delivery_charge))}</p>
+      <p class="total">COD Amount to collect: ${escapeHtml(formatBdt(codAmount(order)))}</p>
+      <p>Payment: ${escapeHtml(order.payment_method)}${order.trx_id ? ` • TrxID: ${escapeHtml(order.trx_id)}` : ""}</p>
+      <p>Thank you for shopping with ${escapeHtml(vendor?.store_name ?? "Love Bazar")}!</p>
       <script>window.onload=function(){window.print();}</script>
       </body></html>`);
       win.document.close();
@@ -1203,23 +1542,33 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (vendor) {
         const supabase = getDashboardSupabase();
         for (const p of imported) {
-          const { error } = await supabase.from("products").insert({
-            vendor_id: vendor.id,
-            title: p.title,
-            slug: p.slug,
-            regular_price: p.regular_price,
-            offer_price: p.offer_price,
-            stock_quantity: p.stock_quantity,
-            images: p.images,
-            video_url: null,
-            description: p.description,
-            bullet_benefits: [],
-            review_images: [],
-            delivery_inside_dhaka: 60,
-            delivery_outside_dhaka: 120,
-            is_active: true,
-          });
-          if (!error) saved += 1;
+          const { data, error } = await supabase
+            .from("products")
+            .insert({
+              vendor_id: vendor.id,
+              title: p.title,
+              slug: p.slug,
+              regular_price: p.regular_price,
+              offer_price: p.offer_price,
+              stock_quantity: p.stock_quantity,
+              images: p.images,
+              video_url: null,
+              description: p.description,
+              bullet_benefits: [],
+              review_images: [],
+              delivery_inside_dhaka: 60,
+              delivery_outside_dhaka: 120,
+              is_active: true,
+            })
+            .select("id")
+            .single();
+          if (!error && data) {
+            // Use the real DB id so an in-session edit/delete hits the
+            // saved row instead of a temp id that the DB never sees.
+            p.id = String((data as { id?: string }).id ?? p.id);
+            saved += 1;
+          }
+          // Rows that failed to save keep their temp id and stay local-only.
         }
       }
       setProducts((prev) => [...imported, ...prev]);
@@ -1252,21 +1601,36 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (tablesReady.coupons) {
         try {
           const supabase = getDashboardSupabase();
-          const { error } = await supabase.from("coupons").insert({
-            vendor_id: vendor.id,
-            code,
-            kind: input.kind,
-            value: input.value,
-            min_order: input.min_order,
-            expiry: input.expiry,
-            usage_limit: input.usage_limit,
-            used: 0,
-            active: true,
-          });
+          const { data, error } = await supabase
+            .from("coupons")
+            .insert({
+              vendor_id: vendor.id,
+              code,
+              kind: input.kind,
+              value: input.value,
+              min_order: input.min_order,
+              expiry: input.expiry,
+              usage_limit: input.usage_limit,
+              used: 0,
+              active: true,
+            })
+            .select("id")
+            .single();
           if (error) throw error;
-        } catch {
-          showToast(`Coupon ${code} created on screen, but it did not save to the database yet (migration 0007).`);
-          return null;
+          // Replace the temp id with the real DB id so a delete/toggle in
+          // this same session hits the saved row.
+          const realId = String((data as { id?: string } | null)?.id ?? "");
+          if (realId) {
+            setCoupons((prev) => prev.map((c) => (c.id === row.id ? { ...c, id: realId } : c)));
+          }
+        } catch (err) {
+          // Remove the optimistic row — it was never saved, so it must not
+          // sit on screen as a phantom coupon that vanishes on refresh.
+          setCoupons((prev) => prev.filter((c) => c.id !== row.id));
+          showToast(
+            `Coupon ${code} could not be saved: ${err instanceof Error ? err.message : "database error"}`
+          );
+          return `Coupon ${code} could not be saved.`;
         }
       }
       showToast(`Coupon ${code} created!`);
@@ -1277,81 +1641,159 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   const toggleCoupon = useCallback(
     async (id: string) => {
-      setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, active: !c.active } : c)));
+      const current = coupons.find((c) => c.id === id);
+      if (!current) return;
+      const next = !current.active;
+      setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, active: next } : c)));
       if (tablesReady.coupons) {
         try {
           const supabase = getDashboardSupabase();
-          const current = coupons.find((c) => c.id === id);
-          if (current) await supabase.from("coupons").update({ active: !current.active }).eq("id", id);
-        } catch {
-          /* local state already updated */
+          const { error } = await supabase.from("coupons").update({ active: next }).eq("id", id);
+          if (error) throw error;
+        } catch (err) {
+          setCoupons((prev) => prev.map((c) => (c.id === id ? { ...c, active: current.active } : c)));
+          showToast(
+            `Could not ${next ? "activate" : "deactivate"} coupon ${current.code}: ${
+              err instanceof Error ? err.message : "database error"
+            }`
+          );
         }
       }
     },
-    [coupons, tablesReady.coupons]
+    [coupons, showToast, tablesReady.coupons]
   );
 
   const deleteCoupon = useCallback(
     async (id: string) => {
+      const row = coupons.find((c) => c.id === id);
       setCoupons((prev) => prev.filter((c) => c.id !== id));
       if (tablesReady.coupons) {
         try {
           const supabase = getDashboardSupabase();
-          await supabase.from("coupons").delete().eq("id", id);
-        } catch {
-          /* local state already updated */
+          const { error } = await supabase.from("coupons").delete().eq("id", id);
+          if (error) throw error;
+          showToast("Coupon deleted.");
+        } catch (err) {
+          if (row) setCoupons((prev) => [row, ...prev]);
+          showToast(
+            `Could not delete coupon${row ? ` ${row.code}` : ""}: ${
+              err instanceof Error ? err.message : "database error"
+            }`
+          );
         }
+      } else {
+        showToast("Coupon deleted.");
       }
     },
-    [tablesReady.coupons]
+    [coupons, showToast, tablesReady.coupons]
   );
 
   const setResellerMargin = useCallback(
     async (id: string, margin: number) => {
+      const current = resellers.find((r) => r.id === id);
       const next = Math.max(0, Math.min(50, margin));
       setResellers((prev) => prev.map((r) => (r.id === id ? { ...r, margin_pct: next } : r)));
       if (tablesReady.resellers) {
         try {
           const supabase = getDashboardSupabase();
-          await supabase.from("resellers").update({ margin_pct: next }).eq("id", id);
-        } catch {
-          /* local state already updated */
+          const { error } = await supabase.from("resellers").update({ margin_pct: next }).eq("id", id);
+          if (error) throw error;
+        } catch (err) {
+          if (current) {
+            setResellers((prev) =>
+              prev.map((r) => (r.id === id ? { ...r, margin_pct: current.margin_pct } : r))
+            );
+          }
+          showToast(
+            `Could not save the reseller margin: ${err instanceof Error ? err.message : "database error"}`
+          );
         }
       }
     },
-    [tablesReady.resellers]
+    [resellers, showToast, tablesReady.resellers]
   );
 
   const toggleReseller = useCallback(
     async (id: string) => {
-      setResellers((prev) => prev.map((r) => (r.id === id ? { ...r, active: !r.active } : r)));
+      const current = resellers.find((r) => r.id === id);
+      if (!current) return;
+      const next = !current.active;
+      setResellers((prev) => prev.map((r) => (r.id === id ? { ...r, active: next } : r)));
       if (tablesReady.resellers) {
         try {
           const supabase = getDashboardSupabase();
-          const current = resellers.find((r) => r.id === id);
-          if (current) await supabase.from("resellers").update({ active: !current.active }).eq("id", id);
-        } catch {
-          /* local state already updated */
+          const { error } = await supabase.from("resellers").update({ active: next }).eq("id", id);
+          if (error) throw error;
+        } catch (err) {
+          setResellers((prev) => prev.map((r) => (r.id === id ? { ...r, active: current.active } : r)));
+          showToast(
+            `Could not ${next ? "activate" : "deactivate"} reseller ${current.name}: ${
+              err instanceof Error ? err.message : "database error"
+            }`
+          );
         }
       }
     },
-    [resellers, tablesReady.resellers]
+    [resellers, showToast, tablesReady.resellers]
   );
 
+  /**
+   * Recover an abandoned-checkout lead: check that the promised
+   * WELCOME10 coupon (10% off) already exists in this vendor's coupons
+   * table, then mark the lead contacted. Coupons are created and
+   * managed on the Resellers & Coupons page ONLY — this function never
+   * writes to the coupons table. If the coupon does not exist yet, the
+   * lead is still marked contacted but the toast says so honestly — the
+   * vendor must not send a code that does not exist.
+   */
   const recoverLead = useCallback(
     async (lead: LeadRow) => {
+      let couponError: string | null = null;
+      if (vendor && tablesReady.coupons) {
+        try {
+          const supabase = getDashboardSupabase();
+          const { data: existing, error: lookupError } = await supabase
+            .from("coupons")
+            .select("id")
+            .eq("vendor_id", vendor.id)
+            .eq("code", "WELCOME10")
+            .limit(1);
+          if (lookupError) throw lookupError;
+          if (!existing || existing.length === 0) {
+            couponError =
+              "no WELCOME10 coupon exists yet — create it on the Resellers & Coupons page first";
+          }
+        } catch (err) {
+          couponError = err instanceof Error ? err.message : "database error";
+        }
+      } else if (vendor && !tablesReady.coupons) {
+        couponError = "the coupons table is not set up yet (migration 0007)";
+      }
       setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, contacted: true } : l)));
       if (tablesReady.leads) {
         try {
           const supabase = getDashboardSupabase();
-          await supabase.from("leads").update({ contacted: true }).eq("id", lead.id);
-        } catch {
-          /* local state already updated */
+          const { error } = await supabase.from("leads").update({ contacted: true }).eq("id", lead.id);
+          if (error) throw error;
+        } catch (err) {
+          setLeads((prev) => prev.map((l) => (l.id === lead.id ? { ...l, contacted: lead.contacted } : l)));
+          showToast(
+            `Could not mark ${lead.customer_name} as contacted: ${
+              err instanceof Error ? err.message : "database error"
+            }`
+          );
+          return;
         }
       }
-      showToast(`Offer code WELCOME10 is ready — copy it and send it to ${lead.customer_name}.`);
+      if (couponError) {
+        showToast(
+          `${lead.customer_name} marked as contacted, but the WELCOME10 coupon could not be found (${couponError}) — do not send the code until it exists.`
+        );
+      } else {
+        showToast(`Offer code WELCOME10 is ready — copy it and send it to ${lead.customer_name}.`);
+      }
     },
-    [showToast, tablesReady.leads]
+    [showToast, tablesReady.coupons, tablesReady.leads, vendor]
   );
 
   const addCategory = useCallback(
@@ -1367,15 +1809,30 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (tablesReady.categories) {
         try {
           const supabase = getDashboardSupabase();
-          const { error } = await supabase.from("categories").insert({
-            vendor_id: vendor.id,
-            name: clean,
-            slug,
-          });
+          const { data, error } = await supabase
+            .from("categories")
+            .insert({
+              vendor_id: vendor.id,
+              name: clean,
+              slug,
+            })
+            .select("id")
+            .single();
           if (error) throw error;
-        } catch {
-          showToast(`Category "${clean}" added on screen, but it did not save to the database yet (migration 0007).`);
-          return null;
+          // Replace the temp id with the real DB id so a delete in this
+          // same session hits the saved row.
+          const realId = String((data as { id?: string } | null)?.id ?? "");
+          if (realId) {
+            setCategories((prev) => prev.map((c) => (c.id === row.id ? { ...c, id: realId } : c)));
+          }
+        } catch (err) {
+          // Remove the optimistic row — it was never saved, so it must not
+          // sit on screen as a phantom category that vanishes on refresh.
+          setCategories((prev) => prev.filter((c) => c.id !== row.id));
+          showToast(
+            `Category "${clean}" could not be saved: ${err instanceof Error ? err.message : "database error"}`
+          );
+          return `Category "${clean}" could not be saved.`;
         }
       }
       showToast(`Category "${clean}" added.`);
@@ -1384,64 +1841,320 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [categories, showToast, tablesReady.categories, vendor]
   );
 
-  const deleteCategory = useCallback(
-    async (id: string) => {
-      setCategories((prev) => prev.filter((c) => c.id !== id));
-      if (tablesReady.categories) {
-        try {
-          const supabase = getDashboardSupabase();
-          await supabase.from("categories").delete().eq("id", id);
-        } catch {
-          /* local state already updated */
-        }
+  /**
+   * Rename a category (name only — the slug is never touched, so
+   * existing product links keep working). Optimistic local update,
+   * reverted with the real DB error surfaced if the save fails.
+   * Local-only mode (migration 0007 not run yet): rename on screen.
+   */
+  const renameCategory = useCallback(
+    async (id: string, newName: string): Promise<string | null> => {
+      const clean = newName.trim();
+      if (!clean) return "Enter a category name.";
+      const row = categories.find((c) => c.id === id);
+      if (!row) return "Category not found.";
+      if (row.name === clean) return null;
+      const prevName = row.name;
+      setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, name: clean } : c)));
+      if (!tablesReady.categories) return null;
+      if (!vendor) {
+        setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, name: prevName } : c)));
+        return "Store not loaded yet.";
       }
-      showToast("Category deleted.");
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("categories")
+          .update({ name: clean })
+          .eq("id", id);
+        if (error) throw error;
+        showToast(`Category renamed to "${clean}" — its link stays the same.`);
+        return null;
+      } catch (err) {
+        setCategories((prev) => prev.map((c) => (c.id === id ? { ...c, name: prevName } : c)));
+        return err instanceof Error ? err.message : "Could not rename the category.";
+      }
     },
-    [showToast, tablesReady.categories]
+    [categories, showToast, tablesReady.categories, vendor]
+  );
+
+  /**
+   * Delete a category WITHOUT orphaning its products: first null out
+   * category_id on every product that references it (vendor-scoped), so
+   * the products genuinely move to Uncategorized as the confirm dialog
+   * promises — then delete the category row. On any DB error the local
+   * state is reverted and the error is shown; the category is never
+   * deleted while its products still point at it. Returns null on
+   * success, the error message on failure (the categories page relies
+   * on this).
+   */
+  const deleteCategory = useCallback(
+    async (id: string): Promise<string | null> => {
+      const row = categories.find((c) => c.id === id);
+      if (!row) return "Category not found.";
+      const affected = products.filter((p) => p.category_id === id);
+      const affectedIds = affected.map((p) => p.id);
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      setProducts((prev) =>
+        prev.map((p) => (p.category_id === id ? { ...p, category_id: null } : p))
+      );
+      if (!tablesReady.categories) {
+        showToast("Category deleted.");
+        return null;
+      }
+      if (!vendor) {
+        setCategories((prev) => [row, ...prev]);
+        setProducts((prev) =>
+          prev.map((p) =>
+            affectedIds.includes(p.id) ? { ...p, category_id: id } : p
+          )
+        );
+        showToast("Store not loaded yet — category not deleted.");
+        return "Store not loaded yet.";
+      }
+      try {
+        const supabase = getDashboardSupabase();
+        const { error: nullError } = await supabase
+          .from("products")
+          .update({ category_id: null })
+          .eq("category_id", id)
+          .eq("vendor_id", vendor.id);
+        if (nullError) throw nullError;
+        const { error } = await supabase.from("categories").delete().eq("id", id);
+        if (error) throw error;
+        showToast(
+          affected.length > 0
+            ? `Category deleted — ${affected.length} product${affected.length === 1 ? "" : "s"} moved to Uncategorized.`
+            : "Category deleted."
+        );
+        return null;
+      } catch (err) {
+        /* Best effort: put the DB link back if the null-out succeeded
+         * but the category delete failed, so no product is left pointing
+         * nowhere. A failed null-out leaves the links untouched, so this
+         * restore is a harmless no-op there. */
+        if (affectedIds.length > 0) {
+          try {
+            const supabase = getDashboardSupabase();
+            await supabase
+              .from("products")
+              .update({ category_id: id })
+              .in("id", affectedIds)
+              .eq("vendor_id", vendor.id);
+          } catch {
+            /* Restore failed — the error toast below still tells the
+             * vendor the delete did not go through. */
+          }
+        }
+        setCategories((prev) => [row, ...prev]);
+        setProducts((prev) =>
+          prev.map((p) =>
+            affectedIds.includes(p.id) ? { ...p, category_id: id } : p
+          )
+        );
+        const msg = `Could not delete category "${row.name}": ${
+          err instanceof Error ? err.message : "database error"
+        }`;
+        showToast(msg);
+        return msg;
+      }
+    },
+    [categories, products, showToast, tablesReady.categories, vendor]
   );
 
   const updateProductStock = useCallback(
     async (id: string, qty: number) => {
+      const prevQty = products.find((p) => p.id === id)?.stock_quantity ?? 0;
       const next = Math.max(0, Math.floor(qty));
       setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, stock_quantity: next } : p)));
       try {
         const supabase = getDashboardSupabase();
-        await supabase.from("products").update({ stock_quantity: next }).eq("id", id);
-      } catch {
-        /* local state already updated */
+        const { error } = await supabase.from("products").update({ stock_quantity: next }).eq("id", id);
+        if (error) throw error;
+      } catch (err) {
+        setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, stock_quantity: prevQty } : p)));
+        showToast(
+          `Could not update stock: ${err instanceof Error ? err.message : "database error"}`
+        );
       }
     },
-    []
+    [products, showToast]
   );
 
-  const openChat = useCallback((order: OrderRow) => {
-    setChatOrder(order);
-    setChatMsgs([
-      { from: "system", text: `Chat with ${order.customer_name} — Order #LB-${order.order_number}`, at: "now" },
-      { from: "customer", text: "Assalamu Alaikum! My order status?", at: "2m ago" },
-    ]);
-  }, []);
+  /** Honest empty state shown when an order has no real messages yet. */
+  const EMPTY_CHAT_TEXT =
+    "No messages yet — send the first message to start the conversation.";
 
+  /**
+   * In-App Chat — REAL messages from the `messages` table (migration 0008:
+   * id, order_id, vendor_id, sender_role 'vendor'|'customer', sender_name,
+   * body, created_at; vendor RLS: authenticated full access to own rows).
+   * No fake seed message, no scripted customer replies: the customer
+   * receives nothing from here until the storefront reads the same table.
+   * If the table does not exist yet (migration 0008 not run), the drawer
+   * says so honestly instead of inventing a conversation.
+   */
+  /**
+   * Load the real messages for one order from the `messages` table.
+   * opts.silent: poll refresh — a failure keeps the messages already on
+   * screen instead of wiping them with an error (and never toasts every
+   * 20 seconds); the initial open still reports load errors honestly.
+   */
+  const loadChatMsgs = useCallback(
+    async (order: OrderRow, opts?: { silent?: boolean }) => {
+      const silent = opts?.silent === true;
+      if (!vendor) {
+        if (!silent) {
+          setChatMsgs([
+            { from: "system", text: "Chat is not available — your store is not loaded yet.", at: "now" },
+          ]);
+        }
+        return;
+      }
+      try {
+        const supabase = getDashboardSupabase();
+        const { data, error } = await supabase
+          .from("messages")
+          .select("sender_role, body, created_at")
+          .eq("order_id", order.id)
+          .eq("vendor_id", vendor.id)
+          .order("created_at", { ascending: true });
+        if (error) throw error;
+        const rows = (data ?? []) as Array<Record<string, unknown>>;
+        if (rows.length === 0) {
+          setChatMsgs([
+            {
+              from: "system",
+              text: EMPTY_CHAT_TEXT,
+              at: "now",
+            },
+          ]);
+          return;
+        }
+        setChatMsgs(
+          rows.map((r) => ({
+            from: (r.sender_role === "vendor" ? "me" : "customer") as ChatMsg["from"],
+            text: String(r.body ?? ""),
+            at: timeAgo(minutesSince(String(r.created_at ?? ""))),
+          }))
+        );
+      } catch (err) {
+        if (silent) return;
+        setChatMsgs([
+          {
+            from: "system",
+            text: `Could not load messages: ${
+              err instanceof Error ? err.message : "database error"
+            }`,
+            at: "now",
+          },
+        ]);
+      }
+    },
+    [vendor]
+  );
+
+  const openChat = useCallback(
+    (order: OrderRow) => {
+      setChatOrder(order);
+      setChatMsgs([
+        { from: "system", text: "Loading messages…", at: "now" },
+      ]);
+      void loadChatMsgs(order);
+    },
+    [loadChatMsgs]
+  );
+
+  /** Send the vendor's message (from the chat input) to the `messages` table. */
   const sendChat = useCallback(() => {
     const text = chatInput.trim();
     if (!text || !chatOrder) return;
-    setChatMsgs((m) => [...m, { from: "me", text, at: "now" }]);
-    setChatInput("");
-    window.setTimeout(() => {
-      setChatMsgs((m) => [...m, { from: "customer", text: "Thank you! Waiting for delivery.", at: "now" }]);
-    }, 900);
-  }, [chatInput, chatOrder]);
+    if (!vendor) {
+      showToast("Store not loaded yet — message not sent.");
+      return;
+    }
+    const order = chatOrder;
+    void (async () => {
+      try {
+        const supabase = getDashboardSupabase();
+        const { data, error } = await supabase
+          .from("messages")
+          .insert({
+            order_id: order.id,
+            vendor_id: vendor.id,
+            sender_role: "vendor",
+            sender_name: vendor.store_name ?? vendor.full_name ?? "Store",
+            body: text,
+          })
+          .select("created_at")
+          .single();
+        if (error) throw error;
+        // Append only the saved row — never an unsaved optimistic message.
+        setChatMsgs((m) => [
+          ...m.filter((msg) => msg.text !== EMPTY_CHAT_TEXT),
+          {
+            from: "me",
+            text,
+            at: data ? timeAgo(minutesSince(String((data as { created_at?: string }).created_at ?? ""))) : "now",
+          },
+        ]);
+        setChatInput("");
+      } catch (err) {
+        showToast(
+          `Message not sent: ${err instanceof Error ? err.message : "database error"}`
+        );
+      }
+    })();
+  }, [chatInput, chatOrder, showToast, vendor]);
 
+  /** Quick replies are VENDOR-side message templates only — they send the
+   * vendor's text and never trigger any (fake) customer reply. */
   const sendQuickReply = useCallback(
     (text: string) => {
-      if (!chatOrder) return;
-      setChatMsgs((m) => [...m, { from: "me", text, at: "now" }]);
-      window.setTimeout(() => {
-        setChatMsgs((m) => [...m, { from: "customer", text: "Okay, thank you!", at: "now" }]);
-      }, 900);
+      if (!chatOrder || !text.trim()) return;
+      if (!vendor) {
+        showToast("Store not loaded yet — message not sent.");
+        return;
+      }
+      const order = chatOrder;
+      const body = text.trim();
+      void (async () => {
+        try {
+          const supabase = getDashboardSupabase();
+          const { error } = await supabase.from("messages").insert({
+            order_id: order.id,
+            vendor_id: vendor.id,
+            sender_role: "vendor",
+            sender_name: vendor.store_name ?? vendor.full_name ?? "Store",
+            body,
+          });
+          if (error) throw error;
+          setChatMsgs((m) => [
+            ...m.filter((msg) => msg.text !== EMPTY_CHAT_TEXT),
+            { from: "me", text: body, at: "now" },
+          ]);
+        } catch (err) {
+          showToast(
+            `Message not sent: ${err instanceof Error ? err.message : "database error"}`
+          );
+        }
+      })();
     },
-    [chatOrder]
+    [chatOrder, showToast, vendor]
   );
+
+  /* Chat polling: messages previously loaded only once when the chat
+   * opened, so a customer reply was invisible until the vendor
+   * reopened the drawer. While a chat is open, re-fetch its messages
+   * every 20 seconds (silent — a failed poll never wipes the messages
+   * already shown). The interval is cleared on close/unmount. */
+  useEffect(() => {
+    if (!chatOrder) return;
+    const id = window.setInterval(() => {
+      void loadChatMsgs(chatOrder, { silent: true });
+    }, 20000);
+    return () => window.clearInterval(id);
+  }, [chatOrder, loadChatMsgs]);
 
   const savePixelSettings = useCallback(
     async (e: React.FormEvent) => {
@@ -1577,6 +2290,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     storeSettings,
     lockedOrders,
     lowStockProducts,
+    outOfStockProducts,
     uncontactedLeads,
     totalStockUnits,
     tablesReady,
@@ -1629,9 +2343,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     adminBkash: ADMIN_BKASH_NUMBER,
     adminNagad: ADMIN_NAGAD_NUMBER,
     unlockOrder,
+    rejectLockedOrder,
     changeOrderStatus,
     shipOrder,
-    simulateNewOrder,
+    preferredCourier,
+    setPreferredCourier,
     printInvoice,
     saveProduct,
     toggleProductActive,
@@ -1646,6 +2362,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     toggleReseller,
     recoverLead,
     addCategory,
+    renameCategory,
     deleteCategory,
     updateProductStock,
     pixels: {
