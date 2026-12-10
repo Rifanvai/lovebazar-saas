@@ -725,6 +725,18 @@ export default function VendorDashboardPage() {
   const [coupons, setCoupons] = useState<CouponRow[]>(DEMO_COUPONS);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  /* ---------- In-dashboard store setup (no vendor row yet) ---------- */
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [setupUserId, setSetupUserId] = useState("");
+  const [setupToken, setSetupToken] = useState("");
+  const [setupEmail, setSetupEmail] = useState("");
+  const [setupFullName, setSetupFullName] = useState("");
+  const [setupName, setSetupName] = useState("");
+  const [setupSlug, setSetupSlug] = useState("");
+  const [setupPhone, setSetupPhone] = useState("");
+  const [setupBusy, setSetupBusy] = useState(false);
+  const [setupError, setSetupError] = useState<string | null>(null);
   const [notSignedIn, setNotSignedIn] = useState(false);
   const [demoMode, setDemoMode] = useState(true);
 
@@ -859,8 +871,31 @@ export default function VendorDashboardPage() {
         .select("*")
         .eq("id", user.id)
         .single();
-      if (vErr || !v) {
-        setLoadError("Could not load your vendor profile. Please complete your store setup first.");
+      if (!v) {
+        const code = (vErr as unknown as { code?: string } | null)?.code;
+        if (vErr && code !== "PGRST116") {
+          // A real read failure (network/permission) — not a missing store.
+          setLoadError("Could not load your vendor profile. Please try again.");
+          setLoading(false);
+          return;
+        }
+        // No vendor row for this account yet. The Account page shows the
+        // store name from auth metadata, so it LOOKS like the store
+        // exists — but the dashboard needs a real vendor row. Offer to
+        // create it right here instead of a dead-end error.
+        const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+        const metaName = typeof meta.store_name === "string" ? meta.store_name : "";
+        const metaPhone = typeof meta.phone === "string" ? meta.phone : "";
+        const metaFull = typeof meta.full_name === "string" ? meta.full_name : "";
+        const { data: sess } = await supabase.auth.getSession();
+        setSetupUserId(user.id);
+        setSetupToken(sess?.session?.access_token ?? "");
+        setSetupEmail(user.email ?? "");
+        setSetupFullName(metaFull);
+        setSetupName(metaName);
+        setSetupSlug(slugify(metaName));
+        setSetupPhone(metaPhone);
+        setSetupNeeded(true);
         setLoading(false);
         return;
       }
@@ -1741,6 +1776,37 @@ export default function VendorDashboardPage() {
     return list.slice(0, 6);
   }, [products, storeSettings.sortOrder]);
 
+  /* ---------- Create store from the dashboard ---------- */
+  const createStore = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSetupError(null);
+    setSetupBusy(true);
+    try {
+      const res = await fetch("/api/auth/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          userId: setupUserId,
+          accessToken: setupToken,
+          fullName: setupFullName.trim(),
+          phone: setupPhone.trim(),
+          email: setupEmail.trim(),
+          storeName: setupName.trim(),
+          storeSlug: setupSlug.trim().toLowerCase(),
+        }),
+      });
+      const json = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !json.ok) throw new Error(json.error ?? "Could not create your store.");
+      showToast("🎉 Your store is ready — welcome to your dashboard!");
+      setSetupNeeded(false);
+      await loadAll();
+    } catch (err) {
+      setSetupError(err instanceof Error ? err.message : "Could not create your store.");
+    } finally {
+      setSetupBusy(false);
+    }
+  };
+
   const goToTab = (tab: TabKey, ref?: React.RefObject<HTMLDivElement>) => {
     setActiveTab(tab);
     window.setTimeout(() => ref?.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
@@ -1770,6 +1836,58 @@ export default function VendorDashboardPage() {
           <Link href="/account" className="mt-5 inline-block rounded-full bg-[#F85606] px-6 py-2.5 text-[14px] font-bold text-white">
             Go to Account →
           </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (setupNeeded) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#F4F5F7] px-4 py-8">
+        <div className="w-full max-w-[440px] rounded-2xl bg-white p-6 shadow-sm" style={{ border: "1px solid #EAEAEA" }}>
+          <p className="text-center text-[22px]">🏪</p>
+          <p className="mt-2 text-center text-[18px] font-extrabold text-gray-900">Create Your Store</p>
+          <p className="mt-1.5 text-center text-[13px] leading-relaxed text-gray-500">
+            Your account is ready — finish your store setup to open your dashboard. You get{" "}
+            <b style={{ color: "#F85606" }}>25 free credits</b> (৳125 value) to unlock your first 25 orders.
+          </p>
+          <form onSubmit={createStore} className="mt-5 space-y-3">
+            <label className="block">
+              <span className="text-[12px] font-bold text-gray-600">Your Full Name *</span>
+              <input value={setupFullName} onChange={(e) => setSetupFullName(e.target.value)} placeholder="e.g. Md Rifan" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+            </label>
+            <label className="block">
+              <span className="text-[12px] font-bold text-gray-600">Store Name *</span>
+              <input
+                value={setupName}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setSetupSlug((s) => (s === slugify(setupName) ? slugify(next) : s));
+                  setSetupName(next);
+                }}
+                placeholder="e.g. Bismillah Mart"
+                className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] font-bold outline-none focus:border-[#F85606]"
+              />
+            </label>
+            <label className="block">
+              <span className="text-[12px] font-bold text-gray-600">Store Link (slug) *</span>
+              <input value={setupSlug} onChange={(e) => setSetupSlug(slugify(e.target.value))} placeholder="bismillah-mart" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+              <span className="mt-1 block text-[11px] text-gray-400">
+                Your store link: lovebazar-saas.vercel.app/{setupSlug || "your-store"}
+              </span>
+            </label>
+            <label className="block">
+              <span className="text-[12px] font-bold text-gray-600">Mobile Number *</span>
+              <input value={setupPhone} onChange={(e) => setSetupPhone(e.target.value)} placeholder="01XXXXXXXXX" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+            </label>
+            {setupError && <p className="text-[12px] font-bold text-red-600">{setupError}</p>}
+            <button type="submit" disabled={setupBusy} className="w-full rounded-full bg-[#F85606] py-3 text-[14px] font-bold text-white disabled:opacity-60">
+              {setupBusy ? "Creating your store…" : "🎉 Create My Store — Get 25 Free Credits"}
+            </button>
+          </form>
+          <p className="mt-3 text-center text-[11px] leading-relaxed text-gray-400">
+            Already have a store under a different login? Log out and log in with that account instead.
+          </p>
         </div>
       </div>
     );
