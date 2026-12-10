@@ -271,11 +271,37 @@ export type BannerSlide = {
   buttonLink: string;
 };
 
+/** One saved snapshot of a store's design (store_theme_versions,
+ * migration 0012). Restoring one goes to DRAFT, never straight to live. */
+export type StoreThemeVersion = {
+  id: string;
+  version_no: number;
+  label: string;
+  created_at: string;
+  settings: unknown;
+};
+
+/** Optional per-section configuration (Advanced Store Builder).
+ * Values are coerced on parse — never trust raw JSON types. */
+export type StoreSectionConfig = {
+  subheading?: string;
+  image?: string;
+  buttonText?: string;
+  buttonLink?: string;
+  background?: string;
+  align?: "left" | "center";
+  spacing?: "compact" | "normal" | "roomy";
+  customHtml?: string;
+  categoryId?: string;
+  limit?: number;
+};
+
 export type StoreSectionItem = {
   id: string;
   label: string;
   enabled: boolean;
   title: string;
+  config?: StoreSectionConfig;
 };
 
 export type StoreSettings = {
@@ -310,20 +336,76 @@ export type StoreSettings = {
   seoTitle: string;
   seoDescription: string;
   shareImage: string;
+  /** Mobile-only logo override (empty = reuse logoUrl). */
+  mobileLogoUrl: string;
+  /** Browser-tab favicon URL (empty = site default). */
+  faviconUrl: string;
+  /** Short brand description shown in the store header / about area. */
+  brandDescription: string;
+  secondaryColor: string;
+  backgroundColor: string;
+  textColor: string;
+  /** Heading font id (from FONT_OPTIONS). */
+  headingFont: string;
+  buttonStyle: "rounded" | "pill" | "square";
+  /** Corner radius in px (0–24, clamped on parse). */
+  borderRadius: number;
+  shadowStyle: "none" | "soft" | "strong";
+  /** Seller's own domain (empty = Love Bazar store link). DNS /
+   * connectivity is wired by a later phase — this only stores the text. */
+  customDomain: string;
+  /** Footer copyright line (empty = default "© <store> <year>"). */
+  footerCopyright: string;
 };
 
-export const THEME_PRESETS: Array<{
+/** One store-design theme preset. `primary`/`accent` are the colours
+ * the old customize page applies; the extra fields are the full design
+ * (secondary/background/text colours, fonts, button & card shape) that
+ * the Advanced Store Builder applies in one click. `swatch` is always
+ * [primary, accent, background] for the preset picker dots. */
+export type ThemePreset = {
   id: string;
   name: string;
   tagline: string;
+  category: string;
   primary: string;
   accent: string;
+  secondary: string;
+  background: string;
+  text: string;
+  fontFamily: string;
+  headingFont: string;
+  buttonStyle: "rounded" | "pill" | "square";
+  borderRadius: number;
+  shadowStyle: "none" | "soft" | "strong";
   swatch: string[];
-}> = [
-  { id: "daraz", name: "Daraz Orange", tagline: "Bold & trusted — the marketplace look", primary: "#F85606", accent: "#FF6A00", swatch: ["#F85606", "#FF6A00", "#FFF1E6"] },
-  { id: "emerald", name: "Emerald", tagline: "Fresh & calm — grocery, organic, health", primary: "#059669", accent: "#10B981", swatch: ["#059669", "#10B981", "#ECFDF5"] },
-  { id: "pink", name: "Royal Pink", tagline: "Soft & premium — fashion, beauty, ladies", primary: "#DB2777", accent: "#EC4899", swatch: ["#DB2777", "#EC4899", "#FDF2F8"] },
-  { id: "dark", name: "Dark Premium", tagline: "Luxury look — gadgets, watches, premium", primary: "#111827", accent: "#F59E0B", swatch: ["#111827", "#F59E0B", "#F3F4F6"] },
+};
+
+export const THEME_PRESETS: ThemePreset[] = [
+  { id: "daraz", name: "Daraz Orange", tagline: "Bold & trusted — the marketplace look", category: "General Ecommerce Store", primary: "#F85606", accent: "#FF6A00", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#F85606", "#FF6A00", "#FFFFFF"] },
+  { id: "emerald", name: "Emerald", tagline: "Fresh & calm — grocery, organic, health", category: "Grocery Store", primary: "#059669", accent: "#10B981", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#059669", "#10B981", "#FFFFFF"] },
+  { id: "pink", name: "Royal Pink", tagline: "Soft & premium — fashion, beauty, ladies", category: "Beauty & Cosmetics", primary: "#DB2777", accent: "#EC4899", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#DB2777", "#EC4899", "#FFFFFF"] },
+  { id: "dark", name: "Dark Premium", tagline: "Luxury look — gadgets, watches, premium", category: "Electronics Store", primary: "#111827", accent: "#F59E0B", secondary: "#111827", background: "#111827", text: "#F9FAFB", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#111827", "#F59E0B", "#111827"] },
+  { id: "fashion", name: "Blush Boutique", tagline: "Soft & stylish — fashion, clothing, ladies", category: "Fashion Store", primary: "#C2185B", accent: "#F06292", secondary: "#111827", background: "#FFF7F9", text: "#111827", fontFamily: "jakarta", headingFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "soft", swatch: ["#C2185B", "#F06292", "#FFF7F9"] },
+  { id: "electronics", name: "Volt Tech", tagline: "Sharp & modern — gadgets, electronics, tech", category: "Electronics Store", primary: "#1D4ED8", accent: "#38BDF8", secondary: "#111827", background: "#F8FAFC", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#1D4ED8", "#38BDF8", "#F8FAFC"] },
+  { id: "beauty", name: "Glow Studio", tagline: "Glow & glam — beauty, skincare, cosmetics", category: "Beauty & Cosmetics", primary: "#7C3AED", accent: "#F472B6", secondary: "#111827", background: "#FDF4FF", text: "#111827", fontFamily: "jakarta", headingFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "soft", swatch: ["#7C3AED", "#F472B6", "#FDF4FF"] },
+  { id: "grocery", name: "Fresh Mart", tagline: "Fresh & everyday — grocery, food, daily needs", category: "Grocery Store", primary: "#15803D", accent: "#FACC15", secondary: "#111827", background: "#F0FDF4", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#15803D", "#FACC15", "#F0FDF4"] },
+  { id: "furniture", name: "Timber Home", tagline: "Warm & homely — furniture, home decor", category: "Furniture Store", primary: "#92400E", accent: "#D97706", secondary: "#111827", background: "#FFFBEB", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 8, shadowStyle: "soft", swatch: ["#92400E", "#D97706", "#FFFBEB"] },
+  { id: "jewellery", name: "Golden Luxe", tagline: "Rich & elegant — jewellery, gold, premium", category: "Jewellery Store", primary: "#111827", accent: "#D4AF37", secondary: "#111827", background: "#FFFBF0", text: "#111827", fontFamily: "jakarta", headingFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "strong", swatch: ["#111827", "#D4AF37", "#FFFBF0"] },
+  { id: "general", name: "Sky Store", tagline: "Clean & friendly — general store, everything", category: "General Ecommerce Store", primary: "#0284C7", accent: "#38BDF8", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#0284C7", "#38BDF8", "#FFFFFF"] },
+  { id: "minimal", name: "Mono Minimal", tagline: "Quiet luxury — premium minimal, clean lines", category: "Premium Minimal Store", primary: "#111827", accent: "#6B7280", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "jakarta", headingFont: "jakarta", buttonStyle: "square", borderRadius: 8, shadowStyle: "none", swatch: ["#111827", "#6B7280", "#FFFFFF"] },
+];
+
+/** Theme categories, in picker order. */
+export const THEME_CATEGORIES: string[] = [
+  "Fashion Store",
+  "Electronics Store",
+  "Beauty & Cosmetics",
+  "Grocery Store",
+  "Furniture Store",
+  "Jewellery Store",
+  "General Ecommerce Store",
+  "Premium Minimal Store",
 ];
 
 export const FONT_OPTIONS: Array<{ id: string; name: string; stack: string }> = [
@@ -332,15 +414,49 @@ export const FONT_OPTIONS: Array<{ id: string; name: string; stack: string }> = 
   { id: "hind", name: "Hind Siliguri (Bengali-friendly)", stack: "'Hind Siliguri', 'Noto Sans Bengali', system-ui, sans-serif" },
 ];
 
-export const DEFAULT_SECTIONS: StoreSectionItem[] = [
-  { id: "featured", label: "Featured Products", enabled: true, title: "Featured Products" },
-  { id: "best", label: "Best Sellers", enabled: true, title: "Best Sellers" },
-  { id: "new", label: "New Arrivals", enabled: true, title: "New Arrivals" },
-  { id: "deals", label: "Flash Deals", enabled: true, title: "Flash Deals — Today Only" },
-  { id: "video", label: "Store Video", enabled: false, title: "Watch Our Store" },
-  { id: "story", label: "Brand Story", enabled: true, title: "Our Story" },
-  { id: "reviews", label: "Customer Reviews", enabled: true, title: "What Customers Say" },
+/**
+ * Storefront section registry (Advanced Store Builder). The 7 original
+ * sections keep their current defaults (enabled/order) so existing
+ * stores look unchanged; the 10 new sections all default to DISABLED
+ * for the same reason. DEFAULT_SECTIONS is built from this registry —
+ * existing 7 first in current order, then the 10 new ones.
+ */
+export type SectionDefinition = {
+  id: string;
+  label: string;
+  kind: "products" | "content" | "custom";
+  defaultTitle: string;
+  defaultEnabled: boolean;
+  description: string;
+  productSource?: "featured" | "best" | "new" | "deals" | "trending";
+};
+
+export const SECTION_DEFINITIONS: SectionDefinition[] = [
+  { id: "featured", label: "Featured Products", kind: "products", defaultTitle: "Featured Products", defaultEnabled: true, description: "Hand-picked products you marked as featured.", productSource: "featured" },
+  { id: "best", label: "Best Sellers", kind: "products", defaultTitle: "Best Sellers", defaultEnabled: true, description: "Your best-selling products, most sold first.", productSource: "best" },
+  { id: "new", label: "New Arrivals", kind: "products", defaultTitle: "New Arrivals", defaultEnabled: true, description: "Your newest products, latest first.", productSource: "new" },
+  { id: "deals", label: "Flash Deals", kind: "products", defaultTitle: "Flash Deals — Today Only", defaultEnabled: true, description: "Discounted products, for a limited time.", productSource: "deals" },
+  { id: "video", label: "Store Video", kind: "content", defaultTitle: "Watch Our Store", defaultEnabled: false, description: "Your store video, played on the storefront." },
+  { id: "story", label: "Brand Story", kind: "content", defaultTitle: "Our Story", defaultEnabled: true, description: "Your brand story — who you are and why customers trust you." },
+  { id: "reviews", label: "Customer Reviews", kind: "content", defaultTitle: "What Customers Say", defaultEnabled: true, description: "Reviews from your real customers." },
+  { id: "categories", label: "Featured Categories", kind: "products", defaultTitle: "Featured Categories", defaultEnabled: false, description: "Category chips so customers can jump to a category." },
+  { id: "trending", label: "Trending Products", kind: "products", defaultTitle: "Trending Products", defaultEnabled: false, description: "Products getting the most attention right now.", productSource: "trending" },
+  { id: "collections", label: "Product Collections", kind: "products", defaultTitle: "Product Collections", defaultEnabled: false, description: "Curated collections of your products.", productSource: "featured" },
+  { id: "promo-grid", label: "Promotional Grid", kind: "content", defaultTitle: "Promotional Grid", defaultEnabled: false, description: "A grid of promo tiles — offers, bundles and highlights." },
+  { id: "image-banner", label: "Image Banner", kind: "content", defaultTitle: "Image Banner", defaultEnabled: false, description: "A full-width image banner with a heading and button." },
+  { id: "promo-banner", label: "Promotional Banner", kind: "content", defaultTitle: "Promotional Banner", defaultEnabled: false, description: "A bold sale / offer banner with a call-to-action button." },
+  { id: "newsletter", label: "Newsletter", kind: "content", defaultTitle: "Newsletter", defaultEnabled: false, description: "Let customers join your newsletter for offers and updates." },
+  { id: "image-text", label: "Image with Text", kind: "content", defaultTitle: "Image with Text", defaultEnabled: false, description: "An image beside your own text — brand, offer or story." },
+  { id: "custom-html", label: "Custom HTML Section", kind: "custom", defaultTitle: "Custom HTML Section", defaultEnabled: false, description: "Your own HTML block, for anything the built-in sections cannot do." },
+  { id: "testimonials", label: "Customer Testimonials", kind: "content", defaultTitle: "Customer Testimonials", defaultEnabled: false, description: "Customer words and photos that build trust." },
 ];
+
+export const DEFAULT_SECTIONS: StoreSectionItem[] = SECTION_DEFINITIONS.map((d) => ({
+  id: d.id,
+  label: d.label,
+  enabled: d.defaultEnabled,
+  title: d.defaultTitle,
+}));
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   logoUrl: "",
@@ -375,14 +491,97 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   seoTitle: "",
   seoDescription: "",
   shareImage: "",
+  mobileLogoUrl: "",
+  faviconUrl: "",
+  brandDescription: "",
+  secondaryColor: "#111827",
+  backgroundColor: "#FFFFFF",
+  textColor: "#111827",
+  headingFont: "default",
+  buttonStyle: "rounded",
+  borderRadius: 12,
+  shadowStyle: "soft",
+  customDomain: "",
+  footerCopyright: "",
 };
+
+/** Coerce one saved section config: strings stay strings (numbers are
+ * stringified, anything else becomes ""), limit is clamped 1–12,
+ * align/spacing keep only their allowed values (invalid → default).
+ * Returns undefined when the raw value holds nothing usable, so the
+ * section simply has no config key. Never throws. */
+function parseSectionConfig(raw: unknown): StoreSectionConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const cfg: StoreSectionConfig = {};
+  const strKeys = [
+    "subheading",
+    "image",
+    "buttonText",
+    "buttonLink",
+    "background",
+    "customHtml",
+    "categoryId",
+  ] as const;
+  for (const k of strKeys) {
+    if (r[k] !== undefined && r[k] !== null) cfg[k] = String(r[k]);
+  }
+  if (r.align === "left" || r.align === "center") cfg.align = r.align;
+  else if (r.align !== undefined && r.align !== null) cfg.align = "left";
+  if (r.spacing === "compact" || r.spacing === "normal" || r.spacing === "roomy") cfg.spacing = r.spacing;
+  else if (r.spacing !== undefined && r.spacing !== null) cfg.spacing = "normal";
+  if (r.limit !== undefined && r.limit !== null) {
+    const n = Number(r.limit);
+    if (Number.isFinite(n)) cfg.limit = Math.min(12, Math.max(1, Math.round(n)));
+  }
+  return Object.keys(cfg).length > 0 ? cfg : undefined;
+}
+
+function clampBorderRadius(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 12;
+  return Math.min(24, Math.max(0, Math.round(n)));
+}
+
+function validFontId(value: unknown): string {
+  return typeof value === "string" && FONT_OPTIONS.some((f) => f.id === value)
+    ? value
+    : "default";
+}
 
 /** Merge saved JSON over the defaults so old or missing keys never break the UI. */
 export function parseStoreSettings(raw: unknown): StoreSettings {
   const base = JSON.parse(JSON.stringify(DEFAULT_STORE_SETTINGS)) as StoreSettings;
   if (!raw || typeof raw !== "object") return base;
-  const r = raw as Partial<StoreSettings>;
+  const r = raw as Partial<StoreSettings> & Record<string, unknown>;
   const merged: StoreSettings = { ...base, ...r };
+  // New brand fields: coerce to strings (never trust raw JSON types),
+  // then validate the shaped values.
+  const newStrKeys = [
+    "mobileLogoUrl",
+    "faviconUrl",
+    "brandDescription",
+    "secondaryColor",
+    "backgroundColor",
+    "textColor",
+    "customDomain",
+    "footerCopyright",
+  ] as const;
+  for (const k of newStrKeys) {
+    const v = (r as Record<string, unknown>)[k];
+    merged[k] = v === undefined || v === null ? base[k] : String(v);
+  }
+  merged.borderRadius = clampBorderRadius(r.borderRadius);
+  merged.buttonStyle =
+    r.buttonStyle === "rounded" || r.buttonStyle === "pill" || r.buttonStyle === "square"
+      ? r.buttonStyle
+      : "rounded";
+  merged.shadowStyle =
+    r.shadowStyle === "none" || r.shadowStyle === "soft" || r.shadowStyle === "strong"
+      ? r.shadowStyle
+      : "soft";
+  merged.headingFont = validFontId(r.headingFont);
+  merged.fontFamily = validFontId(r.fontFamily);
   // An explicitly saved empty banners array stays empty (the vendor
   // deleted every banner) instead of silently restoring the default.
   if (Array.isArray(r.banners)) {
@@ -395,28 +594,310 @@ export function parseStoreSettings(raw: unknown): StoreSettings {
     }));
   }
   if (Array.isArray(r.sections) && r.sections.length > 0) {
-    // Preserve the vendor's SAVED section order: saved sections first,
-    // in the order they were saved, then any default sections missing
-    // from the saved array appended in default order. (Previously this
-    // rebuilt sections in DEFAULT_SECTIONS order and silently dropped
+    // Preserve EVERY saved section (not just registry ids): saved
+    // sections first, in the order they were saved, deduplicated by
+    // id, then any registry sections missing from the saved array
+    // appended in registry order. (Previously this rebuilt sections
+    // in DEFAULT_SECTIONS order and silently dropped unknown ids and
     // the saved order.)
     const ordered: StoreSectionItem[] = [];
     for (const saved of r.sections) {
-      const d = DEFAULT_SECTIONS.find((x) => x.id === (saved as StoreSectionItem | null)?.id);
-      if (!d) continue;
-      if (ordered.some((o) => o.id === d.id)) continue;
-      ordered.push({
-        id: d.id,
-        label: d.label,
-        enabled: (saved as StoreSectionItem).enabled !== false,
-        title: String((saved as StoreSectionItem).title ?? d.title),
-      });
+      if (!saved || typeof saved !== "object") continue;
+      const s = saved as Partial<StoreSectionItem> & Record<string, unknown>;
+      const id = typeof s.id === "string" ? s.id.trim() : String(s.id ?? "").trim();
+      if (!id) continue;
+      if (ordered.some((o) => o.id === id)) continue;
+      const reg = SECTION_DEFINITIONS.find((d) => d.id === id);
+      const label =
+        typeof s.label === "string" && s.label.trim() !== ""
+          ? s.label
+          : reg?.label ?? id;
+      const title =
+        typeof s.title === "string" && s.title.trim() !== ""
+          ? s.title
+          : reg?.defaultTitle ?? label;
+      const item: StoreSectionItem = {
+        id,
+        label,
+        enabled: s.enabled !== false,
+        title,
+      };
+      const config = parseSectionConfig(s.config);
+      if (config) item.config = config;
+      ordered.push(item);
     }
-    for (const d of DEFAULT_SECTIONS) {
-      if (!ordered.some((o) => o.id === d.id)) ordered.push({ ...d });
+    for (const d of SECTION_DEFINITIONS) {
+      if (!ordered.some((o) => o.id === d.id)) {
+        ordered.push({ id: d.id, label: d.label, enabled: d.defaultEnabled, title: d.defaultTitle });
+      }
     }
     merged.sections = ordered;
   }
   if (merged.gridCols !== 2 && merged.gridCols !== 3) merged.gridCols = 2;
   return merged;
 }
+
+/* ------------------------------------------------------------------ */
+/* Product Landing Page Builder (Module 2 — Types)                     */
+/*                                                                     */
+/* Additive only: nothing above this block is touched, and no          */
+/* existing export changes behaviour. The landing-page builder         */
+/* customises the existing /{store_slug}/{product_slug} page — it      */
+/* never replaces it and never changes a product's data.               */
+/* ------------------------------------------------------------------ */
+
+/** One landing-page template preset. The design fields mirror the
+ * store theme fields (primaryColor/accentColor/backgroundColor/
+ * textColor/headingFont/buttonStyle/borderRadius/shadowStyle) so the
+ * public renderer can apply a template the same way the storefront
+ * applies a theme. `bodyFont` is the body-text font id (same ids as
+ * FONT_OPTIONS: "default" | "jakarta" | "hind"). */
+export type LpTemplate = {
+  id: string;
+  name: string;
+  tagline: string;
+  category: string;
+  description: string;
+  primaryColor: string;
+  accentColor: string;
+  backgroundColor: string;
+  textColor: string;
+  headingFont: string;
+  bodyFont: string;
+  buttonStyle: "rounded" | "pill" | "square";
+  borderRadius: number;
+  shadowStyle: "none" | "soft" | "strong";
+};
+
+export const LP_TEMPLATES: LpTemplate[] = [
+  { id: "premium-sales", name: "Premium Sales", tagline: "Bold & persuasive — built to sell", category: "Premium Sales", description: "A bold, high-energy sales page in the Love Bazar brand orange, with a strong hero and a clear Order Now call to action.", primaryColor: "#F85606", accentColor: "#FF6A00", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },
+  { id: "minimal", name: "Minimal", tagline: "Quiet & clean — the product speaks for itself", category: "Minimal", description: "A near-monochrome, distraction-free page with generous white space — the product photo does the selling.", primaryColor: "#111827", accentColor: "#6B7280", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "square", borderRadius: 8, shadowStyle: "none" },
+  { id: "fashion", name: "Fashion Product", tagline: "Warm & stylish — clothing, shoes, accessories", category: "Fashion Product", description: "A warm rose-and-cream page for fashion products, with soft pill buttons and an elegant feel.", primaryColor: "#C2185B", accentColor: "#F06292", backgroundColor: "#FFF7F9", textColor: "#2B1A20", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "soft" },
+  { id: "electronics", name: "Electronics Product", tagline: "Sharp & modern — gadgets, phones, tech", category: "Electronics Product", description: "A dark-navy and electric-blue page for electronics, with a sharp, technical feel.", primaryColor: "#0A1B3D", accentColor: "#2563EB", backgroundColor: "#F8FAFC", textColor: "#0F172A", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },
+  { id: "beauty", name: "Beauty Product", tagline: "Soft & glowing — skincare, cosmetics, care", category: "Beauty Product", description: "A soft pink page for beauty products, with gentle pill buttons and a fresh, glowing feel.", primaryColor: "#DB2777", accentColor: "#F472B6", backgroundColor: "#FDF2F8", textColor: "#111827", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "soft" },
+  { id: "furniture", name: "Furniture Product", tagline: "Warm & homely — furniture, home decor", category: "Furniture Product", description: "A warm wood-brown and cream page for furniture and home decor, with a calm, homely feel.", primaryColor: "#92400E", accentColor: "#D97706", backgroundColor: "#FFFBEB", textColor: "#292524", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 8, shadowStyle: "soft" },
+  { id: "jewellery", name: "Jewellery Product", tagline: "Rich & elegant — gold, jewellery, premium", category: "Jewellery Product", description: "A gold-on-black luxury page for jewellery and premium products, with strong shadows and pill buttons.", primaryColor: "#111827", accentColor: "#D4AF37", backgroundColor: "#FFFBF0", textColor: "#111827", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "strong" },
+  { id: "high-converting", name: "High-Converting Product", tagline: "Maximum contrast — every section pushes the order", category: "High-Converting Product", description: "A high-contrast green-and-white page tuned for conversion, with bold buttons and trust signals at every step.", primaryColor: "#15803D", accentColor: "#16A34A", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },
+];
+
+export type LpTemplateId = (typeof LP_TEMPLATES)[number]["id"];
+
+/** Look up a template by id. Unknown ids fall back to the
+ * 'premium-sales' preset — never throws, never returns undefined. */
+export function getLpTemplate(id: string): LpTemplate {
+  return LP_TEMPLATES.find((t) => t.id === id) ?? LP_TEMPLATES[0];
+}
+
+/**
+ * Landing-page section registry (prompt Part 5). 19 sections.
+ * Default-enabled sections make a fresh auto-generated page look
+ * complete without the seller configuring anything; the 5
+ * default-disabled sections (video, comparison, discount-banner,
+ * promotional, faq) are opt-in because they need extra content from
+ * the seller. LP_DEFAULT_SECTIONS is built from this registry.
+ */
+export type LpSectionDefinition = {
+  id: string;
+  label: string;
+  kind: "product" | "content" | "custom";
+  defaultTitle: string;
+  defaultEnabled: boolean;
+  description: string;
+};
+
+export const LP_SECTION_DEFINITIONS: LpSectionDefinition[] = [
+  { id: "hero", label: "Hero Section", kind: "content", defaultTitle: "Hero Section", defaultEnabled: true, description: "The top of the page — product headline, key promise and Order Now button." },
+  { id: "gallery", label: "Product Gallery", kind: "product", defaultTitle: "Product Gallery", defaultEnabled: true, description: "The product photos, shown large so customers can see every detail." },
+  { id: "introduction", label: "Product Introduction", kind: "content", defaultTitle: "Product Introduction", defaultEnabled: true, description: "A short introduction to the product — what it is and who it is for." },
+  { id: "features", label: "Key Features", kind: "content", defaultTitle: "Key Features", defaultEnabled: true, description: "The product's main features, as a clear list." },
+  { id: "benefits", label: "Benefits", kind: "content", defaultTitle: "Benefits", defaultEnabled: true, description: "What the customer gains — the reasons to buy, not just the specs." },
+  { id: "specifications", label: "Specifications", kind: "product", defaultTitle: "Specifications", defaultEnabled: true, description: "The product's specification rows, taken from the product itself." },
+  { id: "video", label: "Product Video", kind: "content", defaultTitle: "Product Video", defaultEnabled: false, description: "The product video, played on the page. Needs a video uploaded on the product." },
+  { id: "comparison", label: "Comparison Table", kind: "content", defaultTitle: "Comparison Table", defaultEnabled: false, description: "A side-by-side comparison with other products. Needs the seller's comparison rows." },
+  { id: "pricing", label: "Pricing & Offer", kind: "product", defaultTitle: "Pricing & Offer", defaultEnabled: true, description: "The price, offer price and any discount, taken from the product itself." },
+  { id: "discount-banner", label: "Discount Banner", kind: "content", defaultTitle: "Discount Banner", defaultEnabled: false, description: "A bold discount / limited-offer banner. Needs the seller's offer text." },
+  { id: "promotional", label: "Promotional Offer", kind: "content", defaultTitle: "Promotional Offer", defaultEnabled: false, description: "A promotional offer block — bundle, gift or special deal. Needs the seller's offer text." },
+  { id: "reviews", label: "Customer Reviews", kind: "content", defaultTitle: "Customer Reviews", defaultEnabled: true, description: "Reviews from real customers of this product." },
+  { id: "faq", label: "Frequently Asked Questions", kind: "content", defaultTitle: "Frequently Asked Questions", defaultEnabled: false, description: "Answers to common questions. Needs the seller's questions and answers." },
+  { id: "shipping", label: "Shipping Information", kind: "content", defaultTitle: "Shipping Information", defaultEnabled: true, description: "Delivery charges and delivery info, taken from the product itself." },
+  { id: "return-policy", label: "Return Policy", kind: "content", defaultTitle: "Return Policy", defaultEnabled: true, description: "The return policy for this product." },
+  { id: "trust-badges", label: "Trust Badges", kind: "content", defaultTitle: "Trust Badges", defaultEnabled: true, description: "Trust signals — cash on delivery, genuine product, fast delivery." },
+  { id: "cta", label: "Call to Action", kind: "content", defaultTitle: "Call to Action", defaultEnabled: true, description: "A final Order Now call to action before the customer leaves the page." },
+  { id: "related", label: "Related Products", kind: "product", defaultTitle: "Related Products", defaultEnabled: true, description: "Other products from the same store the customer may also like." },
+  { id: "footer", label: "Footer", kind: "custom", defaultTitle: "Footer", defaultEnabled: true, description: "The page footer — store name, contact and copyright." },
+];
+
+/** Optional per-section configuration for a landing-page section.
+ * Mirrors StoreSectionConfig, plus heading/body for marketing copy
+ * (the store sections have no free-form copy fields of their own).
+ * Values are coerced on parse — never trust raw JSON types. */
+export type LpSectionConfig = {
+  subheading?: string;
+  image?: string;
+  buttonText?: string;
+  buttonLink?: string;
+  background?: string;
+  align?: "left" | "center";
+  spacing?: "compact" | "normal" | "roomy";
+  customHtml?: string;
+  heading?: string;
+  body?: string;
+  limit?: number;
+};
+
+export type LpSectionItem = {
+  id: string;
+  kind: string;
+  title: string;
+  enabled: boolean;
+  config?: LpSectionConfig;
+};
+
+/** One row of product_landing_pages (migration 0013). sections_draft
+ * is the design being edited; sections_published is what the public
+ * product page renders. Draft never goes live by itself. */
+export type LpPage = {
+  id: string;
+  vendor_id: string;
+  product_id: string;
+  slug: string;
+  template: string;
+  status: "draft" | "published";
+  is_primary: boolean;
+  sections_draft: LpSectionItem[];
+  sections_published: LpSectionItem[];
+  seo_title: string | null;
+  seo_description: string | null;
+  og_image: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+/** One saved snapshot of a landing page's design
+ * (landing_page_versions, migration 0013). Restoring one goes to
+ * DRAFT, never straight to live — same rule as store_theme_versions. */
+export type LpVersion = {
+  id: string;
+  landing_page_id: string;
+  vendor_id: string;
+  version_no: number;
+  sections: LpSectionItem[];
+  label: string;
+  created_at: string;
+};
+
+export const LP_DEFAULT_SECTIONS: LpSectionItem[] = LP_SECTION_DEFINITIONS.map((d) => ({
+  id: d.id,
+  kind: d.kind,
+  title: d.defaultTitle,
+  enabled: d.defaultEnabled,
+  config: {},
+}));
+
+/** Fresh copies of LP_DEFAULT_SECTIONS, so callers can edit the
+ * returned array without mutating the shared default. */
+function freshLpDefaultSections(): LpSectionItem[] {
+  return LP_DEFAULT_SECTIONS.map((s) => ({ ...s, config: { ...s.config } }));
+}
+
+/** Coerce one saved landing-page section config, in the style of
+ * parseSectionConfig: strings stay strings (numbers are stringified,
+ * anything else becomes ""), limit is clamped 1–12, align/spacing
+ * keep only their allowed values (invalid → default). Returns
+ * undefined when the raw value holds nothing usable, so the section
+ * simply has no config key. Never throws. */
+function parseLpSectionConfig(raw: unknown): LpSectionConfig | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const cfg: LpSectionConfig = {};
+  const strKeys = [
+    "subheading",
+    "image",
+    "buttonText",
+    "buttonLink",
+    "background",
+    "customHtml",
+    "heading",
+    "body",
+  ] as const;
+  for (const k of strKeys) {
+    if (r[k] !== undefined && r[k] !== null) cfg[k] = String(r[k]);
+  }
+  if (r.align === "left" || r.align === "center") cfg.align = r.align;
+  else if (r.align !== undefined && r.align !== null) cfg.align = "left";
+  if (r.spacing === "compact" || r.spacing === "normal" || r.spacing === "roomy") cfg.spacing = r.spacing;
+  else if (r.spacing !== undefined && r.spacing !== null) cfg.spacing = "normal";
+  if (r.limit !== undefined && r.limit !== null) {
+    const n = Number(r.limit);
+    if (Number.isFinite(n)) cfg.limit = Math.min(12, Math.max(1, Math.round(n)));
+  }
+  return Object.keys(cfg).length > 0 ? cfg : undefined;
+}
+
+/** Tolerant landing-page sections parser, in the style of
+ * parseStoreSettings: non-array input returns the defaults; saved
+ * sections keep their order and unknown ids are preserved; any
+ * registry section missing from the saved array is appended
+ * (enabled=false, so a newly added section never appears live by
+ * surprise); ids are deduplicated. Never throws. */
+export function parseLpSections(value: unknown): LpSectionItem[] {
+  try {
+    if (!Array.isArray(value)) return freshLpDefaultSections();
+    const ordered: LpSectionItem[] = [];
+    for (const saved of value) {
+      if (!saved || typeof saved !== "object") continue;
+      const s = saved as Partial<LpSectionItem> & Record<string, unknown>;
+      const id = typeof s.id === "string" ? s.id.trim() : String(s.id ?? "").trim();
+      if (!id) continue;
+      if (ordered.some((o) => o.id === id)) continue;
+      const reg = LP_SECTION_DEFINITIONS.find((d) => d.id === id);
+      const title =
+        typeof s.title === "string" && s.title.trim() !== ""
+          ? s.title
+          : reg?.defaultTitle ?? id;
+      const item: LpSectionItem = {
+        id,
+        kind: typeof s.kind === "string" && s.kind.trim() !== "" ? s.kind : reg?.kind ?? "content",
+        title,
+        enabled: s.enabled !== false,
+      };
+      const config = parseLpSectionConfig(s.config);
+      if (config) item.config = config;
+      ordered.push(item);
+    }
+    for (const d of LP_SECTION_DEFINITIONS) {
+      if (!ordered.some((o) => o.id === d.id)) {
+        ordered.push({ id: d.id, kind: d.kind, title: d.defaultTitle, enabled: false, config: {} });
+      }
+    }
+    return ordered;
+  } catch {
+    return freshLpDefaultSections();
+  }
+}
+
+/** Default section set for a template. In this build every template
+ * starts from the same section set — template differences live in
+ * the design fields (colours, fonts, radius), not in which sections
+ * a page has. A template never changes saved custom sections. */
+export function defaultLpSectionsForTemplate(_templateId: string): LpSectionItem[] {
+  return freshLpDefaultSections();
+}
+
+/** "Landing Page Settings" section of the Add Product form
+ * (Module 3): whether the product gets a landing page at all, which
+ * template it starts from, whether it is auto-generated on save,
+ * and whether it is published right after creation. */
+export type LpFormSettings = {
+  enabled: boolean;
+  template: string;
+  autoGenerate: boolean;
+  publishAfterCreate: boolean;
+};
+
+export const DEFAULT_LP_FORM_SETTINGS: LpFormSettings = {
+  enabled: false,
+  template: "premium-sales",
+  autoGenerate: true,
+  publishAfterCreate: false,
+};

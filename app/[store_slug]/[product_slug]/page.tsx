@@ -18,7 +18,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
-import { LOW_STOCK_AT, RETURN_POLICY_DAYS } from "../../dashboard/_lib/types";
+import LpSections from "@/lib/lp-sections";
+import {
+  LOW_STOCK_AT,
+  RETURN_POLICY_DAYS,
+  getLpTemplate,
+  parseLpSections,
+  type LpPage,
+  type ProductRow,
+} from "../../dashboard/_lib/types";
 
 /* ------------------------------------------------------------------ */
 /* Supabase browser client (public anon key). RLS (Part 1) allows      */
@@ -93,6 +101,49 @@ type DeliveryZone = "inside_dhaka" | "outside_dhaka";
 const PHONE_RE = /^01[3-9]\d{8}$/;
 const BRAND = "#F85606";
 const STOCK_BAR_MAX = 50;
+
+/** Explicit product columns (never buying_cost) — shared by the main
+ * product load and the related-products load below. */
+const PRODUCT_COLUMNS =
+  "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active";
+
+/** Adapt the page's Product row to the shared landing-page renderer
+ * (ProductRow). buying_cost is never fetched, so it is 0 here — the
+ * renderer never reads it. Nulls become the renderer's empty
+ * values ("" / []). */
+function toLpProductRow(p: Product): ProductRow {
+  return {
+    id: p.id,
+    title: p.title,
+    slug: p.slug,
+    sku: p.sku ?? "",
+    specifications: p.specifications ?? [],
+    warranty: p.warranty ?? "",
+    regular_price: p.regular_price,
+    offer_price: p.offer_price,
+    buying_cost: 0,
+    stock_quantity: p.stock_quantity,
+    images: p.images ?? [],
+    video_url: p.video_url,
+    description: p.description ?? "",
+    bullet_benefits: p.bullet_benefits ?? [],
+    review_images: p.review_images ?? [],
+    delivery_inside_dhaka: p.delivery_inside_dhaka,
+    delivery_outside_dhaka: p.delivery_outside_dhaka,
+    free_delivery_above: p.free_delivery_above,
+    open_box_check: false,
+    pinned: false,
+    allow_resellers: false,
+    wholesale_price: null,
+    variants: (p.variants ?? []).map((v) => ({
+      size: v.size,
+      color: v.color,
+      stock: v.stock,
+    })),
+    is_active: p.is_active,
+    sold_count: 0,
+  };
+}
 
 /* ------------------------------------------------------------------ */
 /* Small helpers                                                       */
@@ -265,6 +316,14 @@ export default function ProductLandingPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
 
+  /* ---- Published landing page (Module 6) ---- */
+  /* The published primary landing-page row for this product, or null
+   * when there is none (or the query failed, e.g. migration 0013
+   * not run yet). Null means: render exactly as today. */
+  const [lp, setLp] = useState<LpPage | null>(null);
+  const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
+  const lpMode = lp !== null;
+
   const [selectedImage, setSelectedImage] = useState(0);
   const [qty, setQty] = useState(1);
   const [size, setSize] = useState("");
@@ -350,9 +409,12 @@ export default function ProductLandingPage() {
 
   /* ---- Load vendor + product ---- */
   useEffect(() => {
-    // A different product must not inherit the previous one's variant.
+    // A different product must not inherit the previous one's variant
+    // or landing page.
     setSize("");
     setColor("");
+    setLp(null);
+    setRelatedProducts([]);
     if (!storeSlug || !productSlug) {
       setLoadError("Invalid store or product link.");
       setLoading(false);
@@ -380,9 +442,7 @@ export default function ProductLandingPage() {
         const vendorRow = v as Vendor;
         const { data: p, error: pErr } = await sb
           .from("products")
-          .select(
-            "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active"
-          )
+          .select(PRODUCT_COLUMNS)
           .eq("vendor_id", vendorRow.id)
           .eq("slug", productSlug)
           .eq("is_active", true)
@@ -394,9 +454,48 @@ export default function ProductLandingPage() {
           }
           return;
         }
+        /* ---- Published landing page (Module 6) ---- */
+        /* After the product loads successfully: fetch its published
+         * primary landing-page row, then related products for the
+         * landing page. ANY failure here (table missing because
+         * migration 0013 has not run yet, RLS, network) means "no
+         * landing page" — the page renders exactly as today, never
+         * an error, never a crash. */
+        let lpRow: LpPage | null = null;
+        let relatedRows: Product[] = [];
+        try {
+          const { data: lpData, error: lpErr } = await sb
+            .from("product_landing_pages")
+            .select("*")
+            .eq("product_id", (p as Product).id)
+            .eq("status", "published")
+            .eq("is_primary", true)
+            .maybeSingle();
+          if (!lpErr && lpData) lpRow = lpData as LpPage;
+        } catch {
+          /* No landing page — render as today. */
+        }
+        if (lpRow) {
+          try {
+            const { data: relData, error: relErr } = await sb
+              .from("products")
+              .select(PRODUCT_COLUMNS)
+              .eq("vendor_id", vendorRow.id)
+              .eq("is_active", true)
+              .neq("id", (p as Product).id)
+              .order("created_at", { ascending: false })
+              .limit(8);
+            if (!relErr && relData) relatedRows = relData as Product[];
+          } catch {
+            /* Related products are optional — the landing page
+             * renders without them. */
+          }
+        }
         if (!cancelled) {
           setVendor(vendorRow);
           setProduct(p as Product);
+          setLp(lpRow);
+          setRelatedProducts(relatedRows);
           // Real variants only: auto-select the first in-stock size/color
           // pair so the variant is recorded with the order. A single
           // { size: "Standard", color: "Black" } variant means the vendor
@@ -462,6 +561,73 @@ export default function ProductLandingPage() {
       /* sessionStorage unavailable — skip tracking silently. */
     }
   }, [vendor, product]);
+
+  /* ---- Landing-page analytics beacon (Module 6, LP mode only) ----
+   * Fire-and-forget inserts into landing_page_events via the anon
+   * client. Never blocks the purchase; every failure is silent.
+   * No PII: visitor_id is a random UUID stored in localStorage. */
+  function getLpVisitorId(): string {
+    try {
+      const existing = window.localStorage.getItem("lb-lp-visitor");
+      if (existing) return existing;
+      let id = "";
+      if (
+        typeof crypto !== "undefined" &&
+        typeof (crypto as { randomUUID?: unknown }).randomUUID === "function"
+      ) {
+        id = (crypto as { randomUUID: () => string }).randomUUID();
+      } else {
+        id = `lb-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}-${Math.random().toString(36).slice(2, 10)}`;
+      }
+      window.localStorage.setItem("lb-lp-visitor", id);
+      return id;
+    } catch {
+      return "";
+    }
+  }
+
+  function sendLpEvent(
+    event: "page_view" | "cta_click" | "checkout_initiated"
+  ) {
+    if (!lp) return;
+    try {
+      const sb = getSupabase();
+      void sb
+        .from("landing_page_events")
+        /* The anon client is untyped (no generated Database types), so
+           the payload is cast — the table and its event CHECK
+           constraint are enforced server-side by migration 0013. */
+        .insert({
+          landing_page_id: lp.id,
+          vendor_id: lp.vendor_id,
+          product_id: lp.product_id,
+          event,
+          visitor_id: getLpVisitorId(),
+        } as never)
+        .then(
+          () => undefined,
+          () => undefined
+        );
+    } catch {
+      /* Analytics must never disturb the customer or the purchase. */
+    }
+  }
+
+  /* LP page_view: once per browser session per landing page, like
+   * the existing link-click tracking above. */
+  useEffect(() => {
+    if (!lp) return;
+    try {
+      const key = `lb-lp-view-${lp.id}`;
+      if (window.sessionStorage.getItem(key)) return;
+      window.sessionStorage.setItem(key, "1");
+      sendLpEvent("page_view");
+    } catch {
+      /* Analytics must never disturb the product page. */
+    }
+    // sendLpEvent reads only the current lp row.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lp]);
 
   /* ---- Reseller ref: ?ref= on load wins, else the stored 'lb-ref' ---- */
   useEffect(() => {
@@ -849,7 +1015,22 @@ export default function ProductLandingPage() {
   const contact = vendor ? vendor.whatsapp_number || vendor.phone : null;
   const telLink = toTelLink(contact);
 
+  /* ---- Landing-page renderer inputs (Module 6) ---- */
+  const lpProduct = useMemo(
+    () => (product ? toLpProductRow(product) : null),
+    [product]
+  );
+  const lpRelated = useMemo(
+    () => relatedProducts.map((r) => toLpProductRow(r)),
+    [relatedProducts]
+  );
+
   const scrollToForm = () => {
+    /* LP mode only: an Order Now tap is a cta_click (no-op when no
+     * published landing page exists). This is the single call site
+     * for the sticky header button and the landing-page renderer's
+     * Order Now buttons. */
+    sendLpEvent("cta_click");
     document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -916,6 +1097,10 @@ export default function ProductLandingPage() {
       ]
         .filter(Boolean)
         .join(", ");
+      /* LP mode only: the customer started checkout (no-op without
+       * a published landing page). Fires after validation passed,
+       * right before the order POST. */
+      sendLpEvent("checkout_initiated");
       const res = await fetch("/api/orders/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1159,381 +1344,12 @@ export default function ProductLandingPage() {
 
   /* ---- Main landing page ---- */
   const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    <div className="min-h-screen bg-white text-gray-900">
-      {/* (1) Sticky top header */}
-      <header className="sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            {vendor.logo_url ? (
-              <img
-                src={vendor.logo_url}
-                alt={vendor.store_name}
-                className="h-9 w-9 rounded-full object-cover"
-              />
-            ) : (
-              <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-extrabold text-white"
-                style={{ backgroundColor: BRAND }}
-              >
-                {vendor.store_name.charAt(0).toUpperCase()}
-              </div>
-            )}
-            <div className="min-w-0">
-              <p className="truncate text-sm font-bold leading-tight">
-                {vendor.store_name}
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={scrollToForm}
-            className="shrink-0 rounded-full px-4 py-2 text-sm font-bold text-white shadow"
-            style={{ backgroundColor: BRAND }}
-          >
-            Order Now
-          </button>
-        </div>
-      </header>
 
-      <main className="mx-auto max-w-3xl px-4 pb-24">
-        {/* (2) Product hero & media showcase */}
-        <section className="pt-4">
-          {images.length > 0 ? (
-            <div>
-              <div
-                className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gray-100"
-                onTouchStart={onTouchStart}
-                onTouchEnd={onTouchEnd}
-              >
-                <img
-                  src={images[Math.min(selectedImage, images.length - 1)]}
-                  alt={product.title}
-                  className="h-full w-full object-cover"
-                />
-                {images.length > 1 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Previous image"
-                      onClick={() =>
-                        setSelectedImage((i) => Math.max(0, i - 1))
-                      }
-                      disabled={selectedImage === 0}
-                      className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-2.5 py-1.5 text-lg font-bold text-gray-800 shadow disabled:opacity-40"
-                    >
-                      ‹
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Next image"
-                      onClick={() =>
-                        setSelectedImage((i) => Math.min(images.length - 1, i + 1))
-                      }
-                      disabled={selectedImage === images.length - 1}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-2.5 py-1.5 text-lg font-bold text-gray-800 shadow disabled:opacity-40"
-                    >
-                      ›
-                    </button>
-                    <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
-                      {selectedImage + 1} / {images.length}
-                    </span>
-                  </>
-                )}
-              </div>
-              {images.length > 1 && (
-                <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-                  {images.map((src, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => setSelectedImage(i)}
-                      className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 ${
-                        i === selectedImage ? "border-[#F85606]" : "border-transparent"
-                      }`}
-                    >
-                      <img
-                        src={src}
-                        alt={`${product.title} ${i + 1}`}
-                        className="h-full w-full object-cover"
-                      />
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-gray-100 text-sm text-gray-500">
-              No product image available
-            </div>
-          )}
-
-          {/* Video player (YouTube / Facebook) — hidden when no video_url */}
-          {video && (
-            <div className="mt-4 overflow-hidden rounded-2xl bg-black">
-              <iframe
-                src={video.src}
-                title="Product video"
-                className="aspect-video w-full"
-                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                allowFullScreen
-              />
-            </div>
-          )}
-
-          {/* Title + price */}
-          <h1 className="mt-4 text-xl font-extrabold leading-snug sm:text-2xl">
-            {product.title}
-          </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="text-2xl font-extrabold" style={{ color: BRAND }}>
-              {fmt(unitPrice)}
-            </span>
-            {hasDiscount && (
-              <>
-                <span className="text-base text-gray-400 line-through">
-                  {fmt(product.regular_price)}
-                </span>
-                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
-                  Save {fmt(savings)} ({savingsPct}%)
-                </span>
-              </>
-            )}
-          </div>
-          {product.free_delivery_above !== null &&
-            product.free_delivery_above !== undefined && (
-              <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
-                FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
-              </p>
-            )}
-        </section>
-
-        {/* (3) Urgency & scarcity — the countdown renders ONLY when the
-            product actually has an offer (offer_price < regular_price);
-            showing "Special offer ends in" on a full-price product would
-            invent an offer that does not exist. */}
-        <section className="mt-4 rounded-2xl border border-orange-100 bg-orange-50 p-4">
-          {hasDiscount && (
-            <>
-              <p className="text-sm font-bold text-orange-800">
-                Special offer ends in:
-              </p>
-              <div className="mt-2 flex items-center gap-1.5 text-center">
-                {[
-                  { v: pad(countdown.h), l: "Hours" },
-                  { v: pad(countdown.m), l: "Mins" },
-                  { v: pad(countdown.s), l: "Secs" },
-                ].map((u) => (
-                  <div key={u.l} className="flex-1">
-                    <div className="rounded-lg bg-white py-2 text-xl font-extrabold text-gray-900 shadow-sm">
-                      {u.v}
-                    </div>
-                    <p className="mt-1 text-[11px] font-semibold text-orange-700">{u.l}</p>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-          <div className={hasDiscount ? "mt-4" : ""}>
-            <p
-              className={`text-sm font-bold ${isLowStock ? "text-red-600" : "text-gray-700"}`}
-            >
-              {isLowStock
-                ? `Only ${product.stock_quantity} items left in stock!`
-                : `In stock — ${product.stock_quantity} available`}
-            </p>
-            <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
-              <div
-                className={`h-full rounded-full ${isLowStock ? "bg-red-500" : "bg-green-500"}`}
-                style={{ width: `${stockPct}%` }}
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* (4) Persuasion & social proof */}
-        {product.bullet_benefits && product.bullet_benefits.length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-lg font-extrabold">Why Buy This Product?</h2>
-            <ul className="mt-3 space-y-2.5">
-              {product.bullet_benefits.filter(Boolean).map((b, i) => (
-                <li key={i} className="flex items-start gap-2.5 text-[15px] text-gray-800">
-                  <span
-                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
-                    style={{ backgroundColor: BRAND }}
-                  >
-                    <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                    </svg>
-                  </span>
-                  <span>{b}</span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {product.description && (
-          <section className="mt-6">
-            <h2 className="text-lg font-extrabold">Product Description</h2>
-            <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-              {product.description}
-            </p>
-          </section>
-        )}
-
-        {/* Highlights — only claims backed by real data: Cash on
-            Delivery is the payment method, delivery covers Bangladesh,
-            and the return line is the store's own policy
-            (RETURN_POLICY_DAYS). No "genuine product", no invented
-            warranty, no "best price guaranteed". */}
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Highlights</h2>
-          <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-gray-700">
-            <li>Cash on Delivery — pay when you receive the product.</li>
-            <li>Delivery across Bangladesh.</li>
-            <li>
-              {RETURN_POLICY_DAYS}-day return policy — return products within{" "}
-              {RETURN_POLICY_DAYS} days of delivery.
-            </li>
-          </ul>
-        </section>
-
-        {/* Specifications */}
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Specifications</h2>
-          <table className="mt-2 w-full text-sm">
-            <tbody>
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
-                <td className="py-2 text-gray-800">{product.title}</td>
-              </tr>
-              {product.sku && product.sku.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">SKU</td>
-                  <td className="py-2 text-gray-800">{product.sku.trim()}</td>
-                </tr>
-              )}
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Price</td>
-                <td className="py-2 text-gray-800">
-                  ৳{product.offer_price ?? product.regular_price}
-                  {product.offer_price && <span className="ml-2 text-gray-400 line-through">৳{product.regular_price}</span>}
-                </td>
-              </tr>
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Stock</td>
-                <td className="py-2 text-gray-800">{inStock ? `${product.stock_quantity} in stock` : "Out of stock"}</td>
-              </tr>
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Inside Dhaka</td>
-                <td className="py-2 text-gray-800">৳{product.delivery_inside_dhaka}</td>
-              </tr>
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Outside Dhaka</td>
-                <td className="py-2 text-gray-800">৳{product.delivery_outside_dhaka}</td>
-              </tr>
-              {product.free_delivery_above !== null &&
-                product.free_delivery_above !== undefined && (
-                  <tr className="border-b border-gray-100">
-                    <td className="py-2 pr-2 font-bold text-gray-500">Free Delivery</td>
-                    <td className="py-2 text-gray-800">
-                      FREE on orders of {fmt(Number(product.free_delivery_above))} or more
-                    </td>
-                  </tr>
-                )}
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Payment</td>
-                <td className="py-2 text-gray-800">Cash on Delivery (COD)</td>
-              </tr>
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Return</td>
-                <td className="py-2 text-gray-800">{RETURN_POLICY_DAYS}-day return policy</td>
-              </tr>
-              {/* Seller-entered specifications — only when the seller
-                  filled at least one row. */}
-              {(product.specifications ?? [])
-                .filter((s) => s && (s.key?.trim() !== "" || s.value?.trim() !== ""))
-                .map((s, i) => (
-                  <tr key={i} className="border-b border-gray-100">
-                    <td className="py-2 pr-2 font-bold text-gray-500">
-                      {s.key?.trim() !== "" ? s.key.trim() : "Specification"}
-                    </td>
-                    <td className="py-2 text-gray-800">{s.value?.trim() ?? ""}</td>
-                  </tr>
-                ))}
-              {product.warranty && product.warranty.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
-                  <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
-
-        {product.review_images && product.review_images.filter(Boolean).length > 0 && (
-          <section className="mt-6">
-            <h2 className="text-lg font-extrabold">Photos shared by the seller</h2>
-            <div className="mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
-              {product.review_images.filter(Boolean).map((src, i) => (
-                <img
-                  key={i}
-                  src={src}
-                  alt={`Photo shared by the seller ${i + 1}`}
-                  className="h-56 w-44 shrink-0 snap-start rounded-xl border border-gray-100 object-cover"
-                />
-              ))}
-            </div>
-            <p className="mt-1 text-xs text-gray-500">
-              Photos shared by the seller — not customer reviews. Swipe to see more.
-            </p>
-          </section>
-        )}
-
-        {/* Customer reviews (approved only) + write a review */}
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Customer Reviews</h2>
-          {reviewsLoading ? (
-            <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
-          ) : approvedReviews.length === 0 ? (
-            <p className="mt-2 text-sm text-gray-600">No customer reviews yet.</p>
-          ) : (
-            <>
-              <p className="mt-2 text-sm font-bold text-gray-800">
-                {avgRating.toFixed(1)} ★ ({approvedReviews.length}{" "}
-                {approvedReviews.length === 1 ? "review" : "reviews"})
-              </p>
-              <ul className="mt-3 space-y-3">
-                {approvedReviews.map((r, i) => (
-                  <li key={i} className="rounded-xl border border-gray-100 bg-gray-50 p-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-bold text-gray-800">
-                        {r.customer_name}
-                      </span>
-                      <span className="text-sm font-bold text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
-                        {"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}
-                        {"☆".repeat(5 - Math.max(0, Math.min(5, Number(r.rating) || 0)))}
-                      </span>
-                    </div>
-                    <p className="mt-1.5 whitespace-pre-line text-sm text-gray-700">
-                      {r.comment}
-                    </p>
-                    {r.created_at && (
-                      <p className="mt-1.5 text-xs text-gray-400">
-                        {new Date(r.created_at).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </p>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-
+  /* ---- Write-a-review form (Module 6) ----
+   * Extracted so it can stay visible in LP mode, where the page's
+   * own reviews list is replaced by the landing-page renderer's
+   * reviews section. Same JSX, same handler. */
+  const reviewForm = (
           <div className="mt-5 rounded-2xl border border-gray-200 p-4">
             <h3 className="text-base font-extrabold">Write a review</h3>
             <form onSubmit={handleReviewSubmit} className="mt-3 space-y-3" noValidate>
@@ -1602,9 +1418,14 @@ export default function ProductLandingPage() {
               </button>
             </form>
           </div>
-        </section>
+  );
 
-        {/* (5) One-page checkout form */}
+  /* ---- Purchase block (Module 6) ----
+   * Variant picker + quantity + the COD order form, extracted into a
+   * slot so the landing-page renderer can host it inside its pricing
+   * section in LP mode. Same JSX, same handlers, no logic change.
+   * In non-LP mode it renders at its original position below. */
+  const purchaseSlot = (
         <section id="order-form" className="mt-8 scroll-mt-20 rounded-2xl border border-gray-200 p-4 shadow-sm sm:p-5">
           <h2 className="text-lg font-extrabold">Order Now — Cash on Delivery</h2>
           <p className="mt-1 text-sm text-gray-600">
@@ -1993,6 +1814,419 @@ export default function ProductLandingPage() {
             </p>
           </form>
         </section>
+  );
+  return (
+    <div className="min-h-screen bg-white text-gray-900">
+      {/* (1) Sticky top header */}
+      <header className="sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            {vendor.logo_url ? (
+              <img
+                src={vendor.logo_url}
+                alt={vendor.store_name}
+                className="h-9 w-9 rounded-full object-cover"
+              />
+            ) : (
+              <div
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full font-extrabold text-white"
+                style={{ backgroundColor: BRAND }}
+              >
+                {vendor.store_name.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold leading-tight">
+                {vendor.store_name}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={scrollToForm}
+            className="shrink-0 rounded-full px-4 py-2 text-sm font-bold text-white shadow"
+            style={{ backgroundColor: BRAND }}
+          >
+            Order Now
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pb-24">
+        {/* (2) Product hero & media showcase */}
+        {/* Landing-page mode (Module 6): when a published landing
+            page exists for this product, the shared renderer shows
+            the product from the same live product data — gallery,
+            title/price, bullets, description, specs and reviews —
+            and hosts the purchase block inside its pricing section.
+            The page's own duplicate blocks below are suppressed. */}
+        {lp && lpProduct && (
+          <LpSections
+            mode="live"
+            product={lpProduct}
+            sections={parseLpSections(lp.sections_published)}
+            template={getLpTemplate(lp.template)}
+            vendor={{
+              store_name: vendor.store_name,
+              store_slug: vendor.store_slug,
+              phone: vendor.phone,
+            }}
+            reviews={approvedReviews}
+            related={lpRelated}
+            purchaseSlot={purchaseSlot}
+            onOrderNow={scrollToForm}
+          />
+        )}
+        {!lpMode && (
+        <section className="pt-4">
+          {images.length > 0 ? (
+            <div>
+              <div
+                className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gray-100"
+                onTouchStart={onTouchStart}
+                onTouchEnd={onTouchEnd}
+              >
+                <img
+                  src={images[Math.min(selectedImage, images.length - 1)]}
+                  alt={product.title}
+                  className="h-full w-full object-cover"
+                />
+                {images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      onClick={() =>
+                        setSelectedImage((i) => Math.max(0, i - 1))
+                      }
+                      disabled={selectedImage === 0}
+                      className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-2.5 py-1.5 text-lg font-bold text-gray-800 shadow disabled:opacity-40"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      onClick={() =>
+                        setSelectedImage((i) => Math.min(images.length - 1, i + 1))
+                      }
+                      disabled={selectedImage === images.length - 1}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-2.5 py-1.5 text-lg font-bold text-gray-800 shadow disabled:opacity-40"
+                    >
+                      ›
+                    </button>
+                    <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
+                      {selectedImage + 1} / {images.length}
+                    </span>
+                  </>
+                )}
+              </div>
+              {images.length > 1 && (
+                <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                  {images.map((src, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() => setSelectedImage(i)}
+                      className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 ${
+                        i === selectedImage ? "border-[#F85606]" : "border-transparent"
+                      }`}
+                    >
+                      <img
+                        src={src}
+                        alt={`${product.title} ${i + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-gray-100 text-sm text-gray-500">
+              No product image available
+            </div>
+          )}
+
+          {/* Video player (YouTube / Facebook) — hidden when no video_url */}
+          {video && (
+            <div className="mt-4 overflow-hidden rounded-2xl bg-black">
+              <iframe
+                src={video.src}
+                title="Product video"
+                className="aspect-video w-full"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+              />
+            </div>
+          )}
+
+          {/* Title + price */}
+          <h1 className="mt-4 text-xl font-extrabold leading-snug sm:text-2xl">
+            {product.title}
+          </h1>
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <span className="text-2xl font-extrabold" style={{ color: BRAND }}>
+              {fmt(unitPrice)}
+            </span>
+            {hasDiscount && (
+              <>
+                <span className="text-base text-gray-400 line-through">
+                  {fmt(product.regular_price)}
+                </span>
+                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
+                  Save {fmt(savings)} ({savingsPct}%)
+                </span>
+              </>
+            )}
+          </div>
+          {product.free_delivery_above !== null &&
+            product.free_delivery_above !== undefined && (
+              <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
+                FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
+              </p>
+            )}
+        </section>
+        )}
+
+        {/* (3) Urgency & scarcity — the countdown renders ONLY when the
+            product actually has an offer (offer_price < regular_price);
+            showing "Special offer ends in" on a full-price product would
+            invent an offer that does not exist. */}
+        <section className="mt-4 rounded-2xl border border-orange-100 bg-orange-50 p-4">
+          {hasDiscount && (
+            <>
+              <p className="text-sm font-bold text-orange-800">
+                Special offer ends in:
+              </p>
+              <div className="mt-2 flex items-center gap-1.5 text-center">
+                {[
+                  { v: pad(countdown.h), l: "Hours" },
+                  { v: pad(countdown.m), l: "Mins" },
+                  { v: pad(countdown.s), l: "Secs" },
+                ].map((u) => (
+                  <div key={u.l} className="flex-1">
+                    <div className="rounded-lg bg-white py-2 text-xl font-extrabold text-gray-900 shadow-sm">
+                      {u.v}
+                    </div>
+                    <p className="mt-1 text-[11px] font-semibold text-orange-700">{u.l}</p>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+          <div className={hasDiscount ? "mt-4" : ""}>
+            <p
+              className={`text-sm font-bold ${isLowStock ? "text-red-600" : "text-gray-700"}`}
+            >
+              {isLowStock
+                ? `Only ${product.stock_quantity} items left in stock!`
+                : `In stock — ${product.stock_quantity} available`}
+            </p>
+            <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-gray-200">
+              <div
+                className={`h-full rounded-full ${isLowStock ? "bg-red-500" : "bg-green-500"}`}
+                style={{ width: `${stockPct}%` }}
+              />
+            </div>
+          </div>
+        </section>
+
+        {/* (4) Persuasion & social proof */}
+        {!lpMode && product.bullet_benefits && product.bullet_benefits.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-lg font-extrabold">Why Buy This Product?</h2>
+            <ul className="mt-3 space-y-2.5">
+              {product.bullet_benefits.filter(Boolean).map((b, i) => (
+                <li key={i} className="flex items-start gap-2.5 text-[15px] text-gray-800">
+                  <span
+                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
+                    style={{ backgroundColor: BRAND }}
+                  >
+                    <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                    </svg>
+                  </span>
+                  <span>{b}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {!lpMode && product.description && (
+          <section className="mt-6">
+            <h2 className="text-lg font-extrabold">Product Description</h2>
+            <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+              {product.description}
+            </p>
+          </section>
+        )}
+
+        {/* Highlights — only claims backed by real data: Cash on
+            Delivery is the payment method, delivery covers Bangladesh,
+            and the return line is the store's own policy
+            (RETURN_POLICY_DAYS). No "genuine product", no invented
+            warranty, no "best price guaranteed". */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Highlights</h2>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-gray-700">
+            <li>Cash on Delivery — pay when you receive the product.</li>
+            <li>Delivery across Bangladesh.</li>
+            <li>
+              {RETURN_POLICY_DAYS}-day return policy — return products within{" "}
+              {RETURN_POLICY_DAYS} days of delivery.
+            </li>
+          </ul>
+        </section>
+        )}
+
+        {/* Specifications */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Specifications</h2>
+          <table className="mt-2 w-full text-sm">
+            <tbody>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
+                <td className="py-2 text-gray-800">{product.title}</td>
+              </tr>
+              {product.sku && product.sku.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">SKU</td>
+                  <td className="py-2 text-gray-800">{product.sku.trim()}</td>
+                </tr>
+              )}
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Price</td>
+                <td className="py-2 text-gray-800">
+                  ৳{product.offer_price ?? product.regular_price}
+                  {product.offer_price && <span className="ml-2 text-gray-400 line-through">৳{product.regular_price}</span>}
+                </td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Stock</td>
+                <td className="py-2 text-gray-800">{inStock ? `${product.stock_quantity} in stock` : "Out of stock"}</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Inside Dhaka</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_inside_dhaka}</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Delivery Outside Dhaka</td>
+                <td className="py-2 text-gray-800">৳{product.delivery_outside_dhaka}</td>
+              </tr>
+              {product.free_delivery_above !== null &&
+                product.free_delivery_above !== undefined && (
+                  <tr className="border-b border-gray-100">
+                    <td className="py-2 pr-2 font-bold text-gray-500">Free Delivery</td>
+                    <td className="py-2 text-gray-800">
+                      FREE on orders of {fmt(Number(product.free_delivery_above))} or more
+                    </td>
+                  </tr>
+                )}
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Payment</td>
+                <td className="py-2 text-gray-800">Cash on Delivery (COD)</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Return</td>
+                <td className="py-2 text-gray-800">{RETURN_POLICY_DAYS}-day return policy</td>
+              </tr>
+              {/* Seller-entered specifications — only when the seller
+                  filled at least one row. */}
+              {(product.specifications ?? [])
+                .filter((s) => s && (s.key?.trim() !== "" || s.value?.trim() !== ""))
+                .map((s, i) => (
+                  <tr key={i} className="border-b border-gray-100">
+                    <td className="py-2 pr-2 font-bold text-gray-500">
+                      {s.key?.trim() !== "" ? s.key.trim() : "Specification"}
+                    </td>
+                    <td className="py-2 text-gray-800">{s.value?.trim() ?? ""}</td>
+                  </tr>
+                ))}
+              {product.warranty && product.warranty.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
+                  <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+        )}
+
+        {!lpMode && product.review_images && product.review_images.filter(Boolean).length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-lg font-extrabold">Photos shared by the seller</h2>
+            <div className="mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
+              {product.review_images.filter(Boolean).map((src, i) => (
+                <img
+                  key={i}
+                  src={src}
+                  alt={`Photo shared by the seller ${i + 1}`}
+                  className="h-56 w-44 shrink-0 snap-start rounded-xl border border-gray-100 object-cover"
+                />
+              ))}
+            </div>
+            <p className="mt-1 text-xs text-gray-500">
+              Photos shared by the seller — not customer reviews. Swipe to see more.
+            </p>
+          </section>
+        )}
+
+        {/* Customer reviews (approved only) + write a review */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Customer Reviews</h2>
+          {reviewsLoading ? (
+            <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
+          ) : approvedReviews.length === 0 ? (
+            <p className="mt-2 text-sm text-gray-600">No customer reviews yet.</p>
+          ) : (
+            <>
+              <p className="mt-2 text-sm font-bold text-gray-800">
+                {avgRating.toFixed(1)} ★ ({approvedReviews.length}{" "}
+                {approvedReviews.length === 1 ? "review" : "reviews"})
+              </p>
+              <ul className="mt-3 space-y-3">
+                {approvedReviews.map((r, i) => (
+                  <li key={i} className="rounded-xl border border-gray-100 bg-gray-50 p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-gray-800">
+                        {r.customer_name}
+                      </span>
+                      <span className="text-sm font-bold text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
+                        {"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}
+                        {"☆".repeat(5 - Math.max(0, Math.min(5, Number(r.rating) || 0)))}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-sm text-gray-700">
+                      {r.comment}
+                    </p>
+                    {r.created_at && (
+                      <p className="mt-1.5 text-xs text-gray-400">
+                        {new Date(r.created_at).toLocaleDateString("en-GB", {
+                          day: "numeric",
+                          month: "short",
+                          year: "numeric",
+                        })}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+
+          {reviewForm}
+        </section>
+        )}
+
+        {lpMode && reviewForm}
+
+        {!lpMode && purchaseSlot}
       </main>
 
       {/* Floating Direct Call — orders stay inside Love Bazar, no WhatsApp */}

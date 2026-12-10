@@ -24,6 +24,7 @@
  */
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import {
   Check,
   CheckCircle2,
@@ -54,8 +55,18 @@ import {
   Toggle,
   inputCls,
 } from "../_lib/ui";
-import { FALLBACK_IMG, LOW_STOCK_AT, type ProductRow, type ProductSpecification, type ProductVariant } from "../_lib/types";
-import { formatBdt } from "../_lib/helpers";
+import {
+  DEFAULT_LP_FORM_SETTINGS,
+  FALLBACK_IMG,
+  getLpTemplate,
+  LP_TEMPLATES,
+  LOW_STOCK_AT,
+  type LpFormSettings,
+  type ProductRow,
+  type ProductSpecification,
+  type ProductVariant,
+} from "../_lib/types";
+import { formatBdt, formatDate } from "../_lib/helpers";
 import { MediaUploadButton } from "../_lib/upload";
 import { slugify } from "../../../lib/utils/slugify";
 import { cn } from "../../../lib/utils/cn";
@@ -92,6 +103,9 @@ type FormState = {
   wholesale: string;
   variants: ProductVariant[];
   isActive: boolean;
+  /** Landing Page Settings (Module 4): passed through to saveProduct
+   * so a new product can get an auto-generated landing page. */
+  landingPage: LpFormSettings;
 };
 
 function emptyForm(): FormState {
@@ -120,6 +134,7 @@ function emptyForm(): FormState {
     wholesale: "",
     variants: [{ size: "Standard", color: "Black", stock: 10 }],
     isActive: true,
+    landingPage: { ...DEFAULT_LP_FORM_SETTINGS },
   };
 }
 
@@ -155,6 +170,10 @@ function formFromProduct(p: ProductRow): FormState {
         ? p.variants.map((v) => ({ ...v }))
         : [{ size: "Standard", color: "Black", stock: p.stock_quantity }],
     isActive: p.is_active,
+    /* Landing Page Settings are prefilled by openEdit (from the
+     * product's existing primary landing page, when it has one) —
+     * a plain product row carries no landing-page data. */
+    landingPage: { ...DEFAULT_LP_FORM_SETTINGS },
   };
 }
 
@@ -247,7 +266,8 @@ type FormSectionId =
   | "details"
   | "delivery"
   | "variants"
-  | "options";
+  | "options"
+  | "landing";
 
 /** Which section holds the first failing field, so a save error can
  * auto-open that section instead of failing silently inside a
@@ -369,6 +389,11 @@ export default function ProductsPage() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
   const [savedLinks, setSavedLinks] = useState<{ landing: string; store: string; adText: string } | null>(null);
+  /** Landing-page info for the success panel, set only when a NEW
+   * product was saved with Enable + Auto Generate. The editor link
+   * appears only once the new primary page is found in the provider
+   * state — never a broken link. */
+  const [savedLp, setSavedLp] = useState<{ slug: string; status: "Draft" | "Published" } | null>(null);
 
   /* ---- Add Product accordion: only Basic Information starts open;
    * every section below it starts collapsed. Collapsing never removes
@@ -454,6 +479,39 @@ export default function ProductsPage() {
     .filter(Boolean)
     .join(" · ");
 
+  /* ---- Landing Page Settings (Module 4) -------------------------- */
+  /** The product being edited already has a primary landing page —
+   * in that case the section shows its status card instead of the
+   * create controls. */
+  const editingPrimaryLp = useMemo(
+    () =>
+      editingId
+        ? (d.landingPages.pages.find((lp) => lp.product_id === editingId && lp.is_primary) ?? null)
+        : null,
+    [editingId, d.landingPages.pages]
+  );
+  /** The primary landing page created for the just-saved new product
+   * (found after save via the product slug → id). Null until the
+   * provider state carries it, so the success panel never links to a
+   * page that does not exist yet. */
+  const savedLpPage = useMemo(() => {
+    if (!savedLp) return null;
+    const product = d.products.find((p) => p.slug === savedLp.slug);
+    if (!product) return null;
+    return (
+      d.landingPages.pages.find((lp) => lp.product_id === product.id && lp.is_primary) ?? null
+    );
+  }, [savedLp, d.products, d.landingPages.pages]);
+  const landingSummary = editingPrimaryLp
+    ? `Landing page: ${getLpTemplate(editingPrimaryLp.template).name} · ${
+        editingPrimaryLp.status === "published" ? "Published" : "Draft"
+      }`
+    : form.landingPage.enabled
+      ? `Landing page: ${getLpTemplate(form.landingPage.template).name} · ${
+          form.landingPage.publishAfterCreate ? "Publish after creation" : "Save as draft"
+        }`
+      : "No landing page yet";
+
   /* ---- Counts + filtering ---------------------------------------- */
   const counts = useMemo(() => {
     const c: Record<FilterId, number> = { all: d.products.length, active: 0, draft: 0, out: 0, low: 0 };
@@ -494,16 +552,36 @@ export default function ProductsPage() {
     setSlugTouched(false);
     setSaveError(null);
     setSavedLinks(null);
+    setSavedLp(null);
     resetSections();
     setModalOpen(true);
   }
 
   function openEdit(p: ProductRow) {
-    setForm(formFromProduct(p));
+    /* Prefill Landing Page Settings from the product's existing
+     * primary landing page when it has one: enabled, its template,
+     * nothing to auto-generate (it already exists), never publish
+     * after create. A product without one starts from the defaults
+     * (disabled). */
+    const primaryLp = d.landingPages.pages.find(
+      (lp) => lp.product_id === p.id && lp.is_primary
+    );
+    setForm({
+      ...formFromProduct(p),
+      landingPage: primaryLp
+        ? {
+            enabled: true,
+            template: primaryLp.template,
+            autoGenerate: false,
+            publishAfterCreate: false,
+          }
+        : { ...DEFAULT_LP_FORM_SETTINGS },
+    });
     setEditingId(p.id);
     setSlugTouched(true);
     setSaveError(null);
     setSavedLinks(null);
+    setSavedLp(null);
     resetSections();
     setModalOpen(true);
   }
@@ -511,6 +589,7 @@ export default function ProductsPage() {
   function closeModal() {
     setModalOpen(false);
     setSavedLinks(null);
+    setSavedLp(null);
     setSaveError(null);
   }
 
@@ -602,6 +681,10 @@ export default function ProductsPage() {
       })),
       is_active: form.isActive,
       category_id: form.categoryId || null,
+      /* Landing Page Settings (Module 4): saveProduct creates the
+       * primary landing page only when enabled + autoGenerate; a
+       * product that already has one is never overwritten. */
+      landingPage: form.landingPage,
     };
     // Same validation as the CSV import — before any save attempt.
     const errors = validateProductInput({
@@ -647,6 +730,15 @@ export default function ProductsPage() {
       store: d.storeUrl,
       adText: `${input.title}\n${priceLine}\nOrder now: ${landing}`,
     });
+    /* New product + landing page enabled + auto-generate: the success
+     * panel gets a landing-page line (the editor link appears once
+     * the new primary page is found in the provider state). */
+    if (!editingId && form.landingPage.enabled && form.landingPage.autoGenerate) {
+      setSavedLp({
+        slug,
+        status: form.landingPage.publishAfterCreate ? "Published" : "Draft",
+      });
+    }
   }
 
   /* ---- CSV --------------------------------------------------------- */
@@ -1256,6 +1348,25 @@ export default function ProductsPage() {
                     {d.copiedKey === "saved-landing" ? "Copied!" : "Copy Link"}
                   </button>
                 </div>
+                {/* Landing page created with this product (Module 4):
+                    status + product link always; the editor link only
+                    once the new primary page is found in the provider
+                    state — never a broken link. */}
+                {savedLp && (
+                  <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
+                    <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
+                      Landing page: {savedLp.status} — {d.storeUrl}/{savedLp.slug}
+                    </span>
+                    {savedLpPage && (
+                      <Link
+                        href={`/dashboard/landing-pages/${savedLpPage.id}`}
+                        className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        Edit landing page
+                      </Link>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-start gap-2 rounded-xl bg-white px-3 py-2.5">
                   <span className="min-w-0 flex-1 whitespace-pre-line break-words text-[12px] font-semibold leading-relaxed text-gray-700">
                     {savedLinks.adText}
@@ -1850,6 +1961,186 @@ export default function ProductsPage() {
                     />
                   </div>
                 </div>
+              </FormSection>
+
+              {/* Landing Page Settings (Module 4, Optional) */}
+              <FormSection
+                title="Landing Page Settings"
+                optional
+                summary={landingSummary}
+                open={openSections.has("landing")}
+                onToggle={() => toggleSection("landing")}
+              >
+                {editingPrimaryLp ? (
+                  /* This product already has a primary landing page:
+                     show its status — never the create controls. The
+                     page is never disabled or deleted from here;
+                     deleting is only from the Product Landing Pages
+                     manager. */
+                  <div className="space-y-3 rounded-2xl bg-gray-50 p-3" style={{ border: "1px solid #EAEAEA" }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-extrabold text-gray-900">
+                        {getLpTemplate(editingPrimaryLp.template).name}
+                      </span>
+                      <span
+                        className={cn(
+                          "shrink-0 rounded-full px-2 py-0.5 text-[11px] font-extrabold",
+                          editingPrimaryLp.status === "published"
+                            ? "bg-emerald-50 text-[#008B74]"
+                            : "bg-gray-100 text-gray-500"
+                        )}
+                      >
+                        {editingPrimaryLp.status === "published" ? "Published" : "Draft"}
+                      </span>
+                    </div>
+                    <p className="text-[12px] text-gray-500">
+                      Last updated {formatDate(editingPrimaryLp.updated_at)}
+                    </p>
+                    <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
+                        {d.storeUrl}/{form.slug || "your-product"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void d.handleCopy(
+                            "lp-product-link",
+                            `${d.storeUrl}/${form.slug || "your-product"}`,
+                            "Product link copied!"
+                          )
+                        }
+                        className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                      >
+                        {d.copiedKey === "lp-product-link" ? "Copied!" : "Copy Link"}
+                      </button>
+                    </div>
+                    <Link
+                      href={`/dashboard/landing-pages/${editingPrimaryLp.id}`}
+                      className="flex items-center justify-center rounded-full bg-[#F85606] px-3 py-2.5 text-[12px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                    >
+                      Edit landing page
+                    </Link>
+                    <Field
+                      label="Change template"
+                      hint="Changing the template only changes the design — your sections and product data stay exactly as they are."
+                    >
+                      <select
+                        value={editingPrimaryLp.template}
+                        onChange={(e) =>
+                          void d.landingPages.changeLpTemplate(editingPrimaryLp.id, e.target.value)
+                        }
+                        className={inputCls}
+                      >
+                        {LP_TEMPLATES.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} — {t.tagline}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <p className="text-[11px] leading-relaxed text-gray-400">
+                      To remove this landing page, delete it from the Product Landing Pages manager.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-[13px] font-semibold text-gray-700">Enable Landing Page</span>
+                      <Toggle
+                        checked={form.landingPage.enabled}
+                        onChange={(v) =>
+                          setForm((f) => ({ ...f, landingPage: { ...f.landingPage, enabled: v } }))
+                        }
+                        label="Enable Landing Page"
+                      />
+                    </div>
+                    <Field label="Template">
+                      <select
+                        value={form.landingPage.template}
+                        disabled={!form.landingPage.enabled}
+                        onChange={(e) =>
+                          setForm((f) => ({ ...f, landingPage: { ...f.landingPage, template: e.target.value } }))
+                        }
+                        className={cn(inputCls, !form.landingPage.enabled && "bg-gray-50 text-gray-400")}
+                      >
+                        {LP_TEMPLATES.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name} — {t.tagline}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    {form.landingPage.enabled && (
+                      <>
+                        <label className="flex cursor-pointer items-start gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={form.landingPage.autoGenerate}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                landingPage: { ...f.landingPage, autoGenerate: e.target.checked },
+                              }))
+                            }
+                            className="mt-0.5 h-4 w-4 shrink-0 accent-[#F85606]"
+                          />
+                          <span>
+                            <span className="block text-[13px] font-semibold text-gray-700">
+                              Auto Generate
+                            </span>
+                            <span className="mt-0.5 block text-[11px] leading-relaxed text-gray-400">
+                              Creates the landing page automatically when you save the product — you
+                              never re-enter product info.
+                            </span>
+                          </span>
+                        </label>
+                        {form.landingPage.autoGenerate && (
+                          <div className="space-y-2">
+                            <p className="text-[12px] font-bold text-gray-600">Publish After Creation</p>
+                            <label className="flex cursor-pointer items-center gap-2.5">
+                              <input
+                                type="radio"
+                                name="lp-publish"
+                                checked={!form.landingPage.publishAfterCreate}
+                                onChange={() =>
+                                  setForm((f) => ({
+                                    ...f,
+                                    landingPage: { ...f.landingPage, publishAfterCreate: false },
+                                  }))
+                                }
+                                className="h-4 w-4 shrink-0 accent-[#F85606]"
+                              />
+                              <span className="text-[13px] font-semibold text-gray-700">Save as Draft</span>
+                            </label>
+                            <label className="flex cursor-pointer items-center gap-2.5">
+                              <input
+                                type="radio"
+                                name="lp-publish"
+                                checked={form.landingPage.publishAfterCreate}
+                                onChange={() =>
+                                  setForm((f) => ({
+                                    ...f,
+                                    landingPage: { ...f.landingPage, publishAfterCreate: true },
+                                  }))
+                                }
+                                className="h-4 w-4 shrink-0 accent-[#F85606]"
+                              />
+                              <span className="text-[13px] font-semibold text-gray-700">
+                                Publish After Creation
+                              </span>
+                            </label>
+                          </div>
+                        )}
+                      </>
+                    )}
+                    {!form.landingPage.enabled && (
+                      <p className="text-[11px] leading-relaxed text-gray-400">
+                        Turn this on to create a dedicated landing page for this product when you
+                        save it — built automatically from the product info above.
+                      </p>
+                    )}
+                  </div>
+                )}
               </FormSection>
 
               {saveError && <p className="text-[12px] font-bold text-red-600">{saveError}</p>}

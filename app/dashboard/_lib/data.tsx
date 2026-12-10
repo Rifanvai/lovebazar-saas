@@ -39,12 +39,18 @@ import {
   RECHARGE_PACKAGES,
   SITE_URL,
   UNLOCK_COST_CREDITS,
+  LP_DEFAULT_SECTIONS,
+  parseLpSections,
   parseStoreSettings,
   type ChatMsg,
   type CategoryRow,
   type CouponRow,
   type CourierId,
   type LeadRow,
+  type LpFormSettings,
+  type LpPage,
+  type LpSectionItem,
+  type LpVersion,
   type OrderEvent,
   type OrderRow,
   type OrderStatus,
@@ -53,6 +59,7 @@ import {
   type ProductVariant,
   type ResellerRow,
   type StoreSettings,
+  type StoreThemeVersion,
   type Vendor,
 } from "./types";
 import { copyText, codAmount, code39Svg, deriveVipPhones, formatBdt, minutesSince, normalizePhone, playChime, productAmount, productRevenue, qrUrl, timeAgo } from "./helpers";
@@ -109,6 +116,10 @@ export type ProductFormInput = {
   variants: ProductVariant[];
   is_active: boolean;
   category_id?: string | null;
+  /** Landing Page Settings from the Add Product form (Module 3).
+   * Absent for CSV-imported rows — the saveProduct extension below
+   * is a no-op there. */
+  landingPage?: LpFormSettings;
 };
 
 export type CouponFormInput = {
@@ -118,6 +129,18 @@ export type CouponFormInput = {
   min_order: number;
   expiry: string;
   usage_limit: number;
+};
+
+/** Real per-page analytics numbers (landing_page_events + orders).
+ * All real numbers; zeros mean "no data yet", never fake data. */
+export type LpStats = {
+  views: number;
+  uniqueVisitors: number;
+  ctaClicks: number;
+  checkouts: number;
+  orders: number;
+  /** orders/views as a percentage, rounded to 1 decimal; 0 when views=0. */
+  conversion: number;
 };
 
 /* ------------------------------------------------------------------ */
@@ -221,6 +244,32 @@ export type DashboardContextValue = {
   ) => Promise<{ ok: boolean; error?: string; slug?: string }>;
   toggleProductActive: (p: ProductRow) => Promise<void>;
   deleteProduct: (p: ProductRow) => Promise<void>;
+  /** Product Landing Pages slice (Module 3 — migration 0013).
+   * The provider owns the persisted list + server writes; the editor
+   * page keeps its own working copy. `pages` is the persisted list. */
+  landingPages: {
+    pages: LpPage[];
+    loading: boolean;
+    error: string | null;
+    createLpPage: (
+      productId: string,
+      opts: { template: string; publish: boolean }
+    ) => Promise<LpPage | null>;
+    updateLpPage: (id: string, patch: Partial<LpPage>) => Promise<boolean>;
+    publishLpPage: (id: string) => Promise<boolean>;
+    unpublishLpPage: (id: string) => Promise<void>;
+    discardLpDraft: (id: string) => Promise<void>;
+    loadLpVersions: (landingPageId: string) => Promise<LpVersion[]>;
+    restoreLpVersion: (landingPageId: string, version: LpVersion) => Promise<void>;
+    duplicateLpPage: (id: string) => Promise<LpPage | null>;
+    deleteLpPage: (id: string) => Promise<void>;
+    changeLpTemplate: (id: string, templateId: string) => Promise<void>;
+    loadLpStats: (landingPageId: string, productId: string) => Promise<LpStats>;
+    ensurePrimaryLpForProduct: (
+      productId: string,
+      lpSettings: LpFormSettings
+    ) => Promise<LpPage | null>;
+  };
   generatePoster: (p: ProductRow) => Promise<void>;
   exportCsv: () => void;
   importCsv: (file: File) => Promise<{ imported: number; saved: number }>;
@@ -247,10 +296,34 @@ export type DashboardContextValue = {
   };
   customize: {
     settings: StoreSettings;
+    /** Last PUBLISHED design (what the live store shows). */
+    publishedSettings: StoreSettings;
+    /** ISO time saveDraft last succeeded (in-memory only — there is no
+     * draft timestamp column); null when no draft was saved this session. */
+    draftSavedAt: string | null;
+    /** ISO time publish last succeeded; null when never published. */
+    publishedAt: string | null;
+    /** True when the in-memory design differs from what is saved. */
+    dirty: boolean;
+    /** Saved design snapshots (store_theme_versions, migration 0012). */
+    versions: StoreThemeVersion[];
+    versionsBusy: boolean;
+    versionsMsg: string | null;
     update: (patch: Partial<StoreSettings>) => void;
     moveBanner: (i: number, dir: -1 | 1) => void;
     moveSection: (i: number, dir: -1 | 1) => void;
+    /** Alias of publish — kept so the old customize page keeps working. */
     save: () => Promise<void>;
+    /** Save the current design as a DRAFT (not live). */
+    saveDraft: () => Promise<void>;
+    /** Publish the current design live (and snapshot a version). */
+    publish: () => Promise<void>;
+    /** Throw the draft away and go back to the last published design. */
+    discardDraft: () => Promise<void>;
+    /** Load the vendor's saved design versions (bonus — never blocks). */
+    loadVersions: () => Promise<void>;
+    /** Load a version into the editor as a DRAFT (never straight to live). */
+    restoreVersion: (v: StoreThemeVersion) => void;
     busy: boolean;
     msg: string | null;
     previewProducts: ProductRow[];
@@ -343,6 +416,55 @@ function mapProductRow(p: Record<string, unknown>): ProductRow {
     sold_count: 0,
     category_id: (p.category_id as string | null) ?? null,
   };
+}
+
+/* ------------------------------------------------------------------ */
+/* Product Landing Pages helpers (Module 3 — migration 0013)          */
+/* ------------------------------------------------------------------ */
+
+/** Map one product_landing_pages row to LpPage. Runs parseLpSections
+ * on both sections columns (tolerant — never throws, defaults when
+ * the saved JSON is missing or malformed) and coerces status /
+ * template to their known values. */
+function mapLpPage(row: Record<string, unknown>): LpPage {
+  return {
+    id: String(row.id),
+    vendor_id: String(row.vendor_id ?? ""),
+    product_id: String(row.product_id ?? ""),
+    slug: String(row.slug ?? ""),
+    template:
+      typeof row.template === "string" && row.template.trim() !== ""
+        ? row.template
+        : "premium-sales",
+    status: row.status === "published" ? "published" : "draft",
+    is_primary: row.is_primary === true,
+    sections_draft: parseLpSections(row.sections_draft),
+    sections_published: parseLpSections(row.sections_published),
+    seo_title: typeof row.seo_title === "string" ? row.seo_title : null,
+    seo_description:
+      typeof row.seo_description === "string" ? row.seo_description : null,
+    og_image: typeof row.og_image === "string" ? row.og_image : null,
+    created_at: String(row.created_at ?? ""),
+    updated_at: String(row.updated_at ?? ""),
+  };
+}
+
+/** Fresh copies of LP_DEFAULT_SECTIONS, so callers can edit the
+ * returned array without mutating the shared default. */
+function freshLpSections(): LpSectionItem[] {
+  return LP_DEFAULT_SECTIONS.map((s) => ({ ...s, config: { ...(s.config ?? {}) } }));
+}
+
+/** First free slug of the form base, base-2, base-3… against the
+ * slugs already taken for this vendor. */
+function uniqueLpSlug(base: string, taken: Set<string>): string {
+  let slug = base;
+  let n = 2;
+  while (taken.has(slug)) {
+    slug = `${base}-${n}`;
+    n += 1;
+  }
+  return slug;
 }
 
 function mapOrderRow(
@@ -559,6 +681,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [setupNeeded, setSetupNeeded] = useState(false);
   const [tablesReady, setTablesReady] = useState({ coupons: false, resellers: false, leads: false, categories: false });
 
+  /* Product Landing Pages (Module 3 — migration 0013). The provider
+   * owns the persisted list only; the editor page keeps its own
+   * working copy, so the 60s/focus silent refresh reloading this list
+   * can never clobber unsaved editor edits. */
+  const [landingPages, setLandingPages] = useState<LpPage[]>([]);
+  const [lpLoading, setLpLoading] = useState(false);
+  const [lpError, setLpError] = useState<string | null>(null);
+
   const [setupUserId, setSetupUserId] = useState("");
   const [setupToken, setSetupToken] = useState("");
   const [setupEmail, setSetupEmail] = useState("");
@@ -629,6 +759,29 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   );
   const [storeSaveBusy, setStoreSaveBusy] = useState(false);
   const [storeSaveMsg, setStoreSaveMsg] = useState<string | null>(null);
+  /* Advanced Store Builder (Phase 1): draft vs published design.
+   * publishedSettings = what the live store shows; storeSettings is the
+   * working copy (draft or published). dirty tracks unsaved local edits.
+   * dirtyRef mirrors `dirty` because loadAll is a stable useCallback
+   * (it must NOT depend on dirty state — that would re-create it and
+   * re-trigger the mount effect on every edit). */
+  const [publishedSettings, setPublishedSettings] = useState<StoreSettings>(() =>
+    parseStoreSettings(null)
+  );
+  const [draftSavedAt, setDraftSavedAt] = useState<string | null>(null);
+  const [publishedAt, setPublishedAt] = useState<string | null>(null);
+  const [customizeDirty, setCustomizeDirty] = useState(false);
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((v: boolean) => {
+    dirtyRef.current = v;
+    setCustomizeDirty(v);
+  }, []);
+  /** True when a draft row exists in the DB (from the last load, or
+   * from a saveDraft this session). Used by discardDraft. */
+  const [hasDbDraft, setHasDbDraft] = useState(false);
+  const [themeVersions, setThemeVersions] = useState<StoreThemeVersion[]>([]);
+  const [versionsBusy, setVersionsBusy] = useState(false);
+  const [versionsMsg, setVersionsMsg] = useState<string | null>(null);
 
   // Whether the extended product columns (migration 0007) exist yet.
   // First save tries the full payload; a "column does not exist" error
@@ -710,9 +863,33 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setSPixel(vendorRow.fb_pixel_id ?? "");
       setSCapi(vendorRow.fb_capi_token ?? "");
       setSTiktok(vendorRow.tiktok_pixel_id ?? "");
-      setStoreSettings(parseStoreSettings(vendorRow.theme_settings));
+      // Draft vs published (migration 0012 columns — absent pre-0012,
+      // so read them tolerantly off the row). The editor works on the
+      // DRAFT when one exists, else the published design.
+      const rowAny = vendorRow as unknown as Record<string, unknown>;
+      const published = parseStoreSettings(vendorRow.theme_settings);
+      setPublishedSettings(published);
+      const draftRaw = rowAny.theme_settings_draft;
+      const hasDraft = draftRaw !== null && draftRaw !== undefined;
+      setHasDbDraft(hasDraft);
+      setPublishedAt(
+        typeof rowAny.theme_settings_updated_at === "string"
+          ? (rowAny.theme_settings_updated_at as string)
+          : null
+      );
+      // REFRESH GUARD: layout.tsx re-runs loadAll on window focus and
+      // every 60s — it must NEVER clobber unsaved local edits. When
+      // dirty, skip the editor reload (products/orders/etc. below still
+      // refresh). When clean, reload from draft ?? published; a draft
+      // loaded from the DB has an unknown save time (draftSavedAt is
+      // in-memory only), so it stays null.
+      if (!dirtyRef.current) {
+        setStoreSettings(parseStoreSettings(hasDraft ? draftRaw : vendorRow.theme_settings));
+        setDraftSavedAt(null);
+        setCustomizeDirty(false);
+      }
 
-      const [prodRes, ordRes] = await Promise.all([
+      const [prodRes, ordRes, lpRes] = await Promise.all([
         supabase
           .from("products")
           .select("*")
@@ -743,6 +920,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             .order("created_at", { ascending: false });
           return joined;
         })(),
+        // Landing pages (migration 0013). Missing table -> empty list +
+        // an honest lpError (same SetupNote pattern as the optional
+        // tables below); never a crash, never fake rows.
+        supabase
+          .from("product_landing_pages")
+          .select("*")
+          .eq("vendor_id", user.id)
+          .order("updated_at", { ascending: false }),
       ]);
       // Products are loaded in the same batch: build the lookup the
       // order rows use for title/photo/SKU (client-side join — the
@@ -752,6 +937,21 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (!prodRes.error && prodRes.data) {
         mappedProducts = (prodRes.data as Array<Record<string, unknown>>).map(mapProductRow);
         setProducts(mappedProducts);
+      }
+      // Landing pages: keep an empty list + honest error when migration
+      // 0013 has not run yet. REFRESH GUARD note: the 60s/focus silent
+      // refresh reloads this persisted list only — no editor working
+      // copy lives in the provider, so there is nothing to clobber.
+      if (!lpRes.error && lpRes.data) {
+        setLandingPages((lpRes.data as Array<Record<string, unknown>>).map(mapLpPage));
+        setLpError(null);
+      } else if (lpRes.error) {
+        setLandingPages([]);
+        setLpError(
+          `Could not load your landing pages: ${
+            lpRes.error.message ?? "database error"
+          } Run migration 0013 in Supabase SQL Editor, then refresh.`
+        );
       }
       const productsById = new Map(
         mappedProducts.map((p) => [p.id, { title: p.title, images: p.images, sku: p.sku }])
@@ -1461,6 +1661,483 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setRechargeSuccess(false);
   }, []);
 
+  /* ---------------------------------------------------------------- */
+  /* Product Landing Pages slice (Module 3 — migration 0013)          */
+  /*                                                                     */
+  /* Same shape as the customize slice (optimistic local state +       */
+  /* revert on error, honest toasts), but the editor page keeps its     */
+  /* own working copy — the provider owns the persisted list + server   */
+  /* writes only. Every query is scoped .eq("vendor_id", user.id).     */
+  /* ---------------------------------------------------------------- */
+
+  /** Insert the primary landing-page row for one of the vendor's own
+   * products. Slug = the product's slug; on a collision for this
+   * vendor append -2, -3… (local list first, DB 23505 as fallback).
+   * Any existing primary for the same product is demoted first, so
+   * the partial unique index (vendor_id, product_id) where is_primary
+   * is never violated. */
+  const createLpPage = useCallback(
+    async (
+      productId: string,
+      opts: { template: string; publish: boolean }
+    ): Promise<LpPage | null> => {
+      if (!vendor) return null;
+      const product = products.find((p) => p.id === productId);
+      if (!product) {
+        showToast("Could not create a landing page: that product was not found.");
+        return null;
+      }
+      const existingPrimary = landingPages.find(
+        (lp) => lp.product_id === productId && lp.is_primary
+      );
+      const taken = new Set(landingPages.map((lp) => lp.slug));
+      const sections = freshLpSections();
+      try {
+        const supabase = getDashboardSupabase();
+        if (existingPrimary) {
+          const { error: demoteErr } = await supabase
+            .from("product_landing_pages")
+            .update({ is_primary: false })
+            .eq("id", existingPrimary.id)
+            .eq("vendor_id", vendor.id);
+          if (demoteErr) throw demoteErr;
+          setLandingPages((prev) =>
+            prev.map((lp) => (lp.id === existingPrimary.id ? { ...lp, is_primary: false } : lp))
+          );
+        }
+        const insertOnce = (slug: string) =>
+          supabase
+            .from("product_landing_pages")
+            .insert({
+              vendor_id: vendor.id,
+              product_id: productId,
+              slug,
+              template: opts.template,
+              status: opts.publish ? "published" : "draft",
+              is_primary: true,
+              sections_draft: sections,
+              sections_published: opts.publish ? sections : [],
+            })
+            .select("*")
+            .single();
+        let slug = uniqueLpSlug(product.slug, taken);
+        let { data, error } = await insertOnce(slug);
+        if (error && String((error as { code?: string }).code) === "23505") {
+          // Slug collided with a row not in the local list (e.g. made
+          // in another tab): try the next free suffix once.
+          slug = uniqueLpSlug(product.slug, new Set([...taken, slug]));
+          ({ data, error } = await insertOnce(slug));
+        }
+        if (error) throw error;
+        if (!data) throw new Error("Landing page was not created.");
+        const page = mapLpPage(data as Record<string, unknown>);
+        setLandingPages((prev) => [page, ...prev]);
+        return page;
+      } catch (err) {
+        // Revert the optimistic demote — the product keeps its old primary.
+        if (existingPrimary) {
+          setLandingPages((prev) =>
+            prev.map((lp) => (lp.id === existingPrimary.id ? { ...lp, is_primary: true } : lp))
+          );
+        }
+        showToast(
+          `Could not create the landing page: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+        return null;
+      }
+    },
+    [landingPages, products, showToast, vendor]
+  );
+
+  /** Update ONLY the draft columns (sections_draft, template,
+   * seo_title, seo_description, og_image) plus status/is_primary
+   * when explicitly passed. sections_published is NEVER written here
+   * — only publishLpPage writes it. Optimistic local update, reverts
+   * on error. */
+  const updateLpPage = useCallback(
+    async (id: string, patch: Partial<LpPage>): Promise<boolean> => {
+      if (!vendor) return false;
+      const prev = landingPages.find((lp) => lp.id === id);
+      if (!prev) return false;
+      const dbPatch: Record<string, unknown> = {};
+      if (patch.sections_draft !== undefined) dbPatch.sections_draft = patch.sections_draft;
+      if (patch.template !== undefined) dbPatch.template = patch.template;
+      if (patch.seo_title !== undefined) dbPatch.seo_title = patch.seo_title;
+      if (patch.seo_description !== undefined) dbPatch.seo_description = patch.seo_description;
+      if (patch.og_image !== undefined) dbPatch.og_image = patch.og_image;
+      if (patch.status !== undefined) dbPatch.status = patch.status;
+      if (patch.is_primary !== undefined) dbPatch.is_primary = patch.is_primary;
+      if (Object.keys(dbPatch).length === 0) return true;
+      const next: LpPage = { ...prev, ...patch };
+      // Promoting this page demotes the other primary for the same
+      // product, so the partial unique index stays satisfied.
+      const demotedId =
+        patch.is_primary === true
+          ? landingPages.find(
+              (lp) => lp.product_id === prev.product_id && lp.is_primary && lp.id !== id
+            )?.id ?? null
+          : null;
+      setLandingPages((list) =>
+        list.map((lp) =>
+          lp.id === id ? next : lp.id === demotedId ? { ...lp, is_primary: false } : lp
+        )
+      );
+      try {
+        const supabase = getDashboardSupabase();
+        if (demotedId) {
+          const { error: demoteErr } = await supabase
+            .from("product_landing_pages")
+            .update({ is_primary: false })
+            .eq("id", demotedId)
+            .eq("vendor_id", vendor.id);
+          if (demoteErr) throw demoteErr;
+        }
+        const { error } = await supabase
+          .from("product_landing_pages")
+          .update(dbPatch)
+          .eq("id", id)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        return true;
+      } catch (err) {
+        setLandingPages((list) =>
+          list.map((lp) =>
+            lp.id === id ? prev : lp.id === demotedId ? { ...lp, is_primary: true } : lp
+          )
+        );
+        showToast(
+          `Could not save the landing page: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+        return false;
+      }
+    },
+    [landingPages, showToast, vendor]
+  );
+
+  /** Publish the current draft live. Mirrors store publish: a version
+   * row is snapshotted first (version_no = max+1, retry once on
+   * 23505) — version-insert failure is console.warn only, publish
+   * proceeds. Never publishes when there is no vendor. */
+  const publishLpPage = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (!vendor) return false;
+      const page = landingPages.find((lp) => lp.id === id);
+      if (!page) return false;
+      try {
+        const supabase = getDashboardSupabase();
+        try {
+          const { data: latest } = await supabase
+            .from("landing_page_versions")
+            .select("version_no")
+            .eq("landing_page_id", id)
+            .eq("vendor_id", vendor.id)
+            .order("version_no", { ascending: false })
+            .limit(1);
+          let versionNo = 1;
+          if (latest && latest.length > 0) {
+            versionNo = Number((latest[0] as Record<string, unknown>).version_no ?? 0) + 1;
+          }
+          const insertOnce = (n: number) =>
+            supabase.from("landing_page_versions").insert({
+              landing_page_id: id,
+              vendor_id: vendor.id,
+              version_no: n,
+              sections: page.sections_draft,
+              label: "",
+            });
+          const { error: vErr } = await insertOnce(versionNo);
+          if (vErr) {
+            // Unique violation (two publishes raced on the same number):
+            // retry once with the next number.
+            if (String((vErr as { code?: string }).code) === "23505") {
+              const retry = await insertOnce(versionNo + 1);
+              if (retry.error) throw retry.error;
+            } else {
+              throw vErr;
+            }
+          }
+        } catch (vErr) {
+          console.warn(
+            "Landing page version history unavailable — publishing without a version snapshot.",
+            vErr
+          );
+        }
+        const { error } = await supabase
+          .from("product_landing_pages")
+          .update({ sections_published: page.sections_draft, status: "published" })
+          .eq("id", id)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        setLandingPages((list) =>
+          list.map((lp) =>
+            lp.id === id
+              ? { ...lp, sections_published: page.sections_draft, status: "published" as const }
+              : lp
+          )
+        );
+        showToast("Landing page published!");
+        return true;
+      } catch (err) {
+        showToast(
+          `Could not publish the landing page: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+        return false;
+      }
+    },
+    [landingPages, showToast, vendor]
+  );
+
+  /** Unpublish: status back to draft. sections_published is KEPT, so
+   * re-publishing restores the same design. */
+  const unpublishLpPage = useCallback(
+    async (id: string) => {
+      const ok = await updateLpPage(id, { status: "draft" });
+      if (ok) showToast("Landing page unpublished — the published design is kept, so you can re-publish it any time.");
+    },
+    [updateLpPage, showToast]
+  );
+
+  /** Throw the draft away and go back to the last published design
+   * (or the default sections when the page was never published).
+   * Status is unchanged. Used by the editor's Discard. */
+  const discardLpDraft = useCallback(
+    async (id: string) => {
+      const page = landingPages.find((lp) => lp.id === id);
+      if (!page) return;
+      // A never-published page parses sections_published as the
+      // registry sections all disabled — that is "no published design",
+      // so the draft resets to the defaults instead.
+      const hasPublishedDesign = page.sections_published.some((s) => s.enabled);
+      const sections = hasPublishedDesign ? page.sections_published : freshLpSections();
+      const ok = await updateLpPage(id, { sections_draft: sections });
+      if (ok) showToast("Draft discarded — showing the last published design.");
+    },
+    [landingPages, updateLpPage, showToast]
+  );
+
+  /** Load the page's saved design versions (newest first, max 20).
+   * Silent empty list on error (e.g. migration 0013 not run yet):
+   * versions are a bonus, never a blocker. */
+  const loadLpVersions = useCallback(
+    async (landingPageId: string): Promise<LpVersion[]> => {
+      if (!vendor) return [];
+      try {
+        const supabase = getDashboardSupabase();
+        const { data, error } = await supabase
+          .from("landing_page_versions")
+          .select("*")
+          .eq("landing_page_id", landingPageId)
+          .eq("vendor_id", vendor.id)
+          .order("version_no", { ascending: false })
+          .limit(20);
+        if (error) throw error;
+        return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
+          id: String(row.id),
+          landing_page_id: String(row.landing_page_id ?? ""),
+          vendor_id: String(row.vendor_id ?? ""),
+          version_no: Number(row.version_no ?? 0),
+          sections: parseLpSections(row.sections),
+          label: typeof row.label === "string" ? row.label : "",
+          created_at: String(row.created_at ?? ""),
+        }));
+      } catch {
+        return [];
+      }
+    },
+    [vendor]
+  );
+
+  /** Load a version into the DRAFT — never straight to live. The
+   * vendor must publish to make it live. */
+  const restoreLpVersion = useCallback(
+    async (landingPageId: string, version: LpVersion) => {
+      const ok = await updateLpPage(landingPageId, { sections_draft: version.sections });
+      if (ok) showToast("Version restored to draft — publish to make it live");
+    },
+    [updateLpPage, showToast]
+  );
+
+  /** Copy the row as a NON-primary campaign page (is_primary=false,
+   * slug = original slug + '-copy', de-conflicted like create;
+   * sections_draft copied; status='draft'). */
+  const duplicateLpPage = useCallback(
+    async (id: string): Promise<LpPage | null> => {
+      if (!vendor) return null;
+      const source = landingPages.find((lp) => lp.id === id);
+      if (!source) return null;
+      const taken = new Set(landingPages.map((lp) => lp.slug));
+      try {
+        const supabase = getDashboardSupabase();
+        const insertOnce = (slug: string) =>
+          supabase
+            .from("product_landing_pages")
+            .insert({
+              vendor_id: vendor.id,
+              product_id: source.product_id,
+              slug,
+              template: source.template,
+              status: "draft",
+              is_primary: false,
+              sections_draft: source.sections_draft,
+              sections_published: [],
+            })
+            .select("*")
+            .single();
+        let slug = uniqueLpSlug(`${source.slug}-copy`, taken);
+        let { data, error } = await insertOnce(slug);
+        if (error && String((error as { code?: string }).code) === "23505") {
+          slug = uniqueLpSlug(`${source.slug}-copy`, new Set([...taken, slug]));
+          ({ data, error } = await insertOnce(slug));
+        }
+        if (error) throw error;
+        if (!data) throw new Error("Landing page was not duplicated.");
+        const page = mapLpPage(data as Record<string, unknown>);
+        setLandingPages((prev) => [page, ...prev]);
+        showToast("Landing page duplicated as a draft campaign page.");
+        return page;
+      } catch (err) {
+        showToast(
+          `Could not duplicate the landing page: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+        return null;
+      }
+    },
+    [landingPages, showToast, vendor]
+  );
+
+  /* Landing-page lifecycle (audit decision, §2 C5 — with the snapshot
+   * step deliberately NOT built): the landing-page row cascades away
+   * when its product is deleted, and versions cascade with it. That
+   * is intentional — a deleted product's design has no product to
+   * render, and products with orders cannot be deleted at all
+   * (orders.product_id is ON DELETE RESTRICT), so no order data is
+   * ever orphaned by this. Do NOT add any snapshot-on-delete logic. */
+  const deleteLpPage = useCallback(
+    async (id: string) => {
+      if (!vendor) return;
+      const page = landingPages.find((lp) => lp.id === id);
+      if (!page) return;
+      if (!window.confirm("Delete this landing page design? This cannot be undone.")) return;
+      setLandingPages((prev) => prev.filter((lp) => lp.id !== id));
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("product_landing_pages")
+          .delete()
+          .eq("id", id)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        showToast("Landing page deleted.");
+      } catch (err) {
+        // Restore the row — the page is still in the database.
+        setLandingPages((prev) => [page, ...prev]);
+        showToast(
+          `Could not delete the landing page: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+      }
+    },
+    [landingPages, showToast, vendor]
+  );
+
+  /** Change the template only — design fields only; sections and
+   * product data are untouched. */
+  const changeLpTemplate = useCallback(
+    async (id: string, templateId: string) => {
+      const ok = await updateLpPage(id, { template: templateId });
+      if (ok) showToast("Template changed — your sections and content are kept");
+    },
+    [updateLpPage, showToast]
+  );
+
+  /** Real per-page stats from landing_page_events (grouped by event
+   * in code; uniqueVisitors = distinct visitor_id among page_view
+   * rows) + orders for the product. All real numbers, no fake data;
+   * on error returns zeros and the UI shows "no data yet". */
+  const loadLpStats = useCallback(
+    async (landingPageId: string, productId: string): Promise<LpStats> => {
+      const zeros: LpStats = {
+        views: 0,
+        uniqueVisitors: 0,
+        ctaClicks: 0,
+        checkouts: 0,
+        orders: 0,
+        conversion: 0,
+      };
+      if (!vendor) return zeros;
+      try {
+        const supabase = getDashboardSupabase();
+        const { data, error } = await supabase
+          .from("landing_page_events")
+          .select("event, visitor_id")
+          .eq("landing_page_id", landingPageId)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        const rows = (data ?? []) as Array<{ event?: string; visitor_id?: string }>;
+        const views = rows.filter((r) => r.event === "page_view").length;
+        const uniqueVisitors = new Set(
+          rows
+            .filter((r) => r.event === "page_view")
+            .map((r) => String(r.visitor_id ?? ""))
+            .filter((v) => v !== "")
+        ).size;
+        const ctaClicks = rows.filter((r) => r.event === "cta_click").length;
+        const checkouts = rows.filter((r) => r.event === "checkout_initiated").length;
+        // Orders for the product: use the already-loaded provider list
+        // when it has rows; when the vendor has no orders loaded at
+        // all, fall back to a direct count query on orders_seller.
+        let orderCount = orders.filter((o) => o.product_id === productId).length;
+        if (orders.length === 0) {
+          const { count, error: countErr } = await supabase
+            .from("orders_seller")
+            .select("id", { count: "exact", head: true })
+            .eq("vendor_id", vendor.id)
+            .eq("product_id", productId);
+          if (countErr) throw countErr;
+          orderCount = count ?? 0;
+        }
+        return {
+          views,
+          uniqueVisitors,
+          ctaClicks,
+          checkouts,
+          orders: orderCount,
+          conversion: views > 0 ? Math.round((orderCount / views) * 1000) / 10 : 0,
+        };
+      } catch {
+        return zeros;
+      }
+    },
+    [orders, vendor]
+  );
+
+  /** Return the product's existing primary landing page, or create one
+   * when there is none. An existing primary is returned UNCHANGED —
+   * its custom sections are NEVER overwritten. Called from saveProduct
+   * when the form's Landing Page Settings has Enable + Auto Generate. */
+  const ensurePrimaryLpForProduct = useCallback(
+    async (productId: string, lpSettings: LpFormSettings): Promise<LpPage | null> => {
+      const existing = landingPages.find(
+        (lp) => lp.product_id === productId && lp.is_primary
+      );
+      if (existing) return existing;
+      return createLpPage(productId, {
+        template: lpSettings.template,
+        publish: lpSettings.publishAfterCreate,
+      });
+    },
+    [createLpPage, landingPages]
+  );
+
   const saveProduct = useCallback(
     async (
       input: ProductFormInput,
@@ -1588,9 +2265,23 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         editingProduct ? prev.map((p) => (p.id === editingProduct.id ? row : p)) : [row, ...prev]
       );
       showToast(editingProduct ? "Product updated! (0 credits)" : "Product published! (0 credits)");
+      // Landing Page Settings (Module 3): when the form has Enable ON +
+      // Auto Generate, make sure the product has a primary landing
+      // page. A landing-page failure must NOT fail the product save —
+      // the product is already saved; say so honestly instead.
+      // CSV rows never carry landingPage, so this is a no-op there.
+      if (input.landingPage?.enabled && input.landingPage.autoGenerate) {
+        try {
+          const lp = await ensurePrimaryLpForProduct(row.id, input.landingPage);
+          if (!lp) showToast("Product saved — landing page could not be created.");
+        } catch (err) {
+          console.warn("Landing page could not be created for the saved product.", err);
+          showToast("Product saved — landing page could not be created.");
+        }
+      }
       return { ok: true, slug };
     },
-    [products, showToast, vendor]
+    [ensurePrimaryLpForProduct, products, showToast, vendor]
   );
 
   const toggleProductActive = useCallback(
@@ -2591,32 +3282,48 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [sPixel, sCapi, sTiktok, vendor]
   );
 
-  const updateStore = useCallback((patch: Partial<StoreSettings>) => {
-    setStoreSettings((s) => ({ ...s, ...patch }));
-    setStoreSaveMsg(null);
-  }, []);
+  const updateStore = useCallback(
+    (patch: Partial<StoreSettings>) => {
+      setStoreSettings((s) => ({ ...s, ...patch }));
+      setStoreSaveMsg(null);
+      setDirty(true);
+    },
+    [setDirty]
+  );
 
-  const moveBanner = useCallback((i: number, dir: -1 | 1) => {
-    setStoreSettings((s) => {
-      const banners = [...s.banners];
+  const moveBanner = useCallback(
+    (i: number, dir: -1 | 1) => {
       const j = i + dir;
-      if (j < 0 || j >= banners.length) return s;
-      [banners[i], banners[j]] = [banners[j], banners[i]];
-      return { ...s, banners };
-    });
-  }, []);
+      if (j < 0 || j >= storeSettings.banners.length) return;
+      setStoreSettings((s) => {
+        const banners = [...s.banners];
+        [banners[i], banners[j]] = [banners[j], banners[i]];
+        return { ...s, banners };
+      });
+      setStoreSaveMsg(null);
+      setDirty(true);
+    },
+    [setDirty, storeSettings.banners]
+  );
 
-  const moveSection = useCallback((i: number, dir: -1 | 1) => {
-    setStoreSettings((s) => {
-      const sections = [...s.sections];
+  const moveSection = useCallback(
+    (i: number, dir: -1 | 1) => {
       const j = i + dir;
-      if (j < 0 || j >= sections.length) return s;
-      [sections[i], sections[j]] = [sections[j], sections[i]];
-      return { ...s, sections };
-    });
-  }, []);
+      if (j < 0 || j >= storeSettings.sections.length) return;
+      setStoreSettings((s) => {
+        const sections = [...s.sections];
+        [sections[i], sections[j]] = [sections[j], sections[i]];
+        return { ...s, sections };
+      });
+      setStoreSaveMsg(null);
+      setDirty(true);
+    },
+    [setDirty, storeSettings.sections]
+  );
 
-  const saveStoreSettings = useCallback(async () => {
+  /** Save the current design as a DRAFT only — the live store keeps
+   * showing the last published design until publish() runs. */
+  const saveDraftStore = useCallback(async () => {
     if (!vendor) return;
     setStoreSaveMsg(null);
     setStoreSaveBusy(true);
@@ -2624,17 +3331,164 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       const supabase = getDashboardSupabase();
       const { error } = await supabase
         .from("vendors")
-        .update({ theme_settings: storeSettings })
+        .update({ theme_settings_draft: storeSettings })
         .eq("id", vendor.id);
       if (error) throw error;
-      setStoreSaveMsg("Store design saved & published — your live store now uses this design.");
-      showToast("Store design published!");
+      setDraftSavedAt(new Date().toISOString());
+      setHasDbDraft(true);
+      setDirty(false);
+      setStoreSaveMsg(
+        "Draft saved — not published yet. Your live store still shows the last published design."
+      );
     } catch (err) {
-      setStoreSaveMsg(err instanceof Error ? err.message : "Could not save store design.");
+      setStoreSaveMsg(
+        `Could not save draft: ${err instanceof Error ? err.message : "database error"}`
+      );
     } finally {
       setStoreSaveBusy(false);
     }
-  }, [showToast, storeSettings, vendor]);
+  }, [setDirty, storeSettings, vendor]);
+
+  /** Publish the current design live. Version history is a bonus, not
+   * a blocker: if store_theme_versions / migration 0012 has not run
+   * yet, the version insert fails, is logged, and publishing still
+   * proceeds. But if the vendors update itself fails (e.g. the draft /
+   * updated_at columns do not exist yet), the error is surfaced
+   * honestly and the draft is NOT cleared. */
+  const publishStore = useCallback(async () => {
+    if (!vendor) return;
+    setStoreSaveMsg(null);
+    setStoreSaveBusy(true);
+    const nowIso = new Date().toISOString();
+    try {
+      const supabase = getDashboardSupabase();
+      try {
+        const { data: latest } = await supabase
+          .from("store_theme_versions")
+          .select("version_no")
+          .eq("vendor_id", vendor.id)
+          .order("version_no", { ascending: false })
+          .limit(1);
+        let versionNo = 1;
+        if (latest && latest.length > 0) {
+          versionNo = Number((latest[0] as Record<string, unknown>).version_no ?? 0) + 1;
+        }
+        const insertOnce = (n: number) =>
+          supabase.from("store_theme_versions").insert({
+            vendor_id: vendor.id,
+            version_no: n,
+            settings: storeSettings,
+            label: "",
+          });
+        const { error: vErr } = await insertOnce(versionNo);
+        if (vErr) {
+          // Unique violation (two publishes raced on the same number):
+          // retry once with the next number.
+          if (String((vErr as { code?: string }).code) === "23505") {
+            const retry = await insertOnce(versionNo + 1);
+            if (retry.error) throw retry.error;
+          } else {
+            throw vErr;
+          }
+        }
+      } catch (vErr) {
+        console.warn(
+          "Store theme version history unavailable — publishing without a version snapshot.",
+          vErr
+        );
+      }
+      const { error } = await supabase
+        .from("vendors")
+        .update({
+          theme_settings: storeSettings,
+          theme_settings_draft: null,
+          theme_settings_updated_at: nowIso,
+        })
+        .eq("id", vendor.id);
+      if (error) throw error;
+      setPublishedSettings(storeSettings);
+      setPublishedAt(nowIso);
+      setDraftSavedAt(null);
+      setHasDbDraft(false);
+      setDirty(false);
+      setStoreSaveMsg("Store design published — your live store now uses this design.");
+      showToast("Store design published!");
+    } catch (err) {
+      setStoreSaveMsg(
+        `Could not publish: ${err instanceof Error ? err.message : "database error"}`
+      );
+    } finally {
+      setStoreSaveBusy(false);
+    }
+  }, [setDirty, showToast, storeSettings, vendor]);
+
+  /** Alias of publish — the old customize page calls save(). */
+  const saveStoreSettings = publishStore;
+
+  /** Throw the draft away and go back to the last published design. */
+  const discardDraftStore = useCallback(async () => {
+    if (!vendor) return;
+    setStoreSaveMsg(null);
+    if (hasDbDraft || draftSavedAt !== null) {
+      setStoreSaveBusy(true);
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("vendors")
+          .update({ theme_settings_draft: null })
+          .eq("id", vendor.id);
+        if (error) throw error;
+        setHasDbDraft(false);
+      } catch (err) {
+        setStoreSaveMsg(
+          `Could not discard draft: ${err instanceof Error ? err.message : "database error"}`
+        );
+        setStoreSaveBusy(false);
+        return;
+      }
+      setStoreSaveBusy(false);
+    }
+    setStoreSettings(publishedSettings);
+    setDraftSavedAt(null);
+    setDirty(false);
+    setStoreSaveMsg("Draft discarded — showing the last published design.");
+  }, [draftSavedAt, hasDbDraft, publishedSettings, setDirty, vendor]);
+
+  /** Load the vendor's saved design versions (newest first, max 20).
+   * Silent on error (e.g. migration 0012 not run yet): versions are a
+   * bonus, never a blocker — the list just stays empty. */
+  const loadVersions = useCallback(async () => {
+    if (!vendor) return;
+    setVersionsBusy(true);
+    try {
+      const supabase = getDashboardSupabase();
+      const { data, error } = await supabase
+        .from("store_theme_versions")
+        .select("id, version_no, label, created_at, settings")
+        .eq("vendor_id", vendor.id)
+        .order("version_no", { ascending: false })
+        .limit(20);
+      if (error) throw error;
+      setThemeVersions((data as StoreThemeVersion[] | null) ?? []);
+      setVersionsMsg(null);
+    } catch {
+      setThemeVersions([]);
+      setVersionsMsg(null);
+    } finally {
+      setVersionsBusy(false);
+    }
+  }, [vendor]);
+
+  /** Load a version into the editor as a DRAFT — never straight to
+   * live. The vendor must publish to make it live. */
+  const restoreVersion = useCallback(
+    (v: StoreThemeVersion) => {
+      setStoreSettings(parseStoreSettings(v.settings));
+      setDirty(true);
+      setStoreSaveMsg("Version restored to draft — publish to make it live.");
+    },
+    [setDirty]
+  );
 
   const previewProducts = useMemo(() => {
     const list = [...products];
@@ -2763,6 +3617,23 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     saveProduct,
     toggleProductActive,
     deleteProduct,
+    landingPages: {
+      pages: landingPages,
+      loading: lpLoading,
+      error: lpError,
+      createLpPage,
+      updateLpPage,
+      publishLpPage,
+      unpublishLpPage,
+      discardLpDraft,
+      loadLpVersions,
+      restoreLpVersion,
+      duplicateLpPage,
+      deleteLpPage,
+      changeLpTemplate,
+      loadLpStats,
+      ensurePrimaryLpForProduct,
+    },
     generatePoster,
     exportCsv,
     importCsv,
@@ -2789,10 +3660,22 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     },
     customize: {
       settings: storeSettings,
+      publishedSettings,
+      draftSavedAt,
+      publishedAt,
+      dirty: customizeDirty,
+      versions: themeVersions,
+      versionsBusy,
+      versionsMsg,
       update: updateStore,
       moveBanner,
       moveSection,
       save: saveStoreSettings,
+      saveDraft: saveDraftStore,
+      publish: publishStore,
+      discardDraft: discardDraftStore,
+      loadVersions,
+      restoreVersion,
       busy: storeSaveBusy,
       msg: storeSaveMsg,
       previewProducts,

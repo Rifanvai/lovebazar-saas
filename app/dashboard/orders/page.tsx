@@ -1755,8 +1755,9 @@ function OrdersContent() {
         ))}
       </div>
 
-      {/* Filter tabs */}
-      <div className="flex gap-1.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {/* Filter tabs — scroll on phones; wrap into full rows on desktop so the
+          last tab ("Return / Refund") is never sliced at the screen edge. */}
+      <div className="flex gap-1.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] lg:flex-wrap lg:overflow-x-visible lg:pr-0 lg:[mask-image:none] [&::-webkit-scrollbar]:hidden">
         {TABS.map((t) => (
           <button
             key={t.id}

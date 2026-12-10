@@ -24,8 +24,20 @@
  *  - Payment badges: only bKash / Nagad / COD are shown — those are the
  *    real checkout methods. Rocket / Visa appear in the dashboard preview
  *    but checkout does not accept them, so they are not shown here.
- *  - Accent colour: no surface in this design uses a second accent (the
- *    preview only uses primaryColor either), so it is not applied.
+ *  - Accent colour: used for the newsletter subscribe button, the
+ *    promo-banner bar/button and the image-text button.
+ *  - Phase 1 (Advanced Store Builder): background/text colours,
+ *    heading font, button style, card radius/shadow, mobile logo,
+ *    favicon and footer copyright are wired from the settings, and
+ *    the 10 new section kinds (categories, trending, collections,
+ *    promo-grid, image-banner, promo-banner, newsletter, image-text,
+ *    custom-html, testimonials) render from real data only. Custom
+ *    HTML is rendered only through sanitizeHtml (see
+ *    app/dashboard/_lib/sanitize.ts). Newsletter signup has NO real
+ *    endpoint yet (POST /api/leads is an abandoned-checkout lead
+ *    requiring name + BD phone, with no email field), so the section
+ *    shows an honest "will be available soon" note and no button
+ *    that pretends to work.
  *  - Banners: only the first banner with an image is shown, same as the
  *    dashboard preview (no carousel exists on the storefront).
  *  - "Verified" badge: REMOVED — no verification process exists, so no
@@ -52,6 +64,7 @@ import {
   parseStoreSettings,
   type StoreSettings,
 } from "../dashboard/_lib/types";
+import { sanitizeHtml } from "../dashboard/_lib/sanitize";
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -153,6 +166,38 @@ function safeBannerLink(link: string | undefined | null): string | null {
   return null;
 }
 
+/** 6-digit hex colour or null (invalid / blank). Used for every
+ *  vendor-supplied colour so a bad value can never break the page. */
+function validHex(value: string | undefined | null): string | null {
+  const v = (value ?? "").trim();
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v : null;
+}
+
+/**
+ * Resolve a section's kind: parseStoreSettings preserves duplicates
+ * with suffixed ids ("featured-2"), so strip a trailing "-<digits>"
+ * before looking the kind up.
+ */
+function sectionBaseKind(id: string): string {
+  return id.replace(/-\d+$/, "");
+}
+
+/** Products shown cap from a section config (default 6, clamp 1..12). */
+function clampSectionLimit(v: number | undefined): number {
+  if (typeof v !== "number" || !Number.isFinite(v)) return SECTION_LIMIT;
+  return Math.min(12, Math.max(1, Math.round(v)));
+}
+
+/** Button corner radius from the vendor's buttonStyle setting. */
+function buttonRadiusClass(style: string): string {
+  return style === "pill" ? "rounded-full" : style === "square" ? "rounded-none" : "rounded-xl";
+}
+
+/** Card shadow from the vendor's shadowStyle setting. */
+function cardShadowClass(style: string): string {
+  return style === "none" ? "shadow-none" : style === "strong" ? "shadow-lg" : "shadow-sm";
+}
+
 /** Newest first (created_at desc). Used for New Arrivals and as the honest
  *  fallback for Best Sellers / "featured" — see the sold-data note above. */
 function byNewest(a: ProductRow, b: ProductRow): number {
@@ -218,7 +263,10 @@ function ProductCard({
       ? Math.max(1, Math.round((1 - p.offer_price / p.regular_price) * 100))
       : 0;
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <article
+      className={`flex flex-col overflow-hidden border border-gray-200 bg-white ${cardShadowClass(settings.shadowStyle)}`}
+      style={{ borderRadius: settings.borderRadius }}
+    >
       <a href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
@@ -278,7 +326,7 @@ function ProductCard({
         )}
         <a
           href={productLink}
-          className={`mt-3 rounded-full px-4 py-2.5 text-center text-sm font-bold text-white ${
+          className={`mt-3 ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2.5 text-center text-sm font-bold text-white ${
             outOfStock ? "cursor-not-allowed bg-gray-400" : ""
           }`}
           style={outOfStock ? undefined : { backgroundColor: primary }}
@@ -405,14 +453,29 @@ function VendorStorefrontPageInner() {
     FONT_OPTIONS.find((f) => f.id === settings.fontFamily)?.stack ??
     FONT_OPTIONS[0].stack;
 
+  // Heading font: its own FONT_OPTIONS stack for h1/h2 headings.
+  const headingStack =
+    FONT_OPTIONS.find((f) => f.id === settings.headingFont)?.stack ??
+    FONT_OPTIONS[0].stack;
+
   const primary =
     typeof settings.primaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(settings.primaryColor)
       ? settings.primaryColor
       : "#F85606";
 
+  // Brand colours (validated hex; invalid values fall back honestly).
+  const pageBg = validHex(settings.backgroundColor) ?? "#FFFFFF";
+  const pageText = validHex(settings.textColor);
+  const accent = validHex(settings.accentColor) ?? "#FF6A00";
+  // Secondary colour: only used when it is a valid hex, otherwise the
+  // buttons keep their current gray-900.
+  const secondary = validHex(settings.secondaryColor);
+
   // Store identity overrides from Customize (fall back to the vendor row).
   const displayName = settings.storeName.trim() || vendor?.store_name || vendor?.store_slug || "Store";
   const displayLogo = settings.logoUrl.trim() || vendor?.logo_url || null;
+  // Mobile-only logo override (empty = reuse the desktop logo).
+  const displayMobileLogo = settings.mobileLogoUrl.trim() || null;
   const heroBanner = (settings.banners ?? []).find((b) => b?.image);
 
   // Business address: the vendors.business_address column first
@@ -466,7 +529,18 @@ function VendorStorefrontPageInner() {
     setMeta("property", "og:title", title);
     setMeta("property", "og:description", settings.seoDescription.trim());
     setMeta("property", "og:image", settings.shareImage.trim());
-  }, [settings.seoTitle, settings.seoDescription, settings.shareImage, displayName]);
+    // Favicon: only when the vendor set a non-blank http(s) URL.
+    const fav = settings.faviconUrl.trim();
+    if (fav.startsWith("http://") || fav.startsWith("https://")) {
+      let link = document.querySelector('link[rel="icon"]') as HTMLLinkElement | null;
+      if (!link) {
+        link = document.createElement("link");
+        link.setAttribute("rel", "icon");
+        document.head.appendChild(link);
+      }
+      link.setAttribute("href", fav);
+    }
+  }, [settings.seoTitle, settings.seoDescription, settings.shareImage, settings.faviconUrl, displayName]);
 
   /* ---------- Category filtering (?category=<slug>) ---------- */
   const activeCategory = categories.find((c) => c.slug === categorySlug) ?? null;
@@ -498,17 +572,22 @@ function VendorStorefrontPageInner() {
   const sectionProducts = useMemo(() => {
     const featuredPinned = categoryPool.filter((p) => p.pinned);
     // Featured: pinned products; fall back to all products if none pinned.
-    const featured = (featuredPinned.length > 0 ? featuredPinned : categoryPool).slice(0, SECTION_LIMIT);
+    // Lists are NOT sliced here: each section render caps them with its
+    // own config limit (default 6, up to 12).
+    const featured = featuredPinned.length > 0 ? featuredPinned : categoryPool;
     // Best Sellers: no sold data exists, so newest first (labelled honestly
     // in the section heading below — never invent a sold count).
-    const best = [...categoryPool].sort(byNewest).slice(0, SECTION_LIMIT);
+    const best = [...categoryPool].sort(byNewest);
     // New Arrivals: newest first.
-    const newest = [...categoryPool].sort(byNewest).slice(0, SECTION_LIMIT);
+    const newest = [...categoryPool].sort(byNewest);
     // Flash Deals: offer price below the regular price.
-    const deals = categoryPool
-      .filter((p) => p.offer_price !== null && p.offer_price < p.regular_price)
-      .slice(0, SECTION_LIMIT);
-    return { featured, best, new: newest, deals };
+    const deals = categoryPool.filter(
+      (p) => p.offer_price !== null && p.offer_price < p.regular_price
+    );
+    // Trending: no trending data exists (no views/sales tracking on the
+    // storefront), so newest first, labelled honestly where it is shown.
+    const trending = [...categoryPool].sort(byNewest);
+    return { featured, best, new: newest, deals, trending };
   }, [categoryPool]);
 
   /* ---------- Main product list: sort order + search ---------- */
@@ -571,7 +650,11 @@ function VendorStorefrontPageInner() {
   return (
     <main
       className="mx-auto max-w-6xl px-4 py-6 sm:py-8"
-      style={{ fontFamily: fontStack }}
+      style={{
+        fontFamily: fontStack,
+        backgroundColor: pageBg,
+        ...(pageText ? { color: pageText } : {}),
+      }}
     >
       {/* ---------- Announcement bar (from Store Customize) ---------- */}
       {settings.announcementEnabled && settings.announcementText.trim() !== "" && (
@@ -583,19 +666,36 @@ function VendorStorefrontPageInner() {
       {/* ---------- Store Header ---------- */}
       <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
         {displayLogo ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={displayLogo}
-            alt={displayName}
-            className="h-16 w-16 rounded-2xl object-cover"
-          />
+          displayMobileLogo ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={displayMobileLogo}
+                alt={displayName}
+                className="block h-16 w-16 rounded-2xl object-cover sm:hidden"
+              />
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={displayLogo}
+                alt={displayName}
+                className="hidden h-16 w-16 rounded-2xl object-cover sm:block"
+              />
+            </>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={displayLogo}
+              alt={displayName}
+              className="h-16 w-16 rounded-2xl object-cover"
+            />
+          )
         ) : (
           <span className="flex h-16 w-16 items-center justify-center rounded-2xl text-2xl font-extrabold text-white" style={{ backgroundColor: primary }}>
             {displayName.trim().charAt(0).toUpperCase()}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-2xl font-extrabold tracking-tight text-gray-900">
+          <h1 className="truncate text-2xl font-extrabold tracking-tight text-gray-900" style={{ fontFamily: headingStack }}>
             {displayName}
           </h1>
           {settings.slogan && <p className="mt-0.5 truncate text-sm text-gray-500">{settings.slogan}</p>}
@@ -618,13 +718,13 @@ function VendorStorefrontPageInner() {
               (safeBannerLink(heroBanner.buttonLink) ? (
                 <a
                   href={safeBannerLink(heroBanner.buttonLink) as string}
-                  className="mt-2 inline-block rounded-full px-4 py-2 text-sm font-bold text-white"
+                  className={`mt-2 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`}
                   style={{ backgroundColor: primary }}
                 >
                   {heroBanner.buttonText}
                 </a>
               ) : (
-                <span className="mt-2 inline-block rounded-full px-4 py-2 text-sm font-bold text-white" style={{ backgroundColor: primary }}>
+                <span className={`mt-2 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`} style={{ backgroundColor: primary }}>
                   {heroBanner.buttonText}
                 </span>
               ))}
@@ -636,23 +736,46 @@ function VendorStorefrontPageInner() {
       {settings.sections
         .filter((sec) => sec.enabled)
         .map((sec) => {
-          if (sec.id === "story") {
+          // Resolve the section kind (duplicates carry suffixed ids
+          // like "featured-2" — see sectionBaseKind). Every section
+          // render below applies the saved config the same way.
+          const kind = sectionBaseKind(sec.id);
+          const cfg = sec.config;
+          const limit = clampSectionLimit(cfg?.limit);
+          const spacingCls =
+            cfg?.spacing === "compact" ? "mt-4" : cfg?.spacing === "roomy" ? "mt-12" : "mt-8";
+          const sectionBg = validHex(cfg?.background);
+          const alignCls = cfg?.align === "center" ? "text-center" : "text-left";
+          const sectionCls = `${spacingCls}${sectionBg ? " rounded-2xl p-4" : ""}`;
+          const sectionStyle = sectionBg ? { backgroundColor: sectionBg } : undefined;
+          const subheading =
+            cfg?.subheading && cfg.subheading.trim() !== "" ? cfg.subheading : null;
+          const headingStyle = { fontFamily: headingStack };
+          if (kind === "story") {
             return (
-              <section key={sec.id} className="mt-8">
-                <h2 className="text-lg font-extrabold text-gray-900">{sec.title}</h2>
-                <p className="mt-2 text-sm leading-relaxed text-gray-600">
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                <p className={`mt-2 text-sm leading-relaxed text-gray-600 ${alignCls}`}>
                   {settings.about.trim() !== ""
                     ? settings.about
-                    : "The vendor hasn't shared their story yet."}
+                    : settings.brandDescription.trim() !== ""
+                      ? settings.brandDescription
+                      : "The vendor hasn't shared their story yet."}
                 </p>
               </section>
             );
           }
-          if (sec.id === "video") {
+          if (kind === "video") {
             const videoUrl = settings.storeVideoUrl.trim();
             return (
-              <section key={sec.id} className="mt-8">
-                <h2 className="text-lg font-extrabold text-gray-900">{sec.title}</h2>
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
                 {videoUrl ? (
                   // eslint-disable-next-line jsx-a11y/media-has-caption
                   <video
@@ -668,10 +791,13 @@ function VendorStorefrontPageInner() {
               </section>
             );
           }
-          if (sec.id === "reviews") {
+          if (kind === "reviews") {
             return (
-              <section key={sec.id} className="mt-8">
-                <h2 className="text-lg font-extrabold text-gray-900">{sec.title}</h2>
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
                 {reviews.length === 0 ? (
                   <p className="mt-2 text-sm text-gray-500">
                     No customer reviews yet — reviews will appear here when customers review products from this store.
@@ -679,7 +805,7 @@ function VendorStorefrontPageInner() {
                 ) : (
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
                     {reviews.slice(0, REVIEWS_LIMIT).map((r) => (
-                      <figure key={r.id} className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
+                      <figure key={r.id} className={`border border-gray-200 bg-white p-4 ${cardShadowClass(settings.shadowStyle)}`} style={{ borderRadius: settings.borderRadius }}>
                         <span className="flex gap-0.5" aria-label={`${r.rating} out of 5 stars`}>
                           {[1, 2, 3, 4, 5].map((n) => (
                             <StarIcon key={n} filled={n <= r.rating} />
@@ -701,28 +827,361 @@ function VendorStorefrontPageInner() {
               </section>
             );
           }
-          // Product sections: featured / best / new / deals.
+          if (kind === "categories") {
+            // Lists ALL of the vendor's categories regardless of the
+            // active category filter — it is a navigation section.
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                {categories.length === 0 ? (
+                  <p className="mt-2 text-sm text-gray-500">No categories yet.</p>
+                ) : (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                    {categories.map((c) => {
+                      const count = products.filter((p) => p.category_id === c.id).length;
+                      return (
+                        <a
+                          key={c.id}
+                          href={`/${vendor.store_slug}?category=${c.slug}`}
+                          className={`flex items-center justify-between gap-2 border border-gray-200 bg-white p-4 ${cardShadowClass(settings.shadowStyle)}`}
+                          style={{ borderRadius: settings.borderRadius }}
+                        >
+                          <span className="text-sm font-bold text-gray-900">{c.name}</span>
+                          <span className="shrink-0 text-xs text-gray-500">
+                            {count} product{count === 1 ? "" : "s"}
+                          </span>
+                        </a>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            );
+          }
+          if (kind === "collections") {
+            const catId = cfg?.categoryId?.trim() ?? "";
+            // One chosen category: that category's products (up to limit).
+            if (catId !== "") {
+              const cat = categories.find((c) => c.id === catId);
+              const list = cat
+                ? categoryPool.filter((p) => p.category_id === cat.id).slice(0, limit)
+                : [];
+              return (
+                <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                  <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                  {subheading && (
+                    <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                  )}
+                  {list.length === 0 ? (
+                    <p className="mt-2 text-sm text-gray-500">
+                      {cat ? `No products in ${cat.name} yet.` : "This collection is not available."}
+                    </p>
+                  ) : (
+                    <div className={`${gridCls} mt-3`}>
+                      {list.map((p) => (
+                        <ProductCard
+                          key={p.id}
+                          p={p}
+                          storeSlug={vendor.store_slug}
+                          primary={primary}
+                          settings={settings}
+                          rating={ratingsByProduct.get(p.id)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              );
+            }
+            // No category chosen: up to 3 categories, each with its name
+            // + up to 4 products. Categories with no products are skipped.
+            const groups = categories
+              .map((c) => ({
+                c,
+                items: categoryPool.filter((p) => p.category_id === c.id).slice(0, 4),
+              }))
+              .filter((g) => g.items.length > 0)
+              .slice(0, 3);
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                {groups.length === 0 ? (
+                  <p className="mt-2 text-sm text-gray-500">
+                    {categories.length === 0
+                      ? "No collections yet — the vendor hasn't added any categories."
+                      : "No products in any collection yet."}
+                  </p>
+                ) : (
+                  groups.map((g) => (
+                    <div key={g.c.id} className="mt-4">
+                      <a
+                        href={`/${vendor.store_slug}?category=${g.c.slug}`}
+                        className="text-base font-extrabold text-gray-900 hover:underline"
+                        style={{ fontFamily: headingStack }}
+                      >
+                        {g.c.name}
+                      </a>
+                      <div className={`${gridCls} mt-2`}>
+                        {g.items.map((p) => (
+                          <ProductCard
+                            key={p.id}
+                            p={p}
+                            storeSlug={vendor.store_slug}
+                            primary={primary}
+                            settings={settings}
+                            rating={ratingsByProduct.get(p.id)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </section>
+            );
+          }
+          if (kind === "promo-grid") {
+            // 2nd and 3rd slides that have images (the hero uses the 1st).
+            const tiles = settings.banners.filter((b) => b?.image).slice(1, 3);
+            // A promo area with nothing to promote renders nothing at all.
+            if (tiles.length === 0) return null;
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                  {tiles.map((b, i) => (
+                    <div key={i} className="relative overflow-hidden" style={{ borderRadius: settings.borderRadius }}>
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={b.image} alt={b.headline ?? "Promotion"} className="aspect-[16/9] w-full object-cover" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+                      <div className="absolute inset-x-4 bottom-4">
+                        {b.headline && <p className="text-base font-extrabold text-white">{b.headline}</p>}
+                        {b.subtext && <p className="mt-1 text-sm text-white/85">{b.subtext}</p>}
+                        {b.buttonText &&
+                          (safeBannerLink(b.buttonLink) ? (
+                            <a
+                              href={safeBannerLink(b.buttonLink) as string}
+                              className={`mt-2 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`}
+                              style={{ backgroundColor: primary }}
+                            >
+                              {b.buttonText}
+                            </a>
+                          ) : (
+                            <span className={`mt-2 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`} style={{ backgroundColor: primary }}>
+                              {b.buttonText}
+                            </span>
+                          ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          }
+          if (kind === "image-banner") {
+            const img = cfg?.image?.trim() ?? "";
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                {img === "" ? (
+                  <p className="mt-2 text-sm text-gray-500">No banner image set yet.</p>
+                ) : (
+                  <div className="relative mt-3 overflow-hidden" style={{ borderRadius: settings.borderRadius }}>
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={img} alt={sec.title} className="aspect-[16/6] w-full object-cover" />
+                    <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+                    {cfg?.buttonText && (
+                      <div className="absolute inset-x-4 bottom-4">
+                        {safeBannerLink(cfg.buttonLink) ? (
+                          <a
+                            href={safeBannerLink(cfg.buttonLink) as string}
+                            className={`inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`}
+                            style={{ backgroundColor: primary }}
+                          >
+                            {cfg.buttonText}
+                          </a>
+                        ) : (
+                          <span className={`inline-block ${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold text-white`} style={{ backgroundColor: primary }}>
+                            {cfg.buttonText}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </section>
+            );
+          }
+          if (kind === "promo-banner") {
+            // Coloured bar: config background when it is a valid hex,
+            // otherwise the accent colour. The button is white text on
+            // the accent colour, with a white ring so it stays visible
+            // when the bar itself is the accent colour.
+            const barBg = sectionBg ?? accent;
+            return (
+              <section key={sec.id} className={spacingCls}>
+                <div className="rounded-2xl p-5 text-center" style={{ backgroundColor: barBg }}>
+                  <h2 className="text-lg font-extrabold text-white" style={headingStyle}>{sec.title}</h2>
+                  {subheading && <p className="mt-1 text-sm text-white/85">{subheading}</p>}
+                  {cfg?.buttonText &&
+                    (safeBannerLink(cfg.buttonLink) ? (
+                      <a
+                        href={safeBannerLink(cfg.buttonLink) as string}
+                        className={`mt-3 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-bold text-white ring-1 ring-white/60`}
+                        style={{ backgroundColor: accent }}
+                      >
+                        {cfg.buttonText}
+                      </a>
+                    ) : (
+                      <span className={`mt-3 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-bold text-white ring-1 ring-white/60`} style={{ backgroundColor: accent }}>
+                        {cfg.buttonText}
+                      </span>
+                    ))}
+                </div>
+              </section>
+            );
+          }
+          if (kind === "newsletter") {
+            // NO real newsletter endpoint exists: POST /api/leads only
+            // records abandoned-checkout leads (it requires a customer
+            // name + a valid Bangladesh mobile number and has no email
+            // field), and no other leads/newsletter route exists. Do NOT
+            // fake a working form — honest note, no submit button.
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                <p className={`mt-2 text-sm text-gray-500 ${alignCls}`}>
+                  Newsletter signup will be available soon.
+                </p>
+              </section>
+            );
+          }
+          if (kind === "image-text") {
+            const img = cfg?.image?.trim() ?? "";
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <div className="grid gap-4 md:grid-cols-2 md:items-center">
+                  {img !== "" && (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={img} alt={sec.title} className="w-full object-cover" style={{ borderRadius: settings.borderRadius }} />
+                  )}
+                  <div className={alignCls}>
+                    <h2 className="text-lg font-extrabold text-gray-900" style={headingStyle}>{sec.title}</h2>
+                    {subheading && <p className="mt-1 text-sm text-gray-600">{subheading}</p>}
+                    {cfg?.buttonText &&
+                      (safeBannerLink(cfg.buttonLink) ? (
+                        <a
+                          href={safeBannerLink(cfg.buttonLink) as string}
+                          className={`mt-3 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-bold text-white`}
+                          style={{ backgroundColor: accent }}
+                        >
+                          {cfg.buttonText}
+                        </a>
+                      ) : (
+                        <span className={`mt-3 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-bold text-white`} style={{ backgroundColor: accent }}>
+                          {cfg.buttonText}
+                        </span>
+                      ))}
+                  </div>
+                </div>
+              </section>
+            );
+          }
+          if (kind === "custom-html") {
+            // ONLY the sanitized output is ever rendered. Empty HTML
+            // hides the section entirely.
+            const html = cfg?.customHtml ?? "";
+            if (html.trim() === "") return null;
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(html) }} />
+              </section>
+            );
+          }
+          if (kind === "testimonials") {
+            // Same approved-reviews data as the reviews section, as
+            // quote cards. Same honest empty text when there are none.
+            return (
+              <section key={sec.id} className={sectionCls} style={sectionStyle}>
+                <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+                {subheading && (
+                  <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+                )}
+                {reviews.length === 0 ? (
+                  <p className="mt-2 text-sm text-gray-500">
+                    No customer reviews yet — reviews will appear here when customers review products from this store.
+                  </p>
+                ) : (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {reviews.slice(0, REVIEWS_LIMIT).map((r) => (
+                      <figure key={r.id} className={`border border-gray-200 bg-white p-4 ${cardShadowClass(settings.shadowStyle)}`} style={{ borderRadius: settings.borderRadius }}>
+                        <span className="flex gap-0.5" aria-label={`${r.rating} out of 5 stars`}>
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <StarIcon key={n} filled={n <= r.rating} />
+                          ))}
+                        </span>
+                        {r.comment && (
+                          <blockquote className="mt-2 text-sm italic leading-relaxed text-gray-700">
+                            &ldquo;{r.comment}&rdquo;
+                          </blockquote>
+                        )}
+                        <figcaption className="mt-2 text-xs text-gray-500">
+                          {r.customer_name}
+                          {r.product_title ? ` · ${r.product_title}` : ""}
+                        </figcaption>
+                      </figure>
+                    ))}
+                  </div>
+                )}
+              </section>
+            );
+          }
+          // Product sections: featured / best / new / deals / trending.
           const list =
-            sec.id === "featured"
+            kind === "featured"
               ? sectionProducts.featured
-              : sec.id === "best"
+              : kind === "best"
                 ? sectionProducts.best
-                : sec.id === "new"
+                : kind === "new"
                   ? sectionProducts.new
-                  : sec.id === "deals"
+                  : kind === "deals"
                     ? sectionProducts.deals
-                    : [];
+                    : kind === "trending"
+                      ? sectionProducts.trending
+                      : [];
           return (
-            <section key={sec.id} className="mt-8">
-              <h2 className="text-lg font-extrabold text-gray-900">{sec.title}</h2>
-              {sec.id === "best" && (
-                <p className="mt-0.5 text-xs text-gray-500">
+            <section key={sec.id} className={sectionCls} style={sectionStyle}>
+              <h2 className={`text-lg font-extrabold text-gray-900 ${alignCls}`} style={headingStyle}>{sec.title}</h2>
+              {subheading && (
+                <p className={`mt-1 text-sm text-gray-600 ${alignCls}`}>{subheading}</p>
+              )}
+              {kind === "best" && (
+                <p className={`mt-0.5 text-xs text-gray-500 ${alignCls}`}>
                   Newest first — sold counts aren&apos;t tracked on this store yet.
+                </p>
+              )}
+              {kind === "trending" && (
+                <p className={`mt-0.5 text-xs text-gray-500 ${alignCls}`}>
+                  Newest first — trending data isn&apos;t tracked on this store yet.
                 </p>
               )}
               {list.length === 0 ? (
                 <p className="mt-2 text-sm text-gray-500">
-                  {sec.id === "deals"
+                  {kind === "deals"
                     ? "No flash deals right now — check back soon."
                     : products.length === 0
                       ? "This store has no products listed yet."
@@ -730,7 +1189,7 @@ function VendorStorefrontPageInner() {
                 </p>
               ) : (
                 <div className={`${gridCls} mt-3`}>
-                  {list.map((p) => (
+                  {list.slice(0, limit).map((p) => (
                     <ProductCard
                       key={p.id}
                       p={p}
@@ -763,7 +1222,7 @@ function VendorStorefrontPageInner() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={`Search in ${displayName}…`}
-            className="w-full rounded-full border border-gray-300 bg-white py-3 pl-11 pr-4 text-sm shadow-sm outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+            className={`w-full ${buttonRadiusClass(settings.buttonStyle)} border border-gray-300 bg-white py-3 pl-11 pr-4 text-sm shadow-sm outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100`}
           />
         </label>
       </div>
@@ -773,7 +1232,7 @@ function VendorStorefrontPageInner() {
         <div className="mt-4 flex flex-wrap gap-2" role="navigation" aria-label="Product categories">
           <a
             href={`/${vendor.store_slug}`}
-            className={`rounded-full px-4 py-2 text-sm font-bold ${
+            className={`${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold ${
               !activeCategory ? "text-white" : "bg-white text-gray-700 ring-1 ring-gray-300"
             }`}
             style={!activeCategory ? { backgroundColor: primary } : undefined}
@@ -787,7 +1246,7 @@ function VendorStorefrontPageInner() {
               <a
                 key={c.id}
                 href={`/${vendor.store_slug}?category=${c.slug}`}
-                className={`rounded-full px-4 py-2 text-sm font-bold ${
+                className={`${buttonRadiusClass(settings.buttonStyle)} px-4 py-2 text-sm font-bold ${
                   isActive ? "text-white" : "bg-white text-gray-700 ring-1 ring-gray-300"
                 }`}
                 style={isActive ? { backgroundColor: primary } : undefined}
@@ -801,7 +1260,7 @@ function VendorStorefrontPageInner() {
       )}
 
       {/* ---------- Main product grid ---------- */}
-      <h2 className="mt-6 text-lg font-extrabold text-gray-900">
+      <h2 className="mt-6 text-lg font-extrabold text-gray-900" style={{ fontFamily: headingStack }}>
         {activeCategory ? activeCategory.name : "All Products"}
       </h2>
       {unknownCategory && (
@@ -822,7 +1281,8 @@ function VendorStorefrontPageInner() {
           {products.length > 0 && query.trim() !== "" && (
             <button
               onClick={() => setQuery("")}
-              className="mt-4 rounded-full bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white"
+              className={`mt-4 ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-semibold text-white ${secondary ? "" : "bg-gray-900"}`}
+              style={secondary ? { backgroundColor: secondary } : undefined}
             >
               Clear Search
             </button>
@@ -830,7 +1290,8 @@ function VendorStorefrontPageInner() {
           {products.length > 0 && activeCategory && (
             <a
               href={`/${vendor.store_slug}`}
-              className="ml-2 mt-4 inline-block rounded-full bg-gray-900 px-5 py-2.5 text-sm font-semibold text-white"
+              className={`ml-2 mt-4 inline-block ${buttonRadiusClass(settings.buttonStyle)} px-5 py-2.5 text-sm font-semibold text-white ${secondary ? "" : "bg-gray-900"}`}
+              style={secondary ? { backgroundColor: secondary } : undefined}
             >
               Show All Products
             </a>
@@ -926,7 +1387,9 @@ function VendorStorefrontPageInner() {
           </p>
         )}
         <p className="mt-4 text-center text-xs text-gray-400">
-          Powered by Love Bazar · Cash on Delivery available
+          {settings.footerCopyright.trim() !== ""
+            ? settings.footerCopyright
+            : "Powered by Love Bazar · Cash on Delivery available"}
         </p>
       </footer>
     </main>
