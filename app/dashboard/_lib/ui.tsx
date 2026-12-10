@@ -377,10 +377,15 @@ export function StatusPill({ status }: { status: OrderStatus }) {
   const map: Record<OrderStatus, { bg: string; fg: string; label: string }> = {
     pending: { bg: "#FFF7ED", fg: "#D97706", label: "Pending" },
     confirmed: { bg: "#EFF6FF", fg: "#2563EB", label: "Confirmed" },
+    processing: { bg: "#F3E8FF", fg: "#7C3AED", label: "Processing" },
+    ready_to_ship: { bg: "#ECFEFF", fg: "#0891B2", label: "Ready to Ship" },
     shipped: { bg: "#EFF6FF", fg: "#2563EB", label: "Shipped" },
     delivered: { bg: "#E6F7F3", fg: "#008B74", label: "Delivered" },
     cancelled: { bg: "#FEF2F2", fg: "#DC2626", label: "Cancelled" },
+    failed_delivery: { bg: "#FFF1F2", fg: "#E11D48", label: "Failed Delivery" },
+    return_requested: { bg: "#FFFBEB", fg: "#B45309", label: "Return Requested" },
     returned: { bg: "#FEF2F2", fg: "#DC2626", label: "Returned" },
+    refunded: { bg: "#F3F4F6", fg: "#4B5563", label: "Refunded" },
   };
   // Unknown statuses (e.g. a value added later) fall back to a neutral
   // gray pill showing the raw status text instead of crashing on

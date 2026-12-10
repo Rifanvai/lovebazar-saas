@@ -111,10 +111,23 @@ export type Vendor = {
 
 export type ProductVariant = { size: string; color: string; stock: number };
 
+/** One seller-entered specification row (label + value), stored as a
+ *  JSONB array in products.specifications (migration 0010). */
+export type ProductSpecification = { key: string; value: string };
+
 export type ProductRow = {
   id: string;
   title: string;
   slug: string;
+  /** Seller's own stock-keeping code. Shown on the public product page
+   *  only when filled; never required. */
+  sku: string;
+  /** Seller-entered specification rows. Shown on the public product
+   *  page only when at least one row is filled. */
+  specifications: ProductSpecification[];
+  /** Seller-entered warranty text (e.g. "7-day replacement"). Shown on
+   *  the public product page only when filled. */
+  warranty: string;
   regular_price: number;
   offer_price: number | null;
   buying_cost: number;
@@ -140,10 +153,15 @@ export type ProductRow = {
 export type OrderStatus =
   | "pending"
   | "confirmed"
+  | "processing"
+  | "ready_to_ship"
   | "shipped"
   | "delivered"
   | "cancelled"
-  | "returned";
+  | "failed_delivery"
+  | "return_requested"
+  | "returned"
+  | "refunded";
 
 export type OrderRow = {
   id: string;
@@ -169,9 +187,33 @@ export type OrderRow = {
   courier_name: string | null;
   created_at: string;
   minutes_ago: number;
+  /** When the order was unlocked (null while still locked). Set by the
+   * unlock RPC (migration 0011). */
+  unlocked_at: string | null;
+  /** The vendor's own private note on this order (migration 0011).
+   * Never shown to the customer. */
+  internal_notes: string;
+  /** The seller's own stock-keeping code, from the joined product. */
+  sku: string | null;
+  /** Discount given on this order (migration 0008). */
+  discount_amount: number;
+  /** Coupon code used on this order, if any (migration 0008). */
+  coupon_code: string | null;
+  /** Customer's second phone — visible only after unlock (migration
+   * 0011: NULL while locked, like customer_phone). */
+  alt_phone: string | null;
+  /** Delivery location details — visible only after unlock (migration
+   * 0011: NULL while locked). */
+  district: string | null;
+  upazila: string | null;
+  delivery_instructions: string | null;
   /** True only for a vendor-triggered "Test New Order" simulation. Never counts in stats. */
   is_test?: boolean;
 };
+
+/** One row of the per-order activity timeline (order_events,
+ * migration 0011). `at` is the event's created_at. */
+export type OrderEvent = { id: string; event: string; label: string; at: string; };
 
 export type LeadRow = {
   id: string;

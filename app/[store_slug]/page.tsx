@@ -901,14 +901,14 @@ function VendorStorefrontPageInner() {
             )}
             {settings.showDeliveryPolicy && (
               <p>
-                <span className="font-bold text-gray-900">Delivery:</span> Delivery
-                across Bangladesh — Cash on Delivery available.
+                <span className="font-bold text-gray-900">Delivery:</span>{" "}
+                Delivery across Bangladesh — Cash on Delivery available.
               </p>
             )}
             {settings.showWarranty && (
               <p>
-                <span className="font-bold text-gray-900">Warranty:</span> Check the
-                product page for warranty details before ordering.
+                <span className="font-bold text-gray-900">Warranty:</span>{" "}
+                Check the product page for warranty details before ordering.
               </p>
             )}
           </div>

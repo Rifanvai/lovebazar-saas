@@ -49,6 +49,7 @@ import {
   inputCls,
 } from "../_lib/ui";
 import { formatBdt } from "../_lib/helpers";
+import { MediaUploadButton } from "../_lib/upload";
 import {
   DEFAULT_STORE_SETTINGS,
   FONT_OPTIONS,
@@ -442,6 +443,17 @@ export default function CustomizePage() {
                     className={`${inputCls} min-w-0 flex-1`}
                   />
                 </span>
+                <span className="mt-2 block">
+                  <MediaUploadButton
+                    kind="image"
+                    folder="store"
+                    vendorId={d.vendor?.id}
+                    onUploaded={(url) => c.update({ logoUrl: url })}
+                  />
+                  <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                    Or upload a logo from your phone — JPG, PNG or WebP, under 5 MB.
+                  </span>
+                </span>
               </Field>
               <Field label="Store Name">
                 <input
@@ -478,6 +490,24 @@ export default function CustomizePage() {
                   placeholder="https://…/store.mp4"
                   className={inputCls}
                 />
+                <span className="mt-2 block">
+                  <MediaUploadButton
+                    kind="video"
+                    vendorId={d.vendor?.id}
+                    onUploaded={(url) => c.update({ storeVideoUrl: url })}
+                  />
+                  <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                    Or upload a video from your phone — MP4 or WebM, under 50 MB.
+                  </span>
+                  {/^\s*https?:\/\/[^\s]+\.(mp4|webm)(\?[^\s]*)?\s*$/i.test(s.storeVideoUrl ?? "") && (
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
+                    <video
+                      src={(s.storeVideoUrl ?? "").trim()}
+                      controls
+                      className="mt-2 max-h-44 w-full rounded-xl bg-black"
+                    />
+                  )}
+                </span>
               </Field>
               <ToggleRow
                 label="Announcement Bar"
@@ -574,6 +604,15 @@ export default function CustomizePage() {
                         placeholder="https://…/banner.jpg"
                         className="mt-0.5 h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-[12px] outline-none focus:border-[#F85606]"
                       />
+                      <span className="mt-1.5 block">
+                        <MediaUploadButton
+                          kind="image"
+                          folder="store"
+                          vendorId={d.vendor?.id}
+                          label="Upload banner image"
+                          onUploaded={(url) => updateBanner(idx, { image: url })}
+                        />
+                      </span>
                     </div>
                   </div>
                   <div className="mt-2 grid grid-cols-2 gap-2">
@@ -841,6 +880,17 @@ export default function CustomizePage() {
                     placeholder="https://…/share.jpg"
                     className={`${inputCls} min-w-0 flex-1`}
                   />
+                </span>
+                <span className="mt-2 block">
+                  <MediaUploadButton
+                    kind="image"
+                    folder="store"
+                    vendorId={d.vendor?.id}
+                    onUploaded={(url) => c.update({ shareImage: url })}
+                  />
+                  <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                    Or upload an image from your phone — JPG, PNG or WebP, under 5 MB.
+                  </span>
                 </span>
               </Field>
             </div>

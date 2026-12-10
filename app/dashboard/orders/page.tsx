@@ -10,19 +10,43 @@
  * counts and the visible list both use d.realOrders, so they can
  * never disagree.
  *
- *  - Filter tabs: All / Locked-New / Pending / Confirmed / Shipped /
- *    Delivered / Cancelled / Returned, each with a count. The initial
- *    filter is read from ?filter= (the bell notification links here
- *    with ?filter=locked). The overview links here with ?order=<id> to
- *    expand and highlight one specific order.
+ *  - Summary cards (10) with real counts; clicking a card sets the tab.
+ *  - Filter tabs (10): All / New-Locked / Confirmed / Processing /
+ *    Ready to Ship / Shipped / Delivered / Cancelled / Failed Delivery
+ *    / Return-Refund. The initial filter is read from ?filter= (the
+ *    bell notification links here with ?filter=locked). Old
+ *    ?filter=pending maps to 'locked'; unknown values fall back to 'all'.
+ *    The overview links here with ?order=<id> to expand and highlight
+ *    one specific order.
+ *  - Search (Order ID / Customer Name / Product Name / Phone — phone
+ *    matches unlocked orders only, locked phones are null) + Advanced
+ *    Filters (date range, order status, payment status, courier,
+ *    product) + Clear Filters. Filters combine with the tab (AND).
+ *  - Desktop table (lg+) with checkbox bulk select, pagination and
+ *    rows-per-page; mobile cards below lg (the existing OrderCard,
+ *    improved with a View Details button). No horizontal overflow.
+ *  - Order details drawer: customer / product / payment / courier /
+ *    internal notes (d.saveOrderNote) / activity timeline
+ *    (d.loadOrderEvents). Locked orders show masked placeholders and
+ *    NEVER fetch the real phone/address any other way.
+ *  - Unlock: the Unlock button first opens a confirmation modal
+ *    (1 Credit / ৳5, balance, remaining, exact Bengali text). If
+ *    credits < 1 an Insufficient Credits modal opens instead. No
+ *    credit is deducted before Confirm.
+ *  - Bulk actions: Confirm (unlocked only — locked are skipped and
+ *    the toast says how many and why), Mark as Processing, Export CSV
+ *    (locked rows masked), Print Invoices (d.printInvoices).
+ *    Confirm / Processing / Print each confirm in a modal first.
  *  - Locked orders: masked phone, blurred address, pulsing Unlock
- *    button (1 Credit / ৳5). Insufficient credits is handled by the
- *    provider (toast + recharge modal). A locked order can also be
- *    Rejected — that cancels it for 0 credits, without the unlock RPC.
+ *    button (1 Credit / ৳5). A locked order can also be Rejected —
+ *    that cancels it for 0 credits, without the unlock RPC.
  *  - Unlocked orders: full phone + Call, full address, tracking line
  *    when shipped, "1-Click Copy for Courier" (Name / Phone / Address /
  *    COD amount incl. delivery), status dropdown, Courier / Print
  *    Invoice / In-App Chat actions.
+ *  - Status dropdown offers only valid next statuses (see
+ *    ALLOWED_TRANSITIONS); a locked pending order can never be
+ *    confirmed from the dropdown — unlock is the only path.
  *  - COD is total_amount itself — the order API stores total_amount =
  *    price × qty + delivery, so total + delivery would overcharge.
  *    Every COD figure here uses codAmount() from _lib/helpers.
@@ -37,35 +61,55 @@
  *    shown in large type instead — never a decorative fake barcode.
  *  - Every card expands to an order timeline (Placed → Confirmed →
  *    Shipped → Delivered) plus payment / delivery / tracking details.
+ *  - Payment status: Paid = payment_method != 'COD' OR status ==
+ *    'delivered'; Unpaid = COD and not delivered.
  */
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
+  BadgeCheck,
   Check,
+  CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
+  Cog,
   Copy,
+  CreditCard,
   Crown,
+  Download,
+  Eye,
   Lock,
   MapPin,
   MessageCircle,
   Package,
+  PackageCheck,
   Phone,
   Printer,
+  RotateCcw,
+  Search,
   Send,
+  ShoppingBag,
+  SlidersHorizontal,
+  StickyNote,
   Truck,
   Unlock,
   Wallet,
   X,
+  XCircle,
+  Zap,
 } from "lucide-react";
 import { maskPhone, useDashboard, type DashboardContextValue } from "../_lib/data";
 import {
   COURIERS,
   CREDIT_PRICE_BDT,
   UNLOCK_COST_CREDITS,
+  type OrderEvent,
   type OrderRow,
   type OrderStatus,
 } from "../_lib/types";
@@ -87,7 +131,6 @@ import {
   FraudBadge,
   Modal,
   PageHeader,
-  StatusPill,
   inputCls,
 } from "../_lib/ui";
 import { cn } from "../../../lib/utils/cn";
@@ -99,58 +142,122 @@ import { cn } from "../../../lib/utils/cn";
 type TabId =
   | "all"
   | "locked"
-  | "pending"
   | "confirmed"
+  | "processing"
+  | "ready_to_ship"
   | "shipped"
   | "delivered"
   | "cancelled"
-  | "returned";
+  | "failed_delivery"
+  | "returns";
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: "all", label: "All" },
-  { id: "locked", label: "Locked-New" },
-  { id: "pending", label: "Pending" },
+  { id: "all", label: "All Orders" },
+  { id: "locked", label: "New / Locked" },
   { id: "confirmed", label: "Confirmed" },
+  { id: "processing", label: "Processing" },
+  { id: "ready_to_ship", label: "Ready to Ship" },
   { id: "shipped", label: "Shipped" },
   { id: "delivered", label: "Delivered" },
   { id: "cancelled", label: "Cancelled" },
-  { id: "returned", label: "Returned" },
+  { id: "failed_delivery", label: "Failed Delivery" },
+  { id: "returns", label: "Return / Refund" },
 ];
 
 const TAB_IDS: TabId[] = TABS.map((t) => t.id);
 
-function isTabId(v: string | null): v is TabId {
-  return v !== null && (TAB_IDS as string[]).includes(v);
+/** ?filter= values: current ids pass through; old ids map forward
+ * ('pending' -> 'locked', 'returned' -> 'returns'); anything unknown
+ * falls back to 'all' instead of showing an empty page. */
+function parseFilterParam(v: string | null): TabId {
+  if (v === null) return "all";
+  if ((TAB_IDS as string[]).includes(v)) return v as TabId;
+  if (v === "pending") return "locked";
+  if (v === "returned") return "returns";
+  return "all";
 }
 
 /* Statuses reachable from each current status — the dropdown must never
- * offer a nonsense jump (e.g. delivered → pending). Cancelled/returned
- * are terminal: no changes. The current status is always offered too
- * (see statusOptionsFor), so the control never looks broken. A shipped
- * order can still be cancelled — the handler confirms first and warns
- * to cancel the shipment in the courier's own app too. */
+ * offer a nonsense jump (e.g. delivered → pending). Cancelled and
+ * refunded are terminal: no changes. The current status is always
+ * offered too (see statusOptionsFor), so the control never looks
+ * broken. A shipped order can still be cancelled — the handler confirms
+ * first and warns to cancel the shipment in the courier's own app too.
+ * failed_delivery may go back to shipped/delivered/cancelled/returned
+ * for a re-attempt. This map must match the backend trigger. */
 const ALLOWED_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   pending: ["confirmed", "shipped", "delivered", "cancelled"],
-  confirmed: ["shipped", "delivered", "cancelled", "returned"],
-  shipped: ["delivered", "cancelled", "returned"],
-  delivered: ["returned"],
+  confirmed: ["processing", "ready_to_ship", "shipped", "delivered", "cancelled", "returned"],
+  processing: ["ready_to_ship", "shipped", "delivered", "cancelled", "returned"],
+  ready_to_ship: ["shipped", "delivered", "cancelled", "returned"],
+  shipped: ["delivered", "cancelled", "returned", "failed_delivery"],
+  delivered: ["return_requested", "returned"],
+  return_requested: ["returned"],
+  returned: ["refunded"],
   cancelled: [],
-  returned: [],
+  failed_delivery: ["shipped", "delivered", "cancelled", "returned"],
+  refunded: [],
 };
 
-function statusOptionsFor(current: OrderStatus): OrderStatus[] {
+/** Valid dropdown options for an order. A locked pending order can
+ * NEVER be confirmed from the dropdown — unlock is the only path to
+ * Confirmed, so 'confirmed' is removed for locked orders. */
+function statusOptionsFor(current: OrderStatus, locked: boolean): OrderStatus[] {
   const next = ALLOWED_TRANSITIONS[current] ?? [];
-  return [current, ...next.filter((s) => s !== current)];
+  const filtered =
+    locked && current === "pending" ? next.filter((s) => s !== "confirmed") : next;
+  return [current, ...filtered.filter((s) => s !== current)];
 }
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
   pending: "Pending",
   confirmed: "Confirmed",
+  processing: "Processing",
+  ready_to_ship: "Ready to Ship",
   shipped: "Shipped",
   delivered: "Delivered",
   cancelled: "Cancelled",
+  failed_delivery: "Failed Delivery",
+  return_requested: "Return Requested",
   returned: "Returned",
+  refunded: "Refunded",
 };
+
+/** Local status pill covering all 11 statuses (the shared StatusPill
+ * in _lib/ui only knows the original 6 — this page must not change
+ * the shared design system). */
+function OrderStatusPill({ status }: { status: OrderStatus }) {
+  const map: Record<OrderStatus, { bg: string; fg: string }> = {
+    pending: { bg: "#FFF7ED", fg: "#D97706" },
+    confirmed: { bg: "#EFF6FF", fg: "#2563EB" },
+    processing: { bg: "#F3E8FF", fg: "#7C3AED" },
+    ready_to_ship: { bg: "#ECFEFF", fg: "#0891B2" },
+    shipped: { bg: "#EFF6FF", fg: "#2563EB" },
+    delivered: { bg: "#E6F7F3", fg: "#008B74" },
+    cancelled: { bg: "#FEF2F2", fg: "#DC2626" },
+    failed_delivery: { bg: "#FFF1F2", fg: "#E11D48" },
+    return_requested: { bg: "#FFFBEB", fg: "#B45309" },
+    returned: { bg: "#FEF2F2", fg: "#DC2626" },
+    refunded: { bg: "#F3F4F6", fg: "#4B5563" },
+  };
+  const s = map[status] ?? { bg: "#F3F4F6", fg: "#4B5563" };
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-extrabold"
+      style={{ backgroundColor: s.bg, color: s.fg }}
+    >
+      {status === "delivered" && <CheckCircle2 size={12} />}
+      {STATUS_LABELS[status] ?? String(status)}
+    </span>
+  );
+}
+
+/** Paid = paid online (not COD) OR delivered; Unpaid = COD and not
+ * delivered. The same definition drives the filter, the table and
+ * the drawer, and the UI states it in a hint. */
+function isPaid(o: OrderRow): boolean {
+  return o.payment_method !== "COD" || o.order_status === "delivered";
+}
 
 const QUICK_REPLIES = [
   "Your order is confirmed! We will ship it today.",
@@ -169,13 +276,17 @@ const EMPTY_COPY: Record<TabId, { title: string; body: string }> = {
     title: "No locked orders",
     body: "Locked orders are brand-new orders waiting for you to unlock them. When a customer orders, it will wait here first.",
   },
-  pending: {
-    title: "No pending orders",
-    body: "No orders are waiting for confirmation right now.",
-  },
   confirmed: {
     title: "No confirmed orders",
     body: "Confirmed orders will show up here after you unlock them.",
+  },
+  processing: {
+    title: "No orders being processed",
+    body: "Orders you move to Processing will appear here while you prepare them.",
+  },
+  ready_to_ship: {
+    title: "No orders ready to ship",
+    body: "Orders marked Ready to Ship will wait here until you hand them to a courier.",
   },
   shipped: {
     title: "Nothing shipped yet",
@@ -189,9 +300,13 @@ const EMPTY_COPY: Record<TabId, { title: string; body: string }> = {
     title: "No cancelled orders",
     body: "Good news — no orders have been cancelled.",
   },
-  returned: {
-    title: "No returned orders",
-    body: "Good news — no orders have been returned.",
+  failed_delivery: {
+    title: "No failed deliveries",
+    body: "Good news — no delivery has failed. Failed deliveries will appear here so you can retry them.",
+  },
+  returns: {
+    title: "No returns or refunds",
+    body: "Good news — no orders have been returned or refunded.",
   },
 };
 
@@ -204,12 +319,19 @@ function matchesTab(o: OrderRow, tab: TabId): boolean {
     case "all":
       return true;
     case "locked":
-      // Only genuinely waiting locked orders — a cancelled/returned
-      // locked order is no longer waiting to be unlocked.
+      // Only genuinely waiting locked orders — a cancelled/returned/
+      // refunded locked order is no longer waiting to be unlocked.
       return (
         !o.is_unlocked &&
         o.order_status !== "cancelled" &&
-        o.order_status !== "returned"
+        o.order_status !== "returned" &&
+        o.order_status !== "refunded"
+      );
+    case "returns":
+      return (
+        o.order_status === "return_requested" ||
+        o.order_status === "returned" ||
+        o.order_status === "refunded"
       );
     default:
       return o.order_status === tab;
@@ -229,14 +351,47 @@ function statusStepIndex(status: OrderStatus): number {
     case "pending":
       return 0;
     case "confirmed":
+    case "processing":
+    case "ready_to_ship":
       return 1;
     case "shipped":
+    case "failed_delivery":
       return 2;
     case "delivered":
       return 3;
     default:
-      return 0; // cancelled / returned — handled separately
+      return 0; // cancelled / returned / refunded / return_requested — handled separately
   }
+}
+
+/** "2026-12-10T08:15:00Z" -> "10 Dec, 2026, 08:15". Falls back to raw. */
+function formatDateTime(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function csvCell(v: string | number | null | undefined): string {
+  const s = String(v ?? "");
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+function downloadCsv(filename: string, csv: string): void {
+  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,7 +400,10 @@ function statusStepIndex(status: OrderStatus): number {
 
 function OrderDetails({ order }: { order: OrderRow }) {
   const idx = statusStepIndex(order.order_status);
-  const closed = order.order_status === "cancelled" || order.order_status === "returned";
+  const closed =
+    order.order_status === "cancelled" ||
+    order.order_status === "returned" ||
+    order.order_status === "refunded";
   return (
     <div
       className="mt-3 rounded-xl bg-gray-50 p-3 sm:p-4"
@@ -254,7 +412,8 @@ function OrderDetails({ order }: { order: OrderRow }) {
       <p className="text-[12px] font-extrabold text-gray-700">Order Timeline</p>
       {closed ? (
         <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-[12px] font-bold text-red-600">
-          This order was {order.order_status}. Placed on {formatDate(order.created_at)}.
+          This order was {STATUS_LABELS[order.order_status].toLowerCase()}. Placed on{" "}
+          {formatDate(order.created_at)}.
         </p>
       ) : (
         <div className="relative mt-4">
@@ -337,7 +496,7 @@ function OrderDetails({ order }: { order: OrderRow }) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Order card                                                          */
+/* Order card (mobile view)                                            */
 /* ------------------------------------------------------------------ */
 
 type OrderCardProps = {
@@ -355,6 +514,9 @@ type OrderCardProps = {
   onPrintInvoice: (o: OrderRow) => void;
   onCopyForCourier: (o: OrderRow) => void;
   onStatusChange: (o: OrderRow, s: OrderStatus) => void;
+  onViewDetails: (o: OrderRow) => void;
+  selected: boolean;
+  onToggleSelect: (o: OrderRow) => void;
 };
 
 function OrderCard({
@@ -372,6 +534,9 @@ function OrderCard({
   onPrintInvoice,
   onCopyForCourier,
   onStatusChange,
+  onViewDetails,
+  selected,
+  onToggleSelect,
 }: OrderCardProps) {
   // Only real orders ever reach this card (test orders are excluded
   // from the visible list), so a not-yet-unlocked order is simply
@@ -382,7 +547,10 @@ function OrderCard({
   // unlocked or rejected again — show that state honestly instead of
   // the unlock / reject buttons.
   const closedLocked =
-    locked && (o.order_status === "cancelled" || o.order_status === "returned");
+    locked &&
+    (o.order_status === "cancelled" ||
+      o.order_status === "returned" ||
+      o.order_status === "refunded");
   const trackingId = o.courier_tracking_id;
   const courierCopied = d.copiedKey === `courier-${o.id}`;
   const trackingCopied = d.copiedKey === `track-${o.id}`;
@@ -391,25 +559,44 @@ function OrderCard({
     <Card
       className={cn(
         "p-4 transition hover:shadow-md sm:p-5",
-        highlighted && "ring-2 ring-[#F85606]"
+        highlighted && "ring-2 ring-[#F85606]",
+        selected && "ring-2 ring-[#008B74]"
       )}
     >
-      {/* Header: order no, badges, status, date */}
+      {/* Header: select checkbox, order no, badges, status, date */}
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
-            <span>#LB-{o.order_number}</span>
-            {vip && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
-                <Crown size={11} /> VIP
-              </span>
-            )}
-          </p>
-          <p className="mt-1 flex items-center gap-1 text-[11px] text-gray-400">
-            <Clock size={11} /> {formatDate(o.created_at)} • {timeAgo(o.minutes_ago)}
-          </p>
+        <div className="flex min-w-0 items-start gap-2">
+          <input
+            type="checkbox"
+            checked={selected}
+            onChange={() => onToggleSelect(o)}
+            aria-label={`Select order #LB-${o.order_number}`}
+            className="mt-1 h-4 w-4 shrink-0 accent-[#F85606]"
+          />
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
+              <span>#LB-{o.order_number}</span>
+              {vip && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
+                  <Crown size={11} /> VIP
+                </span>
+              )}
+              {locked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
+                  <Lock size={11} /> Locked
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#008B74]">
+                  <Unlock size={11} /> Unlocked
+                </span>
+              )}
+            </p>
+            <p className="mt-1 flex items-center gap-1 text-[11px] text-gray-400">
+              <Clock size={11} /> {formatDate(o.created_at)} • {timeAgo(o.minutes_ago)}
+            </p>
+          </div>
         </div>
-        <StatusPill status={o.order_status} />
+        <OrderStatusPill status={o.order_status} />
       </div>
 
       {/* Product */}
@@ -465,8 +652,8 @@ function OrderCard({
           </p>
           {closedLocked ? (
             <p className="mt-3 rounded-xl bg-red-50 px-3 py-2.5 text-[12px] font-bold text-red-600" style={{ border: "1px solid #FECACA" }}>
-              This order was {o.order_status} — no credit was used and it
-              cannot be unlocked.
+              This order was {STATUS_LABELS[o.order_status].toLowerCase()} — no credit was
+              used and it cannot be unlocked.
             </p>
           ) : (
             <>
@@ -506,17 +693,19 @@ function OrderCard({
           <p className="text-[13px] font-bold text-gray-900">{o.customer_name}</p>
           <p className="mt-1 flex flex-wrap items-center gap-2 text-[13px] text-gray-700">
             <Phone size={13} className="shrink-0 text-gray-400" />
-            <span className="font-semibold">{o.customer_phone}</span>
-            <a
-              href={`tel:${o.customer_phone.replace(/\D/g, "")}`}
-              className="rounded-full bg-[#008B74] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#007362]"
-            >
-              Call
-            </a>
+            <span className="font-semibold">{o.customer_phone ?? "—"}</span>
+            {o.customer_phone && (
+              <a
+                href={`tel:${o.customer_phone.replace(/\D/g, "")}`}
+                className="rounded-full bg-[#008B74] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#007362]"
+              >
+                Call
+              </a>
+            )}
           </p>
           <p className="mt-1 flex items-start gap-1.5 text-[12px] leading-relaxed text-gray-600">
             <MapPin size={13} className="mt-0.5 shrink-0 text-gray-400" />
-            {o.customer_address}
+            {o.customer_address ?? "—"}
           </p>
           {trackingId && (
             <p
@@ -557,7 +746,7 @@ function OrderCard({
                 className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
                 aria-label="Update order status"
               >
-                {statusOptionsFor(o.order_status).map((s) => (
+                {statusOptionsFor(o.order_status, locked).map((s) => (
                   <option key={s} value={s}>
                     {STATUS_LABELS[s]}
                   </option>
@@ -581,18 +770,452 @@ function OrderCard({
         </div>
       )}
 
-      {/* Details toggle + expanded timeline */}
-      <button
-        type="button"
-        onClick={onToggleExpand}
-        aria-expanded={expanded}
-        className="mt-3 flex w-full items-center justify-center gap-1 rounded-full bg-gray-50 py-2 text-[12px] font-bold text-gray-600 transition hover:bg-gray-100"
-      >
-        {expanded ? "Hide Order Details" : "Order Details"}
-        {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-      </button>
+      {/* Details toggle + View Details (drawer) */}
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          aria-expanded={expanded}
+          className="flex flex-1 items-center justify-center gap-1 rounded-full bg-gray-50 py-2 text-[12px] font-bold text-gray-600 transition hover:bg-gray-100"
+        >
+          {expanded ? "Hide Order Details" : "Order Details"}
+          {expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => onViewDetails(o)}
+          className="flex items-center justify-center gap-1 rounded-full border border-[#F85606]/30 bg-orange-50 px-4 py-2 text-[12px] font-bold text-[#F85606] transition hover:bg-orange-100"
+        >
+          <Eye size={14} /> View Details
+        </button>
+      </div>
       {expanded && <OrderDetails order={o} />}
     </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Order details drawer (slide-over / full-screen sheet)               */
+/* ------------------------------------------------------------------ */
+
+type OrderDrawerProps = {
+  order: OrderRow;
+  d: DashboardContextValue;
+  onClose: () => void;
+  onUnlock: (o: OrderRow) => void;
+  unlocking: boolean;
+  onOpenCourier: (o: OrderRow) => void;
+  onPrintInvoice: (o: OrderRow) => void;
+  onCopyForCourier: (o: OrderRow) => void;
+  onStatusChange: (o: OrderRow, s: OrderStatus) => void;
+};
+
+function DrawerSection({
+  title,
+  icon,
+  children,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="border-b border-gray-100 px-4 py-4 sm:px-5">
+      <h3 className="flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-50 text-[#F85606]">
+          {icon}
+        </span>
+        {title}
+      </h3>
+      <div className="mt-3">{children}</div>
+    </section>
+  );
+}
+
+function DrawerRow({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 py-1 text-[13px]">
+      <span className="shrink-0 text-gray-500">{label}</span>
+      <span className="text-right font-bold text-gray-800">{value}</span>
+    </div>
+  );
+}
+
+function OrderDrawer({
+  order: o,
+  d,
+  onClose,
+  onUnlock,
+  unlocking,
+  onOpenCourier,
+  onPrintInvoice,
+  onCopyForCourier,
+  onStatusChange,
+}: OrderDrawerProps) {
+  const locked = !o.is_unlocked;
+  const [events, setEvents] = useState<OrderEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(true);
+  const [eventsError, setEventsError] = useState(false);
+  const [noteText, setNoteText] = useState(o.internal_notes ?? "");
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
+
+  // Load the real activity timeline when the drawer opens.
+  useEffect(() => {
+    let alive = true;
+    setEvents([]);
+    setEventsError(false);
+    setEventsLoading(true);
+    void d
+      .loadOrderEvents(o.id)
+      .then((ev) => {
+        if (alive) setEvents(ev ?? []);
+      })
+      .catch(() => {
+        if (alive) setEventsError(true);
+      })
+      .finally(() => {
+        if (alive) setEventsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [o.id]);
+
+  // If the real events have no 'placed' entry, prepend one from the
+  // order's own created_at — an order was always placed to exist.
+  const hasPlaced = events.some((e) => e.event === "placed");
+  const timeline: OrderEvent[] = hasPlaced
+    ? events
+    : [{ id: "placed-fallback", event: "placed", label: "Order placed", at: o.created_at }, ...events];
+
+  const unitPrice = o.quantity > 0 ? productAmount(o) / o.quantity : productAmount(o);
+  const paid = isPaid(o);
+  const trackingId = o.courier_tracking_id;
+  const trackingCopied = d.copiedKey === `track-drawer-${o.id}`;
+  const deliveryStatus =
+    o.order_status === "delivered"
+      ? "Delivered"
+      : o.order_status === "shipped"
+        ? "Out for delivery"
+        : o.order_status === "failed_delivery"
+          ? "Delivery failed"
+          : "Not shipped yet";
+
+  async function handleSaveNote() {
+    setSavingNote(true);
+    try {
+      await d.saveOrderNote(o, noteText);
+      setNoteSaved(true);
+      d.showToast("Note saved.");
+      window.setTimeout(() => setNoteSaved(false), 2500);
+    } finally {
+      setSavingNote(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 z-[75] bg-black/40" onClick={onClose}>
+      <div
+        className="absolute right-0 top-0 flex h-full w-full max-w-[520px] flex-col bg-white shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label={`Order #LB-${o.order_number} details`}
+      >
+        {/* Header */}
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-gray-100 px-4 py-4 sm:px-5">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-2 text-[16px] font-extrabold text-gray-900">
+              <span>#LB-{o.order_number}</span>
+              <OrderStatusPill status={o.order_status} />
+              {locked ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700">
+                  <Lock size={11} /> Locked
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-[#008B74]">
+                  <Unlock size={11} /> Unlocked
+                </span>
+              )}
+            </p>
+            <p className="mt-1 text-[12px] text-gray-400">
+              {formatDateTime(o.created_at)} • {timeAgo(o.minutes_ago)}
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close details"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition hover:bg-gray-200"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto">
+          {/* ---- Customer Information ---- */}
+          <DrawerSection title="Customer Information" icon={<Phone size={14} />}>
+            {locked ? (
+              <div>
+                <DrawerRow label="Customer" value={shortName(o.customer_name)} />
+                <DrawerRow
+                  label="Phone"
+                  value={<span className="tracking-widest text-gray-400">••• ••• •••</span>}
+                />
+                <DrawerRow
+                  label="Alt Phone"
+                  value={<span className="tracking-widest text-gray-400">••• ••• •••</span>}
+                />
+                <div className="py-1">
+                  <p className="text-[13px] text-gray-500">Address</p>
+                  <p className="mt-1 select-none rounded-lg bg-gray-50 px-3 py-2 text-[13px] text-gray-400 blur-sm" aria-hidden="true">
+                    Hidden address — unlock to view
+                  </p>
+                </div>
+                <DrawerRow label="District" value={o.district ?? "—"} />
+                <p className="mt-2 text-[12px] leading-relaxed text-gray-400">
+                  Phone, alternative phone, full address, upazila and delivery instructions
+                  are hidden until you unlock this order.
+                </p>
+                <BtnPrimary
+                  onClick={() => onUnlock(o)}
+                  disabled={unlocking}
+                  className="mt-3 w-full py-3"
+                >
+                  <Unlock size={15} />
+                  {unlocking
+                    ? "Unlocking…"
+                    : `Unlock Order • ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)})`}
+                </BtnPrimary>
+              </div>
+            ) : (
+              <div>
+                <DrawerRow label="Customer" value={o.customer_name} />
+                <div className="flex items-start justify-between gap-3 py-1 text-[13px]">
+                  <span className="shrink-0 text-gray-500">Phone</span>
+                  <span className="flex items-center gap-2 text-right font-bold text-gray-800">
+                    {o.customer_phone ?? "—"}
+                    {o.customer_phone && (
+                      <a
+                        href={`tel:${o.customer_phone.replace(/\D/g, "")}`}
+                        className="rounded-full bg-[#008B74] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#007362]"
+                      >
+                        Call
+                      </a>
+                    )}
+                  </span>
+                </div>
+                <DrawerRow label="Alt Phone" value={o.alt_phone ?? "—"} />
+                <div className="py-1 text-[13px]">
+                  <p className="text-gray-500">Full Address</p>
+                  <p className="mt-0.5 font-bold leading-relaxed text-gray-800">
+                    {o.customer_address ?? "—"}
+                  </p>
+                </div>
+                <DrawerRow label="District" value={o.district ?? "—"} />
+                <DrawerRow label="Upazila / Thana" value={o.upazila ?? "—"} />
+                <DrawerRow
+                  label="Delivery Instructions"
+                  value={o.delivery_instructions ?? "—"}
+                />
+              </div>
+            )}
+          </DrawerSection>
+
+          {/* ---- Product Information ---- */}
+          <DrawerSection title="Product Information" icon={<Package size={14} />}>
+            <div className="flex items-start gap-3">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={o.product_img}
+                alt={o.product_title}
+                className="h-16 w-16 shrink-0 rounded-xl object-cover"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-bold leading-snug text-gray-900">
+                  {o.product_title}
+                </p>
+                <p className="mt-0.5 text-[12px] text-gray-500">{o.variant}</p>
+              </div>
+            </div>
+            <div className="mt-2">
+              <DrawerRow label="SKU" value={o.sku ? o.sku : "—"} />
+              <DrawerRow label="Selected Variant" value={o.variant || "—"} />
+              <DrawerRow label="Quantity" value={o.quantity} />
+              <DrawerRow label="Unit Price" value={formatBdt(unitPrice)} />
+              <DrawerRow label="Product Subtotal" value={formatBdt(productAmount(o))} />
+            </div>
+          </DrawerSection>
+
+          {/* ---- Payment Summary ---- */}
+          <DrawerSection title="Payment Summary" icon={<CreditCard size={14} />}>
+            <DrawerRow label="Subtotal" value={formatBdt(productAmount(o))} />
+            <DrawerRow label="Discount" value={formatBdt(o.discount_amount ?? 0)} />
+            <DrawerRow label="Shipping Charge" value={formatBdt(o.delivery_charge)} />
+            <DrawerRow label="Tax" value="—" />
+            <div className="my-1 border-t border-gray-100" />
+            <DrawerRow
+              label="Grand Total"
+              value={<span className="text-[15px] text-[#F85606]">{formatBdt(o.total_amount)}</span>}
+            />
+            <DrawerRow label="Payment Method" value={o.payment_method} />
+            <DrawerRow
+              label="Payment Status"
+              value={
+                <span
+                  className={cn(
+                    "rounded-full px-2 py-0.5 text-[11px] font-extrabold",
+                    paid ? "bg-emerald-50 text-[#008B74]" : "bg-amber-50 text-amber-700"
+                  )}
+                >
+                  {paid ? "Paid" : "Unpaid"}
+                </span>
+              }
+            />
+            {o.trx_id && <DrawerRow label="Transaction ID" value={o.trx_id} />}
+            {o.coupon_code && <DrawerRow label="Coupon Code" value={o.coupon_code} />}
+            <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
+              Paid means the customer paid online (not COD) or the order is delivered.
+              Unpaid means COD and not yet delivered.
+            </p>
+          </DrawerSection>
+
+          {/* ---- Courier Information ---- */}
+          <DrawerSection title="Courier Information" icon={<Truck size={14} />}>
+            <DrawerRow label="Courier Provider" value={o.courier_name ?? "—"} />
+            <DrawerRow label="Consignment / Tracking No." value={trackingId ?? "—"} />
+            <DrawerRow
+              label="Booking Status"
+              value={trackingId ? "Shipped" : "Not booked"}
+            />
+            <DrawerRow label="Delivery Status" value={deliveryStatus} />
+            {trackingId ? (
+              <button
+                type="button"
+                onClick={() =>
+                  void d.handleCopy(
+                    `track-drawer-${o.id}`,
+                    trackingId,
+                    "Tracking ID copied — paste it in the courier's app to track."
+                  )
+                }
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-gray-900 py-2.5 text-[12px] font-bold text-white transition hover:bg-gray-800"
+              >
+                {trackingCopied ? <Check size={14} /> : <Truck size={14} />}
+                {trackingCopied ? "Tracking ID Copied" : "Track Order"}
+              </button>
+            ) : (
+              <p className="mt-2 text-[12px] leading-relaxed text-gray-400">
+                No tracking ID yet — book this order with a courier to track it. A booking
+                is never shown as successful without a real tracking ID.
+              </p>
+            )}
+          </DrawerSection>
+
+          {/* ---- Internal Notes ---- */}
+          <DrawerSection title="Internal Notes" icon={<StickyNote size={14} />}>
+            <textarea
+              value={noteText}
+              onChange={(e) => {
+                setNoteText(e.target.value);
+                setNoteSaved(false);
+              }}
+              rows={3}
+              placeholder="Write a private note about this order…"
+              className="w-full resize-y rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] leading-relaxed outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+            />
+            <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+              Only you can see this note — customers never see it.
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              <BtnPrimary onClick={() => void handleSaveNote()} disabled={savingNote} className="py-2.5">
+                {savingNote ? "Saving…" : "Save Note"}
+              </BtnPrimary>
+              {noteSaved && (
+                <span className="inline-flex items-center gap-1 text-[12px] font-bold text-[#008B74]">
+                  <Check size={14} /> Saved
+                </span>
+              )}
+            </div>
+          </DrawerSection>
+
+          {/* ---- Activity Timeline ---- */}
+          <DrawerSection title="Activity Timeline" icon={<Clock size={14} />}>
+            {eventsLoading ? (
+              <div className="space-y-2.5">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <div className="h-3 w-3 animate-pulse rounded-full bg-gray-200" />
+                    <div className="h-3 flex-1 animate-pulse rounded bg-gray-100" />
+                    <div className="h-3 w-20 animate-pulse rounded bg-gray-100" />
+                  </div>
+                ))}
+              </div>
+            ) : eventsError ? (
+              <p className="text-[13px] leading-relaxed text-gray-500">
+                Could not load the activity timeline. Please close and reopen the details.
+              </p>
+            ) : events.length === 0 ? (
+              <p className="text-[13px] leading-relaxed text-gray-500">
+                No activity recorded for this order yet.
+              </p>
+            ) : (
+              <ol className="relative space-y-3 border-l-2 border-gray-100 pl-4">
+                {timeline.map((ev) => (
+                  <li key={ev.id} className="relative">
+                    <span className="absolute -left-[21px] top-1 h-3 w-3 rounded-full border-2 border-white bg-[#008B74] shadow" />
+                    <p className="text-[13px] font-bold text-gray-800">{ev.label}</p>
+                    <p className="text-[11px] text-gray-400">{formatDateTime(ev.at)}</p>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </DrawerSection>
+        </div>
+
+        {/* Footer actions */}
+        <div className="shrink-0 border-t border-gray-100 px-4 py-3 sm:px-5">
+          <div className="grid grid-cols-2 gap-2">
+            <BtnPrimary onClick={() => onOpenCourier(o)} className="py-2.5 text-[12px]">
+              <Truck size={14} /> Courier
+            </BtnPrimary>
+            <BtnOutline onClick={() => onPrintInvoice(o)} className="py-2.5 text-[12px]">
+              <Printer size={14} /> Download / Print Invoice (PDF)
+            </BtnOutline>
+            <BtnOutline onClick={() => d.chat.open(o)} className="py-2.5 text-[12px]">
+              <MessageCircle size={14} /> In-App Chat
+            </BtnOutline>
+            <div className="relative">
+              <select
+                value={o.order_status}
+                onChange={(e) => onStatusChange(o, e.target.value as OrderStatus)}
+                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
+                aria-label="Update order status"
+              >
+                {statusOptionsFor(o.order_status, locked).map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                size={14}
+                className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+              />
+            </div>
+          </div>
+          {!locked && (
+            <button
+              type="button"
+              onClick={() => onCopyForCourier(o)}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-full bg-gray-900 py-2.5 text-[12px] font-bold text-white transition hover:bg-gray-800 active:scale-[0.98]"
+            >
+              <Copy size={14} /> 1-Click Copy for Courier
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -605,10 +1228,7 @@ function OrdersContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
 
-  const [activeTab, setActiveTab] = useState<TabId>(() => {
-    const f = searchParams.get("filter");
-    return isTabId(f) ? f : "all";
-  });
+  const [activeTab, setActiveTab] = useState<TabId>(() => parseFilterParam(searchParams.get("filter")));
   const [unlockingId, setUnlockingId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -616,11 +1236,38 @@ function OrdersContent() {
   const [trackingId, setTrackingId] = useState("");
   const chatScrollRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef(new Map<string, HTMLDivElement>());
+  const rowRefs = useRef(new Map<string, HTMLTableRowElement>());
   const deepLinkHandledRef = useRef(false);
   // Mirror of the latest real orders, so async handlers can check the
   // saved state after an await (their render-time closure is stale).
   const latestOrdersRef = useRef(d.realOrders);
   latestOrdersRef.current = d.realOrders;
+
+  /* ---- Search + advanced filters ---- */
+  const [search, setSearch] = useState("");
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
+  const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
+  const [courierFilter, setCourierFilter] = useState<string>("all");
+  const [productFilter, setProductFilter] = useState<string>("all");
+
+  /* ---- Pagination ---- */
+  const [page, setPage] = useState(1);
+  const [rowsPerPage, setRowsPerPage] = useState(10);
+
+  /* ---- Bulk selection ---- */
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
+  const [bulkProcessingOpen, setBulkProcessingOpen] = useState(false);
+  const [bulkPrintOpen, setBulkPrintOpen] = useState(false);
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  /* ---- Drawer + unlock modals ---- */
+  const [drawerOrderId, setDrawerOrderId] = useState<string | null>(null);
+  const [unlockTarget, setUnlockTarget] = useState<OrderRow | null>(null);
+  const [insufficientTarget, setInsufficientTarget] = useState<OrderRow | null>(null);
 
   /* ---- Repeat buyers = VIP: normalized phone digits, 2+ orders, and
    * cancelled/returned orders never count (see deriveVipPhones). ---- */
@@ -631,38 +1278,152 @@ function OrdersContent() {
     const c: Record<TabId, number> = {
       all: 0,
       locked: 0,
-      pending: 0,
       confirmed: 0,
+      processing: 0,
+      ready_to_ship: 0,
       shipped: 0,
       delivered: 0,
       cancelled: 0,
-      returned: 0,
+      failed_delivery: 0,
+      returns: 0,
     };
     for (const o of d.realOrders) {
       c.all += 1;
-      if (
-        !o.is_unlocked &&
-        o.order_status !== "cancelled" &&
-        o.order_status !== "returned"
-      )
-        c.locked += 1;
-      if (o.order_status === "pending") c.pending += 1;
+      if (matchesTab(o, "locked")) c.locked += 1;
       if (o.order_status === "confirmed") c.confirmed += 1;
+      if (o.order_status === "processing") c.processing += 1;
+      if (o.order_status === "ready_to_ship") c.ready_to_ship += 1;
       if (o.order_status === "shipped") c.shipped += 1;
       if (o.order_status === "delivered") c.delivered += 1;
       if (o.order_status === "cancelled") c.cancelled += 1;
-      if (o.order_status === "returned") c.returned += 1;
+      if (o.order_status === "failed_delivery") c.failed_delivery += 1;
+      if (matchesTab(o, "returns")) c.returns += 1;
     }
     return c;
   }, [d.realOrders]);
 
-  /* ---- Visible list: real orders only, so the tab counts and the
-   * cards can never disagree. Test orders are local-only dev artifacts
-   * and are never shown as if they were real orders. ---- */
-  const visibleOrders = useMemo(
-    () => d.realOrders.filter((o) => matchesTab(o, activeTab)),
-    [d.realOrders, activeTab]
+  /* New orders = placed in the last 24 hours (real orders only). */
+  const newCount = useMemo(() => {
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    return d.realOrders.filter((o) => {
+      const t = new Date(o.created_at).getTime();
+      return !Number.isNaN(t) && t >= cutoff;
+    }).length;
+  }, [d.realOrders]);
+
+  /* ---- Filtering: tab AND search AND advanced filters ---- */
+  const filteredOrders = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return d.realOrders.filter((o) => {
+      if (!matchesTab(o, activeTab)) return false;
+      // Search: Order ID, Customer Name, Product Name, and Phone —
+      // phone matches unlocked orders only (locked phones are null).
+      if (q) {
+        const phone = o.is_unlocked ? (o.customer_phone ?? "") : "";
+        const phoneDigits = normalizePhone(phone);
+        const qDigits = q.replace(/\D/g, "");
+        const phoneHit =
+          phone !== "" &&
+          (phone.toLowerCase().includes(q) ||
+            (qDigits.length >= 3 && phoneDigits.includes(qDigits)));
+        if (
+          !String(o.order_number).includes(q) &&
+          !o.customer_name.toLowerCase().includes(q) &&
+          !o.product_title.toLowerCase().includes(q) &&
+          !phoneHit
+        ) {
+          return false;
+        }
+      }
+      // Advanced filters.
+      const day = o.created_at.slice(0, 10);
+      if (dateFrom && day < dateFrom) return false;
+      if (dateTo && day > dateTo) return false;
+      if (statusFilter !== "all" && o.order_status !== statusFilter) return false;
+      if (paymentFilter === "paid" && !isPaid(o)) return false;
+      if (paymentFilter === "unpaid" && isPaid(o)) return false;
+      if (courierFilter === "not_shipped" && o.courier_tracking_id) return false;
+      if (courierFilter !== "all" && courierFilter !== "not_shipped") {
+        const label = COURIERS.find((c) => c.id === courierFilter)?.label;
+        const name = (o.courier_name ?? "").toLowerCase();
+        if (!label || (name !== label.toLowerCase() && name !== courierFilter)) return false;
+      }
+      if (productFilter !== "all") {
+        const p = d.products.find((pp) => pp.id === productFilter);
+        if (p) {
+          if (o.product_id ? o.product_id !== p.id : o.product_title !== p.title) return false;
+        }
+      }
+      return true;
+    });
+  }, [d.realOrders, d.products, activeTab, search, dateFrom, dateTo, statusFilter, paymentFilter, courierFilter, productFilter]);
+
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    dateFrom !== "" ||
+    dateTo !== "" ||
+    statusFilter !== "all" ||
+    paymentFilter !== "all" ||
+    courierFilter !== "all" ||
+    productFilter !== "all";
+
+  function clearFilters() {
+    setSearch("");
+    setDateFrom("");
+    setDateTo("");
+    setStatusFilter("all");
+    setPaymentFilter("all");
+    setCourierFilter("all");
+    setProductFilter("all");
+    changeTab("all");
+  }
+
+  /* ---- Pagination over the filtered list ---- */
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / rowsPerPage));
+  const safePage = Math.min(page, totalPages);
+  const pagedOrders = filteredOrders.slice(
+    (safePage - 1) * rowsPerPage,
+    safePage * rowsPerPage
   );
+
+  // Back to page 1 whenever the result set changes.
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, search, dateFrom, dateTo, statusFilter, paymentFilter, courierFilter, productFilter, rowsPerPage]);
+
+  /* ---- Bulk selection ---- */
+  const selectedOrders = useMemo(
+    () => d.realOrders.filter((o) => selectedIds.has(o.id)),
+    [d.realOrders, selectedIds]
+  );
+  const pageAllSelected =
+    pagedOrders.length > 0 && pagedOrders.every((o) => selectedIds.has(o.id));
+  const pageSomeSelected = pagedOrders.some((o) => selectedIds.has(o.id));
+
+  function toggleSelect(o: OrderRow) {
+    setSelectedIds((cur) => {
+      const next = new Set(cur);
+      if (next.has(o.id)) next.delete(o.id);
+      else next.add(o.id);
+      return next;
+    });
+  }
+
+  function toggleSelectPage() {
+    setSelectedIds((cur) => {
+      const next = new Set(cur);
+      if (pageAllSelected) {
+        for (const o of pagedOrders) next.delete(o.id);
+      } else {
+        for (const o of pagedOrders) next.add(o.id);
+      }
+      return next;
+    });
+  }
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
 
   /* ---- ?order=<id> deep link (from the overview page): expand and
    * highlight that order and scroll it into view. Runs once the real
@@ -679,10 +1440,8 @@ function OrdersContent() {
     setExpandedId(target.id);
     setDeepLinkedId(target.id);
     window.setTimeout(() => {
-      cardRefs.current.get(target.id)?.scrollIntoView({
-        behavior: "smooth",
-        block: "start",
-      });
+      const el = rowRefs.current.get(target.id) ?? cardRefs.current.get(target.id);
+      el?.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 100);
   }, [d.realOrders, searchParams, activeTab]);
 
@@ -697,12 +1456,25 @@ function OrdersContent() {
     router.replace(`/dashboard/orders?filter=${tab}`, { scroll: false });
   }
 
-  async function handleUnlock(order: OrderRow) {
-    setUnlockingId(order.id);
+  /* ---- Unlock: the button only OPENS a modal. No credit is deducted
+   * until Confirm & Unlock is pressed; with < 1 credit the
+   * Insufficient Credits modal opens instead. ---- */
+  function handleUnlockClick(order: OrderRow) {
+    if (d.credits < UNLOCK_COST_CREDITS) {
+      setInsufficientTarget(order);
+      return;
+    }
+    setUnlockTarget(order);
+  }
+
+  async function confirmUnlock() {
+    if (!unlockTarget) return;
+    setUnlockingId(unlockTarget.id);
     try {
-      await d.unlockOrder(order);
+      await d.unlockOrder(unlockTarget);
     } finally {
       setUnlockingId(null);
+      setUnlockTarget(null);
     }
   }
 
@@ -747,8 +1519,8 @@ function OrdersContent() {
     const cod = codAmount(order);
     const text = [
       `Name: ${order.customer_name}`,
-      `Phone: ${order.customer_phone}`,
-      `Address: ${order.customer_address}`,
+      `Phone: ${order.customer_phone ?? "—"}`,
+      `Address: ${order.customer_address ?? "—"}`,
       `COD Amount: ${formatBdt(cod)} (incl. delivery)`,
     ].join("\n");
     void d.handleCopy(`courier-${order.id}`, text, "Courier details copied!");
@@ -787,11 +1559,152 @@ function OrdersContent() {
     }, 0);
   }
 
+  /* ---- Bulk actions ---- */
+  /** Bulk Confirm: only unlocked + pending orders can be confirmed.
+   * Locked orders are SKIPPED and the toast says how many and why. */
+  async function runBulkConfirm() {
+    const eligible = selectedOrders.filter((o) => o.is_unlocked && o.order_status === "pending");
+    const skippedLocked = selectedOrders.filter((o) => !o.is_unlocked).length;
+    const skippedOther = selectedOrders.length - eligible.length - skippedLocked;
+    setBulkBusy(true);
+    try {
+      for (const o of eligible) {
+        await d.changeOrderStatus(o, "confirmed");
+      }
+      const skippedParts: string[] = [];
+      if (skippedLocked > 0)
+        skippedParts.push(`${skippedLocked} locked (unlock first)`);
+      if (skippedOther > 0) skippedParts.push(`${skippedOther} not pending`);
+      d.showToast(
+        `Confirmed ${eligible.length} order${eligible.length === 1 ? "" : "s"}.` +
+          (skippedParts.length > 0 ? ` Skipped ${skippedParts.join(", ")}.` : "")
+      );
+    } finally {
+      setBulkBusy(false);
+      setBulkConfirmOpen(false);
+      clearSelection();
+    }
+  }
+
+  /** Bulk Mark as Processing: only unlocked + confirmed orders. */
+  async function runBulkProcessing() {
+    const eligible = selectedOrders.filter(
+      (o) => o.is_unlocked && o.order_status === "confirmed"
+    );
+    const skippedLocked = selectedOrders.filter((o) => !o.is_unlocked).length;
+    const skippedOther = selectedOrders.length - eligible.length - skippedLocked;
+    setBulkBusy(true);
+    try {
+      for (const o of eligible) {
+        await d.changeOrderStatus(o, "processing");
+      }
+      const skippedParts: string[] = [];
+      if (skippedLocked > 0) skippedParts.push(`${skippedLocked} locked (unlock first)`);
+      if (skippedOther > 0) skippedParts.push(`${skippedOther} not confirmed`);
+      d.showToast(
+        `Marked ${eligible.length} order${eligible.length === 1 ? "" : "s"} as Processing.` +
+          (skippedParts.length > 0 ? ` Skipped ${skippedParts.join(", ")}.` : "")
+      );
+    } finally {
+      setBulkBusy(false);
+      setBulkProcessingOpen(false);
+      clearSelection();
+    }
+  }
+
+  /** CSV export of the selected orders — built client-side from the
+   * real OrderRows. Locked rows get masked phone/address. */
+  function exportSelectedCsv() {
+    const header = [
+      "Order ID",
+      "Date",
+      "Product",
+      "Variant",
+      "Qty",
+      "Customer",
+      "Phone",
+      "Address",
+      "District",
+      "Total",
+      "Delivery",
+      "Payment Method",
+      "TrxID",
+      "Status",
+      "Locked/Unlocked",
+      "Courier",
+      "Tracking",
+    ];
+    const rows = selectedOrders.map((o) => [
+      `#LB-${o.order_number}`,
+      formatDate(o.created_at),
+      o.product_title,
+      o.variant,
+      o.quantity,
+      o.customer_name,
+      o.is_unlocked ? (o.customer_phone ?? "") : "•••",
+      o.is_unlocked ? (o.customer_address ?? "") : "Hidden — locked",
+      o.district ?? "",
+      o.total_amount,
+      o.delivery_charge,
+      o.payment_method,
+      o.trx_id ?? "",
+      STATUS_LABELS[o.order_status],
+      o.is_unlocked ? "Unlocked" : "Locked",
+      o.courier_name ?? "",
+      o.courier_tracking_id ?? "",
+    ]);
+    const csv = [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n");
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadCsv(`love-bazar-orders-${stamp}.csv`, csv);
+    d.showToast(`Exported ${selectedOrders.length} order${selectedOrders.length === 1 ? "" : "s"} as CSV.`);
+    clearSelection();
+  }
+
+  function runBulkPrint() {
+    d.printInvoices(selectedOrders);
+    setBulkPrintOpen(false);
+    clearSelection();
+  }
+
   const courierOrder = d.courier.order;
   const courierLabel =
     COURIERS.find((c) => c.id === d.courier.choice)?.label ?? "Steadfast";
   const chatOrder = d.chat.order;
   const empty = EMPTY_COPY[activeTab];
+
+  // The drawer always shows the LIVE order row (so an unlock done
+  // from inside the drawer updates the drawer immediately).
+  const liveDrawerOrder = drawerOrderId
+    ? (d.realOrders.find((o) => o.id === drawerOrderId) ?? null)
+    : null;
+
+  const summaryCards: {
+    label: string;
+    count: number;
+    sub?: string;
+    icon: React.ReactNode;
+    bg: string;
+    fg: string;
+    tab: TabId;
+  }[] = [
+    { label: "Total Orders", count: counts.all, icon: <ShoppingBag size={18} />, bg: "#FFF1E6", fg: "#F85606", tab: "all" },
+    { label: "New Orders", count: newCount, sub: "last 24 hours", icon: <Zap size={18} />, bg: "#FEF3C7", fg: "#D97706", tab: "locked" },
+    { label: "Locked Orders", count: counts.locked, icon: <Lock size={18} />, bg: "#FEF3C7", fg: "#B45309", tab: "locked" },
+    { label: "Confirmed", count: counts.confirmed, icon: <CheckCircle2 size={18} />, bg: "#EFF6FF", fg: "#2563EB", tab: "confirmed" },
+    { label: "Processing", count: counts.processing, icon: <Cog size={18} />, bg: "#F3E8FF", fg: "#7C3AED", tab: "processing" },
+    { label: "Ready to Ship", count: counts.ready_to_ship, icon: <PackageCheck size={18} />, bg: "#ECFEFF", fg: "#0891B2", tab: "ready_to_ship" },
+    { label: "Shipped", count: counts.shipped, icon: <Truck size={18} />, bg: "#EFF6FF", fg: "#1D4ED8", tab: "shipped" },
+    { label: "Delivered", count: counts.delivered, icon: <BadgeCheck size={18} />, bg: "#E6F7F3", fg: "#008B74", tab: "delivered" },
+    { label: "Cancelled", count: counts.cancelled, icon: <XCircle size={18} />, bg: "#FEF2F2", fg: "#DC2626", tab: "cancelled" },
+    { label: "Return / Refund", count: counts.returns, icon: <RotateCcw size={18} />, bg: "#FFF1F2", fg: "#E11D48", tab: "returns" },
+  ];
+
+  const bulkConfirmEligible = selectedOrders.filter(
+    (o) => o.is_unlocked && o.order_status === "pending"
+  ).length;
+  const bulkProcessingEligible = selectedOrders.filter(
+    (o) => o.is_unlocked && o.order_status === "confirmed"
+  ).length;
 
   return (
     <div className="space-y-4 px-3 sm:px-0">
@@ -809,6 +1722,38 @@ function OrdersContent() {
           </>
         }
       />
+
+      {/* ---- Summary cards ---- */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">
+        {summaryCards.map((c) => (
+          <button
+            key={c.label}
+            type="button"
+            onClick={() => changeTab(c.tab)}
+            className={cn(
+              "rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition hover:shadow-md active:scale-[0.99] sm:p-4",
+              activeTab === c.tab && "ring-2 ring-[#F85606]"
+            )}
+            style={{ border: "1px solid #EAEAEA" }}
+          >
+            <span className="flex items-center gap-2 text-[11.5px] font-bold leading-tight text-gray-500">
+              <span
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                style={{ backgroundColor: c.bg, color: c.fg }}
+              >
+                {c.icon}
+              </span>
+              {c.label}
+            </span>
+            <span className="mt-2 block text-[22px] font-extrabold leading-none tracking-tight text-gray-900">
+              {c.count}
+            </span>
+            {c.sub && (
+              <span className="mt-1 block text-[11px] text-gray-400">{c.sub}</span>
+            )}
+          </button>
+        ))}
+      </div>
 
       {/* Filter tabs */}
       <div className="flex gap-1.5 overflow-x-auto pr-4 [mask-image:linear-gradient(to_right,black_88%,transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -837,14 +1782,206 @@ function OrdersContent() {
         ))}
       </div>
 
-      {/* Orders list / empty state */}
-      {visibleOrders.length === 0 ? (
+      {/* ---- Search + Advanced Filters ---- */}
+      <Card className="space-y-3 p-3.5 sm:p-4">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={16}
+              className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"
+            />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by Order ID, customer name, product name or phone…"
+              aria-label="Search orders"
+              className="h-11 w-full rounded-xl border border-gray-200 pl-10 pr-3 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+            />
+          </div>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              aria-expanded={showAdvanced}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-[12px] font-bold transition",
+                showAdvanced || hasActiveFilters
+                  ? "border-[#F85606]/40 bg-orange-50 text-[#F85606]"
+                  : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+              )}
+            >
+              <SlidersHorizontal size={14} /> Advanced Filters
+              {hasActiveFilters && (
+                <span className="rounded-full bg-[#F85606] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                  Active
+                </span>
+              )}
+              {showAdvanced ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
+            {(hasActiveFilters || activeTab !== "all") && (
+              <BtnOutline onClick={clearFilters} className="py-2.5 text-[12px]">
+                <X size={14} /> Clear Filters
+              </BtnOutline>
+            )}
+          </div>
+        </div>
+        {showAdvanced && (
+          <div className="grid grid-cols-1 gap-3 border-t border-gray-100 pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            <Field label="Date From">
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Date To">
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Order Status">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value as OrderStatus | "all")}
+                className={inputCls}
+              >
+                <option value="all">All Statuses</option>
+                {(Object.keys(STATUS_LABELS) as OrderStatus[]).map((s) => (
+                  <option key={s} value={s}>
+                    {STATUS_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="Payment Status"
+              hint="Paid = paid online (not COD) or delivered. Unpaid = COD and not yet delivered."
+            >
+              <select
+                value={paymentFilter}
+                onChange={(e) =>
+                  setPaymentFilter(e.target.value as "all" | "paid" | "unpaid")
+                }
+                className={inputCls}
+              >
+                <option value="all">All Payments</option>
+                <option value="paid">Paid</option>
+                <option value="unpaid">Unpaid</option>
+              </select>
+            </Field>
+            <Field label="Courier Provider">
+              <select
+                value={courierFilter}
+                onChange={(e) => setCourierFilter(e.target.value)}
+                className={inputCls}
+              >
+                <option value="all">All Couriers</option>
+                {COURIERS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+                <option value="not_shipped">Not shipped yet</option>
+              </select>
+            </Field>
+            <Field label="Product">
+              <select
+                value={productFilter}
+                onChange={(e) => setProductFilter(e.target.value)}
+                className={inputCls}
+              >
+                <option value="all">All Products</option>
+                {d.products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.title}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        )}
+      </Card>
+
+      {/* ---- Bulk actions bar ---- */}
+      {selectedOrders.length > 0 && (
+        <Card className="flex flex-wrap items-center gap-2 p-3 sm:px-4">
+          <span className="text-[13px] font-extrabold text-gray-900">
+            {selectedOrders.length} selected
+          </span>
+          <div className="flex flex-1 flex-wrap items-center gap-2">
+            <BtnPrimary onClick={() => setBulkConfirmOpen(true)} className="py-2 text-[12px]">
+              <Check size={14} /> Confirm Orders
+            </BtnPrimary>
+            <BtnOutline onClick={() => setBulkProcessingOpen(true)} className="py-2 text-[12px]">
+              <Cog size={14} /> Mark as Processing
+            </BtnOutline>
+            <BtnOutline onClick={exportSelectedCsv} className="py-2 text-[12px]">
+              <Download size={14} /> Export Orders
+            </BtnOutline>
+            <BtnOutline onClick={() => setBulkPrintOpen(true)} className="py-2 text-[12px]">
+              <Printer size={14} /> Print Invoices
+            </BtnOutline>
+          </div>
+          <button
+            type="button"
+            onClick={clearSelection}
+            className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-3 py-2 text-[12px] font-bold text-gray-600 transition hover:bg-gray-200"
+          >
+            <X size={13} /> Clear
+          </button>
+        </Card>
+      )}
+
+      {/* ---- Orders list / empty state / loading skeleton ---- */}
+      {d.loading ? (
+        <div>
+          {/* Desktop table skeleton */}
+          <div className="hidden lg:block">
+            <Card className="space-y-3 p-4">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <div className="h-10 w-10 animate-pulse rounded-lg bg-gray-100" />
+                  <div className="h-3 flex-1 animate-pulse rounded bg-gray-100" />
+                  <div className="h-3 w-24 animate-pulse rounded bg-gray-100" />
+                  <div className="h-6 w-20 animate-pulse rounded-full bg-gray-100" />
+                </div>
+              ))}
+            </Card>
+          </div>
+          {/* Mobile card skeletons */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:hidden">
+            {[0, 1, 2, 3].map((i) => (
+              <Card key={i} className="space-y-3 p-4">
+                <div className="h-4 w-32 animate-pulse rounded bg-gray-100" />
+                <div className="flex items-center gap-3">
+                  <div className="h-14 w-14 animate-pulse rounded-lg bg-gray-100" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3 w-3/4 animate-pulse rounded bg-gray-100" />
+                    <div className="h-3 w-1/2 animate-pulse rounded bg-gray-100" />
+                  </div>
+                </div>
+                <div className="h-10 animate-pulse rounded-xl bg-gray-100" />
+              </Card>
+            ))}
+          </div>
+        </div>
+      ) : filteredOrders.length === 0 ? (
         <EmptyState
           icon={<Package size={26} />}
-          title={empty.title}
-          body={empty.body}
+          title={hasActiveFilters ? "No orders match your filters" : empty.title}
+          body={
+            hasActiveFilters
+              ? "Try a different search or clear the filters to see more orders."
+              : empty.body
+          }
           action={
-            activeTab === "all" ? (
+            hasActiveFilters ? (
+              <BtnOutline onClick={clearFilters}>Clear Filters</BtnOutline>
+            ) : activeTab === "all" ? (
               <Link href="/dashboard/products">
                 <BtnPrimary>Add Products to Your Store</BtnPrimary>
               </Link>
@@ -854,36 +1991,496 @@ function OrdersContent() {
           }
         />
       ) : (
-        <div className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-          {visibleOrders.map((o) => (
-            <div
-              key={o.id}
-              ref={(el) => {
-                if (el) cardRefs.current.set(o.id, el);
-                else cardRefs.current.delete(o.id);
-              }}
-            >
-              <OrderCard
-                order={o}
-                vip={o.is_vip || repeatPhones.has(normalizePhone(o.customer_phone))}
-                d={d}
-                expanded={expandedId === o.id}
-                highlighted={deepLinkedId === o.id}
-                onToggleExpand={() =>
-                  setExpandedId((cur) => (cur === o.id ? null : o.id))
-                }
-                unlocking={unlockingId === o.id}
-                onUnlock={handleUnlock}
-                rejecting={rejectingId === o.id}
-                onReject={handleReject}
-                onOpenCourier={openCourier}
-                onPrintInvoice={d.printInvoice}
-                onCopyForCourier={copyForCourier}
-                onStatusChange={handleStatusChange}
-              />
+        <>
+          {/* ---- Desktop table (lg+) ---- */}
+          <div className="hidden lg:block">
+            <Card className="overflow-x-auto">
+              <table className="w-full min-w-[960px] text-left text-[13px]">
+                <thead>
+                  <tr className="border-b border-gray-100 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
+                    <th className="w-10 px-3 py-3">
+                      <input
+                        type="checkbox"
+                        checked={pageAllSelected}
+                        ref={(el) => {
+                          if (el) el.indeterminate = !pageAllSelected && pageSomeSelected;
+                        }}
+                        onChange={toggleSelectPage}
+                        aria-label="Select all orders on this page"
+                        className="h-4 w-4 accent-[#F85606]"
+                      />
+                    </th>
+                    <th className="px-3 py-3 font-extrabold">Order ID</th>
+                    <th className="px-3 py-3 font-extrabold">Product</th>
+                    <th className="px-3 py-3 font-extrabold">Customer</th>
+                    <th className="px-3 py-3 font-extrabold">Order Date</th>
+                    <th className="px-3 py-3 font-extrabold">Total Amount</th>
+                    <th className="px-3 py-3 font-extrabold">Payment</th>
+                    <th className="px-3 py-3 font-extrabold">Order Status</th>
+                    <th className="px-3 py-3 font-extrabold">Lock / Unlock</th>
+                    <th className="px-3 py-3 text-right font-extrabold">Details</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pagedOrders.map((o) => {
+                    const locked = !o.is_unlocked;
+                    const sel = selectedIds.has(o.id);
+                    return (
+                      <tr
+                        key={o.id}
+                        ref={(el) => {
+                          if (el) rowRefs.current.set(o.id, el);
+                          else rowRefs.current.delete(o.id);
+                        }}
+                        onClick={() => setDrawerOrderId(o.id)}
+                        className={cn(
+                          "cursor-pointer border-b border-gray-50 transition hover:bg-orange-50/40",
+                          deepLinkedId === o.id && "bg-orange-50",
+                          sel && "bg-emerald-50/50"
+                        )}
+                      >
+                        <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={sel}
+                            onChange={() => toggleSelect(o)}
+                            aria-label={`Select order #LB-${o.order_number}`}
+                            className="h-4 w-4 accent-[#F85606]"
+                          />
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-extrabold text-gray-900">
+                          #LB-{o.order_number}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="flex items-center gap-2.5">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={o.product_img}
+                              alt={o.product_title}
+                              className="h-10 w-10 shrink-0 rounded-lg object-cover"
+                            />
+                            <span className="min-w-0">
+                              <span className="block max-w-[180px] truncate font-bold text-gray-900">
+                                {o.product_title}
+                              </span>
+                              <span className="block text-[11px] text-gray-400">
+                                {o.variant} • Qty {o.quantity}
+                              </span>
+                            </span>
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="block font-bold text-gray-900">
+                            {locked ? shortName(o.customer_name) : o.customer_name}
+                          </span>
+                          <span className="block text-[11px] text-gray-400">
+                            {locked ? maskPhone(o.customer_phone) : (o.customer_phone ?? "—")}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 text-gray-600">
+                          {formatDate(o.created_at)}
+                          <span className="block text-[11px] text-gray-400">
+                            {timeAgo(o.minutes_ago)}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-3 font-extrabold text-gray-900">
+                          {formatBdt(o.total_amount)}
+                        </td>
+                        <td className="px-3 py-3">
+                          <span className="block font-bold text-gray-800">
+                            {o.payment_method}
+                          </span>
+                          <span
+                            className={cn(
+                              "mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold",
+                              isPaid(o)
+                                ? "bg-emerald-50 text-[#008B74]"
+                                : "bg-amber-50 text-amber-700"
+                            )}
+                          >
+                            {isPaid(o) ? "Paid" : "Unpaid"}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3">
+                          <OrderStatusPill status={o.order_status} />
+                        </td>
+                        <td className="px-3 py-3">
+                          {locked ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-700">
+                              <Lock size={11} /> Locked
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-[#008B74]">
+                              <Unlock size={11} /> Unlocked
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDrawerOrderId(o.id);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-[#F85606]/30 bg-orange-50 px-3 py-1.5 text-[12px] font-bold text-[#F85606] transition hover:bg-orange-100"
+                          >
+                            <Eye size={13} /> View Details
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+
+              {/* Pagination */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-100 px-4 py-3">
+                <p className="text-[12px] text-gray-500">
+                  Showing{" "}
+                  <b className="text-gray-800">
+                    {filteredOrders.length === 0
+                      ? 0
+                      : (safePage - 1) * rowsPerPage + 1}
+                    –{Math.min(safePage * rowsPerPage, filteredOrders.length)}
+                  </b>{" "}
+                  of <b className="text-gray-800">{filteredOrders.length}</b> orders
+                </p>
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[12px] font-bold text-gray-600">
+                    Rows per page
+                    <select
+                      value={rowsPerPage}
+                      onChange={(e) => setRowsPerPage(Number(e.target.value))}
+                      className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#F85606]"
+                      aria-label="Rows per page"
+                    >
+                      {[10, 25, 50].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={safePage <= 1}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+                    aria-label="Previous page"
+                  >
+                    <ChevronLeft size={15} />
+                  </button>
+                  <span className="text-[12px] font-bold text-gray-700">
+                    Page {safePage} of {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={safePage >= totalPages}
+                    className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+                    aria-label="Next page"
+                  >
+                    <ChevronRight size={15} />
+                  </button>
+                </div>
+              </div>
+            </Card>
+          </div>
+
+          {/* ---- Mobile cards (below lg) ---- */}
+          <div className="grid gap-3 sm:grid-cols-2 lg:hidden">
+            {pagedOrders.map((o) => (
+              <div
+                key={o.id}
+                ref={(el) => {
+                  if (el) cardRefs.current.set(o.id, el);
+                  else cardRefs.current.delete(o.id);
+                }}
+              >
+                <OrderCard
+                  order={o}
+                  vip={o.is_vip || repeatPhones.has(normalizePhone(o.customer_phone ?? ""))}
+                  d={d}
+                  expanded={expandedId === o.id}
+                  highlighted={deepLinkedId === o.id}
+                  onToggleExpand={() =>
+                    setExpandedId((cur) => (cur === o.id ? null : o.id))
+                  }
+                  unlocking={unlockingId === o.id}
+                  onUnlock={handleUnlockClick}
+                  rejecting={rejectingId === o.id}
+                  onReject={handleReject}
+                  onOpenCourier={openCourier}
+                  onPrintInvoice={d.printInvoice}
+                  onCopyForCourier={copyForCourier}
+                  onStatusChange={handleStatusChange}
+                  onViewDetails={(ord) => setDrawerOrderId(ord.id)}
+                  selected={selectedIds.has(o.id)}
+                  onToggleSelect={toggleSelect}
+                />
+              </div>
+            ))}
+          </div>
+
+          {/* Mobile pagination */}
+          <div className="flex items-center justify-between gap-3 lg:hidden">
+            <p className="text-[12px] text-gray-500">
+              Showing{" "}
+              <b className="text-gray-800">
+                {filteredOrders.length === 0 ? 0 : (safePage - 1) * rowsPerPage + 1}–
+                {Math.min(safePage * rowsPerPage, filteredOrders.length)}
+              </b>{" "}
+              of <b className="text-gray-800">{filteredOrders.length}</b>
+            </p>
+            <div className="flex items-center gap-2">
+              <select
+                value={rowsPerPage}
+                onChange={(e) => setRowsPerPage(Number(e.target.value))}
+                className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#F85606]"
+                aria-label="Rows per page"
+              >
+                {[10, 25, 50].map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={safePage <= 1}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 bg-white text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+                aria-label="Previous page"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <span className="text-[12px] font-bold text-gray-700">
+                {safePage}/{totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                disabled={safePage >= totalPages}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-gray-300 bg-white text-gray-600 transition hover:bg-gray-50 disabled:opacity-40"
+                aria-label="Next page"
+              >
+                <ChevronRight size={15} />
+              </button>
             </div>
-          ))}
-        </div>
+          </div>
+        </>
+      )}
+
+      {/* ===== Order details drawer ===== */}
+      {liveDrawerOrder && (
+        <OrderDrawer
+          order={liveDrawerOrder}
+          d={d}
+          onClose={() => setDrawerOrderId(null)}
+          onUnlock={handleUnlockClick}
+          unlocking={unlockingId === liveDrawerOrder.id}
+          onOpenCourier={openCourier}
+          onPrintInvoice={d.printInvoice}
+          onCopyForCourier={copyForCourier}
+          onStatusChange={handleStatusChange}
+        />
+      )}
+
+      {/* ===== Unlock confirmation modal ===== */}
+      {unlockTarget && (
+        <Modal
+          title="Unlock Order Confirmation"
+          subtitle={`Order #LB-${unlockTarget.order_number} • ${unlockTarget.product_title}`}
+          onClose={() => setUnlockTarget(null)}
+        >
+          <dl className="space-y-2 rounded-xl bg-gray-50 p-4 text-[13px]" style={{ border: "1px solid #EAEAEA" }}>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Order ID</dt>
+              <dd className="font-extrabold text-gray-900">#LB-{unlockTarget.order_number}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Unlock Cost</dt>
+              <dd className="font-extrabold text-gray-900">
+                {UNLOCK_COST_CREDITS} Credit
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Equivalent Amount</dt>
+              <dd className="font-extrabold text-gray-900">
+                {formatBdt(CREDIT_PRICE_BDT)}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Available Credit Balance</dt>
+              <dd className="font-extrabold text-gray-900">{d.credits} Credits</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2">
+              <dt className="text-gray-500">Remaining Credit After Unlock</dt>
+              <dd className="font-extrabold text-[#F85606]">
+                {d.credits - UNLOCK_COST_CREDITS} Credits
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-4 rounded-xl bg-orange-50 px-4 py-3 text-[13px] font-bold leading-relaxed text-gray-800">
+            এই অর্ডারটি আনলক করতে আপনার Wallet থেকে ১ ক্রেডিট (৳৫) খরচ হবে। আপনি কি
+            নিশ্চিত?
+          </p>
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setUnlockTarget(null)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary
+              onClick={() => void confirmUnlock()}
+              disabled={unlockingId !== null}
+              className="flex-1 py-3"
+            >
+              <Unlock size={15} />
+              {unlockingId ? "Unlocking…" : "Confirm & Unlock"}
+            </BtnPrimary>
+          </div>
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-gray-400">
+            No credit is deducted until you confirm. After unlocking, the order becomes
+            Confirmed and the customer&apos;s phone and address become visible.
+          </p>
+        </Modal>
+      )}
+
+      {/* ===== Insufficient credit modal ===== */}
+      {insufficientTarget && (
+        <Modal
+          title="Insufficient Credits"
+          subtitle={`Order #LB-${insufficientTarget.order_number} • ${insufficientTarget.product_title}`}
+          onClose={() => setInsufficientTarget(null)}
+        >
+          <div className="flex items-start gap-3 rounded-xl bg-red-50 px-4 py-3" style={{ border: "1px solid #FECACA" }}>
+            <AlertTriangle size={18} className="mt-0.5 shrink-0 text-red-500" />
+            <p className="text-[13px] leading-relaxed text-red-700">
+              You don&apos;t have enough credits to unlock this order. No credit was
+              deducted and the customer&apos;s phone and address stay hidden.
+            </p>
+          </div>
+          <dl className="mt-4 space-y-2 rounded-xl bg-gray-50 p-4 text-[13px]" style={{ border: "1px solid #EAEAEA" }}>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Required</dt>
+              <dd className="font-extrabold text-gray-900">
+                {UNLOCK_COST_CREDITS} Credit
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Available</dt>
+              <dd className="font-extrabold text-red-600">{d.credits} Credits</dd>
+            </div>
+          </dl>
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setInsufficientTarget(null)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary
+              onClick={() => {
+                setInsufficientTarget(null);
+                d.recharge.setOpen(true);
+              }}
+              className="flex-1 py-3"
+            >
+              <Wallet size={15} /> Add Credits
+            </BtnPrimary>
+          </div>
+        </Modal>
+      )}
+
+      {/* ===== Bulk Confirm modal ===== */}
+      {bulkConfirmOpen && (
+        <Modal
+          title="Confirm Orders"
+          subtitle={`${selectedOrders.length} order${selectedOrders.length === 1 ? "" : "s"} selected`}
+          onClose={() => setBulkConfirmOpen(false)}
+        >
+          <p className="text-[13px] leading-relaxed text-gray-700">
+            <b>{bulkConfirmEligible}</b> unlocked pending order
+            {bulkConfirmEligible === 1 ? "" : "s"} will be marked Confirmed.
+          </p>
+          {selectedOrders.length - bulkConfirmEligible > 0 && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-4 py-3 text-[13px] leading-relaxed text-amber-800">
+              {selectedOrders.length - bulkConfirmEligible} selected order
+              {selectedOrders.length - bulkConfirmEligible === 1 ? "" : "s"} will be
+              skipped — only unlocked pending orders can be confirmed. Locked orders
+              must be unlocked first.
+            </p>
+          )}
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setBulkConfirmOpen(false)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary
+              onClick={() => void runBulkConfirm()}
+              disabled={bulkBusy || bulkConfirmEligible === 0}
+              className="flex-1 py-3"
+            >
+              {bulkBusy ? "Confirming…" : `Confirm ${bulkConfirmEligible} Order${bulkConfirmEligible === 1 ? "" : "s"}`}
+            </BtnPrimary>
+          </div>
+        </Modal>
+      )}
+
+      {/* ===== Bulk Mark as Processing modal ===== */}
+      {bulkProcessingOpen && (
+        <Modal
+          title="Mark Orders as Processing"
+          subtitle={`${selectedOrders.length} order${selectedOrders.length === 1 ? "" : "s"} selected`}
+          onClose={() => setBulkProcessingOpen(false)}
+        >
+          <p className="text-[13px] leading-relaxed text-gray-700">
+            <b>{bulkProcessingEligible}</b> unlocked confirmed order
+            {bulkProcessingEligible === 1 ? "" : "s"} will be marked Processing.
+          </p>
+          {selectedOrders.length - bulkProcessingEligible > 0 && (
+            <p className="mt-2 rounded-xl bg-amber-50 px-4 py-3 text-[13px] leading-relaxed text-amber-800">
+              {selectedOrders.length - bulkProcessingEligible} selected order
+              {selectedOrders.length - bulkProcessingEligible === 1 ? "" : "s"} will be
+              skipped — only unlocked confirmed orders can move to Processing. Locked
+              orders must be unlocked first.
+            </p>
+          )}
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setBulkProcessingOpen(false)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary
+              onClick={() => void runBulkProcessing()}
+              disabled={bulkBusy || bulkProcessingEligible === 0}
+              className="flex-1 py-3"
+            >
+              {bulkBusy ? "Updating…" : `Mark ${bulkProcessingEligible} as Processing`}
+            </BtnPrimary>
+          </div>
+        </Modal>
+      )}
+
+      {/* ===== Bulk Print Invoices modal ===== */}
+      {bulkPrintOpen && (
+        <Modal
+          title="Print Invoices"
+          subtitle={`${selectedOrders.length} order${selectedOrders.length === 1 ? "" : "s"} selected`}
+          onClose={() => setBulkPrintOpen(false)}
+        >
+          <p className="text-[13px] leading-relaxed text-gray-700">
+            Print invoices for <b>{selectedOrders.length}</b> selected order
+            {selectedOrders.length === 1 ? "" : "s"}. The print window opens — choose
+            &ldquo;Save as PDF&rdquo; there to download the invoices as PDF.
+          </p>
+          <p className="mt-2 rounded-xl bg-gray-50 px-4 py-3 text-[13px] leading-relaxed text-gray-600">
+            Locked orders print without the customer&apos;s phone and full address.
+          </p>
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setBulkPrintOpen(false)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary onClick={runBulkPrint} className="flex-1 py-3">
+              <Printer size={15} /> Print {selectedOrders.length} Invoice
+              {selectedOrders.length === 1 ? "" : "s"}
+            </BtnPrimary>
+          </div>
+        </Modal>
       )}
 
       {/* ===== Courier modal — manual real tracking ID only ===== */}

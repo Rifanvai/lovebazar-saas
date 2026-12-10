@@ -136,6 +136,7 @@ export default function DarazCloneHomepage() {
                 🪙 COINS
               </span>
             )}
+            {" "}
             {p.title}
           </h3>
           <p className="mt-1 flex items-baseline gap-1.5">

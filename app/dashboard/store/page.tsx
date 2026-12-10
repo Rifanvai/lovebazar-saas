@@ -47,6 +47,7 @@ import {
   inputCls,
 } from "../_lib/ui";
 import { BD_MOBILE_RE, RESERVED_SLUGS, SITE_URL, type StoreSettings, type Vendor } from "../_lib/types";
+import { MediaUploadButton } from "../_lib/upload";
 
 /** Extra theme_settings keys kept only as a fallback for older saves. */
 type ExtendedSettings = StoreSettings & { businessAddress?: string };
@@ -266,6 +267,18 @@ export default function MyStorePage() {
                     placeholder="https://…/logo.png"
                     className={`${inputCls} min-w-0 flex-1`}
                   />
+                </span>
+                <span className="mt-2 block">
+                  <MediaUploadButton
+                    kind="image"
+                    folder="store"
+                    vendorId={d.vendor?.id}
+                    onUploaded={(url) => setLogoUrl(url)}
+                  />
+                  <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                    Or upload a logo from your phone — JPG, PNG or WebP, under 5 MB. Save the
+                    form below to keep it.
+                  </span>
                 </span>
               </Field>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

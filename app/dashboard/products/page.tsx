@@ -23,10 +23,11 @@
  * products.
  */
 
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Download,
   Edit,
@@ -53,8 +54,9 @@ import {
   Toggle,
   inputCls,
 } from "../_lib/ui";
-import { FALLBACK_IMG, LOW_STOCK_AT, type ProductRow, type ProductVariant } from "../_lib/types";
+import { FALLBACK_IMG, LOW_STOCK_AT, type ProductRow, type ProductSpecification, type ProductVariant } from "../_lib/types";
 import { formatBdt } from "../_lib/helpers";
+import { MediaUploadButton } from "../_lib/upload";
 import { slugify } from "../../../lib/utils/slugify";
 import { cn } from "../../../lib/utils/cn";
 
@@ -65,6 +67,8 @@ import { cn } from "../../../lib/utils/cn";
 type FormState = {
   title: string;
   slug: string;
+  /** Optional seller stock-keeping code (migration 0010). */
+  sku: string;
   categoryId: string;
   description: string;
   regular: string;
@@ -73,6 +77,10 @@ type FormState = {
   stock: string;
   images: string[];
   video: string;
+  /** Optional seller-entered specification rows (migration 0010). */
+  specifications: ProductSpecification[];
+  /** Optional seller-entered warranty text (migration 0010). */
+  warranty: string;
   bullets: string[];
   reviewImages: string[];
   delIn: string;
@@ -90,6 +98,7 @@ function emptyForm(): FormState {
   return {
     title: "",
     slug: "",
+    sku: "",
     categoryId: "",
     description: "",
     regular: "",
@@ -98,6 +107,8 @@ function emptyForm(): FormState {
     stock: "10",
     images: [""],
     video: "",
+    specifications: [{ key: "", value: "" }],
+    warranty: "",
     bullets: [""],
     reviewImages: [""],
     delIn: "60",
@@ -116,6 +127,7 @@ function formFromProduct(p: ProductRow): FormState {
   return {
     title: p.title,
     slug: p.slug,
+    sku: p.sku ?? "",
     categoryId: p.category_id ?? "",
     description: p.description,
     regular: String(p.regular_price),
@@ -124,6 +136,11 @@ function formFromProduct(p: ProductRow): FormState {
     stock: String(p.stock_quantity),
     images: p.images.length ? [...p.images] : [""],
     video: p.video_url ?? "",
+    specifications:
+      p.specifications.length > 0
+        ? p.specifications.map((s) => ({ ...s }))
+        : [{ key: "", value: "" }],
+    warranty: p.warranty ?? "",
     bullets: p.bullet_benefits.length ? [...p.bullet_benefits] : [""],
     reviewImages: p.review_images.length ? [...p.review_images] : [""],
     delIn: String(p.delivery_inside_dhaka),
@@ -211,6 +228,105 @@ function friendlySaveError(error?: string): string {
   return error;
 }
 
+/* ------------------------------------------------------------------ */
+/* Add Product accordion                                               */
+/*                                                                     */
+/* The form opens with ONLY Basic Information expanded; every section  */
+/* below it starts collapsed and shows a one-line summary of what is   */
+/* inside. Tapping a header opens/closes that section. Collapsing      */
+/* never removes anything — every field stays in the form and the      */
+/* save validates ALL sections, including collapsed ones.              */
+/* ------------------------------------------------------------------ */
+
+type FormSectionId =
+  | "basic"
+  | "pricing"
+  | "media"
+  | "specs"
+  | "warranty"
+  | "details"
+  | "delivery"
+  | "variants"
+  | "options";
+
+/** Which section holds the first failing field, so a save error can
+ * auto-open that section instead of failing silently inside a
+ * collapsed one. Mirrors validateProductInput's checks. */
+function firstErrorSection(input: ProductFormInput): FormSectionId | null {
+  if (!input.title.trim()) return "basic";
+  if (!input.slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug)) return "basic";
+  if (!Number.isInteger(input.stock_quantity) || input.stock_quantity < 0) return "basic";
+  if (!Number.isFinite(input.regular_price) || input.regular_price <= 0) return "pricing";
+  if (
+    input.offer_price !== null &&
+    (!Number.isFinite(input.offer_price) ||
+      input.offer_price <= 0 ||
+      input.offer_price > input.regular_price)
+  )
+    return "pricing";
+  if (input.images.length === 0) return "media";
+  if (
+    input.allow_resellers &&
+    (input.wholesale_price === null ||
+      !Number.isFinite(input.wholesale_price) ||
+      input.wholesale_price <= 0)
+  )
+    return "options";
+  return null;
+}
+
+/** True when the value is a playable video FILE url (.mp4 / .webm) —
+ * as opposed to an external YouTube/Facebook link saved earlier. */
+function isVideoFileUrl(value: string): boolean {
+  return /^\s*https?:\/\/[^\s]+\.(mp4|webm)(\?[^\s]*)?\s*$/i.test(value);
+}
+
+function FormSection({
+  title,
+  optional,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  optional?: boolean;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-2xl border border-gray-200 bg-white">
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-3 py-3 text-left"
+      >
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold text-gray-900">
+            {title}
+            {optional && (
+              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-500">
+                Optional
+              </span>
+            )}
+          </span>
+          {!open && summary && (
+            <span className="mt-0.5 block truncate text-[12px] text-gray-500">{summary}</span>
+          )}
+        </span>
+        <ChevronDown
+          size={18}
+          className={cn("shrink-0 text-gray-400 transition-transform", open && "rotate-180")}
+        />
+      </button>
+      {open && <div className="border-t border-gray-100 px-3 py-3">{children}</div>}
+    </section>
+  );
+}
+
 /** Minimal CSV line parser: handles quoted fields and "" escapes. */
 function parseCsvLine(line: string): string[] {
   const out: string[] = [];
@@ -254,15 +370,26 @@ export default function ProductsPage() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [savedLinks, setSavedLinks] = useState<{ landing: string; store: string; adText: string } | null>(null);
 
+  /* ---- Add Product accordion: only Basic Information starts open;
+   * every section below it starts collapsed. Collapsing never removes
+   * a field — the save still validates all sections. ---- */
+  const [openSections, setOpenSections] = useState<Set<FormSectionId>>(new Set(["basic"]));
+  const toggleSection = (id: FormSectionId) =>
+    setOpenSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const openSection = (id: FormSectionId) =>
+    setOpenSections((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
+  const resetSections = () => setOpenSections(new Set(["basic"]));
+
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvMsg, setCsvMsg] = useState<string | null>(null);
   const [csvMsgWarn, setCsvMsgWarn] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const [uploadingImage, setUploadingImage] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
-  const imageUploadRef = useRef<HTMLInputElement>(null);
 
   /* Variant stock reconciliation: when variants exist, total stock is
    * the sum of the variant stocks (shown read-only in the form). */
@@ -271,6 +398,61 @@ export default function ProductsPage() {
     [form.variants]
   );
   const hasVariants = form.variants.length > 0;
+
+  /* ---- Collapsed-section summaries (one line each) --------------- */
+  const filledImages = form.images.filter((s) => s.trim() !== "");
+  const filledBullets = form.bullets.filter((s) => s.trim() !== "");
+  const filledReviewImages = form.reviewImages.filter((s) => s.trim() !== "");
+  const filledSpecs = form.specifications.filter(
+    (s) => s.key.trim() !== "" || s.value.trim() !== ""
+  );
+  const pricingSummary = [
+    form.regular.trim() !== "" ? `Regular ৳${form.regular.trim()}` : null,
+    form.offer.trim() !== "" ? `Offer ৳${form.offer.trim()}` : null,
+    form.buying.trim() !== "" ? "Buying cost set" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const mediaSummary = [
+    filledImages.length > 0 ? `${filledImages.length} photo${filledImages.length === 1 ? "" : "s"}` : null,
+    form.video.trim() !== "" ? "Video added" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const specsSummary =
+    filledSpecs.length > 0
+      ? `${filledSpecs[0].key.trim() || "Spec"}: ${filledSpecs[0].value.trim()}${
+          filledSpecs.length > 1 ? ` +${filledSpecs.length - 1} more` : ""
+        }`
+      : "No specifications yet";
+  const detailsSummary = [
+    filledBullets.length > 0
+      ? `${filledBullets.length} benefit${filledBullets.length === 1 ? "" : "s"}`
+      : null,
+    filledReviewImages.length > 0
+      ? `${filledReviewImages.length} review photo${filledReviewImages.length === 1 ? "" : "s"}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const deliverySummary = [
+    form.delIn.trim() !== "" ? `Inside ৳${form.delIn.trim()}` : null,
+    form.delOut.trim() !== "" ? `Outside ৳${form.delOut.trim()}` : null,
+    form.freeAbove.trim() !== "" ? `Free above ৳${form.freeAbove.trim()}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const variantsSummary = hasVariants
+    ? `${form.variants.length} variant${form.variants.length === 1 ? "" : "s"} · Total stock ${variantTotal}`
+    : "No variants";
+  const optionsSummary = [
+    form.isActive ? "Active" : "Draft",
+    form.pinned ? "Pinned" : null,
+    form.openBox ? "Open box check" : null,
+    form.allowResellers ? "Resellers allowed" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
   /* ---- Counts + filtering ---------------------------------------- */
   const counts = useMemo(() => {
@@ -312,6 +494,7 @@ export default function ProductsPage() {
     setSlugTouched(false);
     setSaveError(null);
     setSavedLinks(null);
+    resetSections();
     setModalOpen(true);
   }
 
@@ -321,6 +504,7 @@ export default function ProductsPage() {
     setSlugTouched(true);
     setSaveError(null);
     setSavedLinks(null);
+    resetSections();
     setModalOpen(true);
   }
 
@@ -341,6 +525,22 @@ export default function ProductsPage() {
 
   function addListItem(key: "images" | "bullets" | "reviewImages") {
     setForm((f) => ({ ...f, [key]: [...f[key], ""] }));
+  }
+
+  /* ---- Specification rows (label + value) ------------------------ */
+  function updateSpec(i: number, field: "key" | "value", value: string) {
+    setForm((f) => ({
+      ...f,
+      specifications: f.specifications.map((s, j) => (j === i ? { ...s, [field]: value } : s)),
+    }));
+  }
+
+  function removeSpec(i: number) {
+    setForm((f) => ({ ...f, specifications: f.specifications.filter((_, j) => j !== i) }));
+  }
+
+  function addSpec() {
+    setForm((f) => ({ ...f, specifications: [...f.specifications, { key: "", value: "" }] }));
   }
 
   /* ---- Slug uniqueness (DB check before saving) ------------------- */
@@ -365,44 +565,6 @@ export default function ProductsPage() {
     }
   }
 
-  /* ---- Image upload (Supabase Storage bucket "product-images") ----- */
-  async function handleImageUpload(file: File) {
-    setUploadError(null);
-    if (!file.type.startsWith("image/")) {
-      setUploadError("Please choose an image file (JPG, PNG or WebP).");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError("Image must be under 5 MB.");
-      return;
-    }
-    if (!d.vendor) {
-      setUploadError("Store not loaded yet — please try again in a moment.");
-      return;
-    }
-    setUploadingImage(true);
-    try {
-      const supabase = getDashboardSupabase();
-      const sanitized = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "-") || "image";
-      const path = `${d.vendor.id}/${Date.now()}-${sanitized}`;
-      const { error } = await supabase.storage.from("product-images").upload(path, file);
-      if (error) throw error;
-      const { data } = supabase.storage.from("product-images").getPublicUrl(path);
-      const publicUrl = data.publicUrl;
-      setForm((f) => ({
-        ...f,
-        images:
-          f.images.length === 1 && f.images[0].trim() === ""
-            ? [publicUrl]
-            : [publicUrl, ...f.images],
-      }));
-    } catch (err) {
-      setUploadError(err instanceof Error ? err.message : "Image upload failed. Please try again.");
-    } finally {
-      setUploadingImage(false);
-    }
-  }
-
   /* ---- Submit ------------------------------------------------------ */
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -411,6 +573,11 @@ export default function ProductsPage() {
     const input: ProductFormInput = {
       title: form.title.trim(),
       slug: slugify(form.slug.trim()) || slugify(form.title.trim()),
+      sku: form.sku.trim(),
+      specifications: form.specifications
+        .map((s) => ({ key: s.key.trim(), value: s.value.trim() }))
+        .filter((s) => s.key !== "" || s.value !== ""),
+      warranty: form.warranty.trim(),
       regular_price: parseFloat(form.regular) || 0,
       offer_price: form.offer.trim() === "" ? null : parseFloat(form.offer) || 0,
       buying_cost: parseFloat(form.buying) || 0,
@@ -449,12 +616,17 @@ export default function ProductsPage() {
     });
     if (errors.length > 0) {
       setSaveBusy(false);
+      // Never fail silently inside a collapsed section — open the
+      // section that holds the first problem and show the error there.
+      const section = firstErrorSection(input);
+      if (section) openSection(section);
       setSaveError(errors[0]);
       return;
     }
     // Slug uniqueness: no other product of this vendor may use the link.
     if (await isSlugTaken(input.slug, editingId)) {
       setSaveBusy(false);
+      openSection("basic");
       setSaveError(SLUG_TAKEN_MESSAGE);
       return;
     }
@@ -498,6 +670,7 @@ export default function ProductsPage() {
     "free_delivery_above",
     "wholesale_price",
     "category",
+    "sku",
   ] as const;
 
   function csvCell(value: string): string {
@@ -532,6 +705,7 @@ export default function ProductsPage() {
           wholesale_price:
             p.wholesale_price === null ? "" : String(p.wholesale_price),
           category: categoryName,
+          sku: p.sku ?? "",
         };
         return CSV_COLUMNS.map((col) => csvCell(values[col])).join(",");
       })
@@ -575,7 +749,8 @@ export default function ProductsPage() {
    * cell has a value — otherwise the product's current value is
    * kept, so bulk price/stock edits never silently reset anything.
    * Fields the CSV has no column for (video, bullets, review images,
-   * options, variants, reseller flag) are always kept as-is. */
+   * specifications, warranty, options, variants, reseller flag) are
+   * always kept as-is. */
   async function handleImportFile(file: File) {
     setCsvBusy(true);
     setCsvMsg(null);
@@ -618,6 +793,7 @@ export default function ProductsPage() {
       const freeAboveIdx = col("free_delivery_above", -1);
       const wholesaleIdx = col("wholesale_price", -1);
       const categoryIdx = col("category", -1);
+      const skuIdx = col("sku", -1);
       const cell = (cols: string[], idx: number | null): string | null =>
         idx === null || idx >= cols.length ? null : cols[idx];
       // Products already in the store, by slug — the update target for
@@ -686,6 +862,9 @@ export default function ProductsPage() {
           parseCsvNum(cell(cols, freeAboveIdx)) ?? existing?.free_delivery_above ?? null;
         const wholesale =
           parseCsvNum(cell(cols, wholesaleIdx)) ?? existing?.wholesale_price ?? null;
+        // SKU is optional: take it from the CSV when the column exists
+        // and the cell has a value, otherwise keep the current value.
+        const sku = (cell(cols, skuIdx) ?? "").trim() || existing?.sku || "";
         // Category is matched by name (case-insensitive). An unknown
         // name keeps the existing category instead of guessing.
         const categoryRaw = (cell(cols, categoryIdx) ?? "").trim();
@@ -738,6 +917,11 @@ export default function ProductsPage() {
           {
             title,
             slug,
+            sku,
+            specifications: existing?.specifications?.length
+              ? existing.specifications.map((s) => ({ ...s }))
+              : [],
+            warranty: existing?.warranty ?? "",
             regular_price: regular,
             offer_price: offer,
             buying_cost: buying,
@@ -1102,11 +1286,15 @@ export default function ProductsPage() {
               </BtnPrimary>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-5">
-              {/* Basic */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Basic Information</p>
-                <div className="mt-3 space-y-3">
+            <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
+              {/* Basic Information — the only section open at first. */}
+              <FormSection
+                title="Basic Information"
+                summary={form.title.trim() || "Title, link, stock, description"}
+                open={openSections.has("basic")}
+                onToggle={() => toggleSection("basic")}
+              >
+                <div className="space-y-3">
                   <Field label="Product Title *">
                     <input
                       value={form.title}
@@ -1129,6 +1317,17 @@ export default function ProductsPage() {
                         setSlugTouched(true);
                       }}
                       placeholder="dual-lens-mini-ptz-wifi-ip-camera"
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field
+                    label="SKU (Optional)"
+                    hint="Your own stock-keeping code, e.g. CAM-001. Shown on the product page only when filled."
+                  >
+                    <input
+                      value={form.sku}
+                      onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
+                      placeholder="e.g. CAM-001"
                       className={inputCls}
                     />
                   </Field>
@@ -1172,12 +1371,16 @@ export default function ProductsPage() {
                     />
                   </Field>
                 </div>
-              </section>
+              </FormSection>
 
               {/* Pricing */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Pricing</p>
-                <div className="mt-3 grid grid-cols-3 gap-2.5">
+              <FormSection
+                title="Pricing"
+                summary={pricingSummary || "Set your prices"}
+                open={openSections.has("pricing")}
+                onToggle={() => toggleSection("pricing")}
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <Field label="Regular Price ৳ *">
                     <input
                       type="number"
@@ -1200,7 +1403,7 @@ export default function ProductsPage() {
                   </Field>
                   <Field
                     label="Buying Cost ৳ (hidden)"
-                    hint="Hidden from customers. Saved in the database with the product."
+                    hint="Only you can see this — customers never see it."
                   >
                     <input
                       type="number"
@@ -1212,12 +1415,16 @@ export default function ProductsPage() {
                     />
                   </Field>
                 </div>
-              </section>
+              </FormSection>
 
-              {/* Images */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Images &amp; Video</p>
-                <p className="mt-1 text-[12px] text-gray-500">The first image is the cover photo.</p>
+              {/* Images & Video — image upload on every row; video is upload-only. */}
+              <FormSection
+                title="Images & Video"
+                summary={mediaSummary || "No photos yet"}
+                open={openSections.has("media")}
+                onToggle={() => toggleSection("media")}
+              >
+                <p className="text-[12px] text-gray-500">The first image is the cover photo.</p>
                 <div className="mt-3 space-y-2">
                   {form.images.map((img, i) => (
                     <div key={i} className="flex items-center gap-2">
@@ -1226,6 +1433,13 @@ export default function ProductsPage() {
                         onChange={(e) => updateList("images", i, e.target.value)}
                         placeholder={i === 0 ? "Cover image URL — https://…" : "Image URL — https://…"}
                         className={cn(inputCls, "h-10")}
+                      />
+                      <MediaUploadButton
+                        kind="image"
+                        compact
+                        vendorId={d.vendor?.id}
+                        label={i === 0 ? "Upload cover image" : "Upload image"}
+                        onUploaded={(url) => updateList("images", i, url)}
                       />
                       <button
                         type="button"
@@ -1245,49 +1459,157 @@ export default function ProductsPage() {
                     + Add Image URL
                   </button>
                   <div className="pt-1">
-                    <input
-                      ref={imageUploadRef}
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleImageUpload(f);
-                        e.target.value = "";
-                      }}
+                    <MediaUploadButton
+                      kind="image"
+                      vendorId={d.vendor?.id}
+                      onUploaded={(url) =>
+                        setForm((f) => ({
+                          ...f,
+                          images:
+                            f.images.length === 1 && f.images[0].trim() === ""
+                              ? [url]
+                              : [url, ...f.images],
+                        }))
+                      }
                     />
-                    <button
-                      type="button"
-                      disabled={uploadingImage}
-                      onClick={() => imageUploadRef.current?.click()}
-                      className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
-                    >
-                      {uploadingImage ? "Uploading…" : "Upload image"}
-                    </button>
                     <p className="mt-1 text-[11px] leading-relaxed text-gray-400">
                       JPG, PNG or WebP, under 5 MB. The uploaded image becomes the cover photo.
                     </p>
-                    {uploadError && (
-                      <p className="mt-1 text-[12px] font-bold text-red-600">{uploadError}</p>
-                    )}
                   </div>
                 </div>
                 <div className="mt-3">
-                  <Field label="Demo Video URL (YouTube / Facebook)">
-                    <input
-                      value={form.video}
-                      onChange={(e) => setForm((f) => ({ ...f, video: e.target.value }))}
-                      placeholder="https://youtube.com/…"
-                      className={inputCls}
+                  <p className="text-[12px] font-bold text-gray-600">
+                    Demo Video <span className="font-normal text-gray-400">(Optional — upload only)</span>
+                  </p>
+                  {/* An external video link saved earlier (YouTube /
+                      Facebook) keeps working and is never wiped by an
+                      edit — it shows here until the seller removes it
+                      or uploads a replacement video. */}
+                  {form.video.trim() !== "" && !isVideoFileUrl(form.video) && (
+                    <div className="mt-2 flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2.5">
+                      <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
+                        Current video: {form.video.trim()}
+                      </span>
+                      <a
+                        href={form.video.trim()}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="shrink-0 rounded-full bg-gray-100 px-3 py-1.5 text-[11px] font-bold text-gray-700"
+                      >
+                        Open
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, video: "" }))}
+                        className="shrink-0 rounded-full bg-red-50 px-3 py-1.5 text-[11px] font-bold text-red-500"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                  {form.video.trim() !== "" && isVideoFileUrl(form.video) && (
+                    // eslint-disable-next-line jsx-a11y/media-has-caption
+                    <video
+                      src={form.video.trim()}
+                      controls
+                      className="mt-2 max-h-44 w-full rounded-xl bg-black"
                     />
-                  </Field>
+                  )}
+                  <div className="mt-2">
+                    <MediaUploadButton
+                      kind="video"
+                      vendorId={d.vendor?.id}
+                      onUploaded={(url) => setForm((f) => ({ ...f, video: url }))}
+                    />
+                    <p className="mt-1 text-[11px] leading-relaxed text-gray-400">
+                      Upload a video file — MP4 or WebM, under 50 MB.
+                      {form.video.trim() !== "" &&
+                        " Uploading a new video replaces the current one."}
+                    </p>
+                  </div>
                 </div>
-              </section>
+              </FormSection>
+
+              {/* Specifications (Optional) */}
+              <FormSection
+                title="Specifications"
+                optional
+                summary={specsSummary}
+                open={openSections.has("specs")}
+                onToggle={() => toggleSection("specs")}
+              >
+                <p className="text-[12px] text-gray-500">
+                  Add label + value rows (e.g. Material — Cotton). They show in the
+                  Specifications table on the product page. Leave empty for no
+                  specifications.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {form.specifications.map((s, i) => (
+                    <div
+                      key={i}
+                      className="space-y-2 rounded-xl bg-gray-50 p-2 sm:flex sm:items-center sm:gap-2 sm:bg-transparent sm:p-0"
+                    >
+                      <input
+                        value={s.key}
+                        onChange={(e) => updateSpec(i, "key", e.target.value)}
+                        placeholder="Label — e.g. Material"
+                        className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                      />
+                      <input
+                        value={s.value}
+                        onChange={(e) => updateSpec(i, "value", e.target.value)}
+                        placeholder="Value — e.g. Cotton"
+                        className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeSpec(i)}
+                        className="shrink-0 self-start rounded-full bg-red-50 p-2 text-red-500 sm:self-auto"
+                        aria-label="Remove specification"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={addSpec}
+                    className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700"
+                  >
+                    + Add Specification
+                  </button>
+                </div>
+              </FormSection>
+
+              {/* Warranty (Optional) */}
+              <FormSection
+                title="Warranty"
+                optional
+                summary={form.warranty.trim() || "No warranty added"}
+                open={openSections.has("warranty")}
+                onToggle={() => toggleSection("warranty")}
+              >
+                <Field
+                  label="Warranty (Optional)"
+                  hint="Shown on the product page only when filled. Leave empty for no warranty."
+                >
+                  <input
+                    value={form.warranty}
+                    onChange={(e) => setForm((f) => ({ ...f, warranty: e.target.value }))}
+                    placeholder="e.g. 7-day replacement"
+                    className={inputCls}
+                  />
+                </Field>
+              </FormSection>
 
               {/* Details */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Details</p>
-                <div className="mt-3 space-y-4">
+              <FormSection
+                title="Details"
+                summary={detailsSummary || "Nothing added yet"}
+                open={openSections.has("details")}
+                onToggle={() => toggleSection("details")}
+              >
+                <div className="space-y-4">
                   <div>
                     <p className="text-[12px] font-bold text-gray-600">Bullet Benefits</p>
                     <div className="mt-1.5 space-y-2">
@@ -1329,6 +1651,13 @@ export default function ProductsPage() {
                             placeholder="https://…"
                             className={cn(inputCls, "h-10")}
                           />
+                          <MediaUploadButton
+                            kind="image"
+                            compact
+                            vendorId={d.vendor?.id}
+                            label="Upload review image"
+                            onUploaded={(url) => updateList("reviewImages", i, url)}
+                          />
                           <button
                             type="button"
                             onClick={() => removeListItem("reviewImages", i)}
@@ -1349,12 +1678,16 @@ export default function ProductsPage() {
                     </div>
                   </div>
                 </div>
-              </section>
+              </FormSection>
 
               {/* Delivery */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Delivery</p>
-                <div className="mt-3 grid grid-cols-3 gap-2.5">
+              <FormSection
+                title="Delivery"
+                summary={deliverySummary || "Set delivery charges"}
+                open={openSections.has("delivery")}
+                onToggle={() => toggleSection("delivery")}
+              >
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                   <Field label="Inside Dhaka ৳">
                     <input
                       type="number"
@@ -1384,14 +1717,19 @@ export default function ProductsPage() {
                     />
                   </Field>
                 </div>
-              </section>
+              </FormSection>
 
-              {/* Variants */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Variants (Size × Color)</p>
-                <div className="mt-3 space-y-2">
+              {/* Variations (Optional) */}
+              <FormSection
+                title="Variations (Size × Color)"
+                optional
+                summary={variantsSummary}
+                open={openSections.has("variants")}
+                onToggle={() => toggleSection("variants")}
+              >
+                <div className="space-y-2">
                   {form.variants.map((v, i) => (
-                    <div key={i} className="flex items-center gap-2">
+                    <div key={i} className="flex flex-wrap items-center gap-2">
                       <input
                         value={v.size}
                         onChange={(e) =>
@@ -1401,7 +1739,7 @@ export default function ProductsPage() {
                           }))
                         }
                         placeholder="Size (M / L / XL)"
-                        className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                        className={cn(inputCls, "h-10 min-w-0 basis-[calc(50%-4px)] sm:basis-0 sm:flex-1")}
                       />
                       <input
                         value={v.color}
@@ -1412,7 +1750,7 @@ export default function ProductsPage() {
                           }))
                         }
                         placeholder="Color"
-                        className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                        className={cn(inputCls, "h-10 min-w-0 basis-[calc(50%-4px)] sm:basis-0 sm:flex-1")}
                       />
                       <input
                         type="number"
@@ -1455,12 +1793,16 @@ export default function ProductsPage() {
                     </p>
                   )}
                 </div>
-              </section>
+              </FormSection>
 
               {/* Options */}
-              <section>
-                <p className="text-[15px] font-extrabold text-gray-900">Options</p>
-                <div className="mt-3 space-y-3 rounded-2xl bg-gray-50 p-3" style={{ border: "1px solid #EAEAEA" }}>
+              <FormSection
+                title="Options"
+                summary={optionsSummary}
+                open={openSections.has("options")}
+                onToggle={() => toggleSection("options")}
+              >
+                <div className="space-y-3 rounded-2xl bg-gray-50 p-3" style={{ border: "1px solid #EAEAEA" }}>
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] font-semibold text-gray-700">Open Box Delivery Check</span>
                     <Toggle
@@ -1508,7 +1850,7 @@ export default function ProductsPage() {
                     />
                   </div>
                 </div>
-              </section>
+              </FormSection>
 
               {saveError && <p className="text-[12px] font-bold text-red-600">{saveError}</p>}
               <BtnPrimary type="submit" disabled={saveBusy} className="w-full py-3 text-[14px]">
@@ -1523,7 +1865,7 @@ export default function ProductsPage() {
       {csvOpen && (
         <Modal
           title="Bulk CSV Import / Export"
-          subtitle="Export all your products, edit them in Excel/Sheets, then import the file back. A row whose link (slug) already exists updates that product; a new link creates a product. Blank cells keep the product's current value. CSV columns: title, slug, regular_price, offer_price, stock_quantity, images, description, is_active, buying_cost, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, wholesale_price, category."
+          subtitle="Export all your products, edit them in Excel/Sheets, then import the file back. A row whose link (slug) already exists updates that product; a new link creates a product. Blank cells keep the product's current value. CSV columns: title, slug, regular_price, offer_price, stock_quantity, images, description, is_active, buying_cost, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, wholesale_price, category, sku."
           onClose={() => setCsvOpen(false)}
         >
           <input

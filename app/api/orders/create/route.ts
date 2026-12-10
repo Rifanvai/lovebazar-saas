@@ -57,6 +57,10 @@ type OrderBody = {
   customer_name?: unknown;
   customer_phone?: unknown;
   customer_address?: unknown;
+  alt_phone?: unknown;
+  district?: unknown;
+  upazila?: unknown;
+  delivery_instructions?: unknown;
   delivery_zone?: unknown;
   variant?: unknown;
   coupon_code?: unknown;
@@ -90,6 +94,26 @@ export async function POST(req: NextRequest) {
     typeof body.customer_phone === "string" ? body.customer_phone.trim() : "";
   const customerAddress =
     typeof body.customer_address === "string" ? body.customer_address.trim() : "";
+  /* Optional delivery details (migration 0011): trimmed strings,
+   * empty -> null. All four are optional — the order still succeeds
+   * with them empty. alt_phone, when given, must be a valid BD mobile. */
+  const altPhone =
+    typeof body.alt_phone === "string" && body.alt_phone.trim()
+      ? body.alt_phone.trim()
+      : null;
+  const district =
+    typeof body.district === "string" && body.district.trim()
+      ? body.district.trim()
+      : null;
+  const upazila =
+    typeof body.upazila === "string" && body.upazila.trim()
+      ? body.upazila.trim()
+      : null;
+  const deliveryInstructions =
+    typeof body.delivery_instructions === "string" &&
+    body.delivery_instructions.trim()
+      ? body.delivery_instructions.trim()
+      : null;
   const deliveryZone =
     typeof body.delivery_zone === "string" ? body.delivery_zone : "";
   const rawCouponCode =
@@ -120,6 +144,11 @@ export async function POST(req: NextRequest) {
   }
   if (customerAddress.length < 5) {
     return badRequest("Please enter your full delivery address.");
+  }
+  if (altPhone !== null && !PHONE_RE.test(altPhone)) {
+    return badRequest(
+      "Enter a valid 11-digit Bangladesh mobile number for the alternative phone (01XXXXXXXXX), or leave it empty."
+    );
   }
   if (deliveryZone !== "inside_dhaka" && deliveryZone !== "outside_dhaka") {
     return badRequest("delivery_zone must be 'inside_dhaka' or 'outside_dhaka'.");
@@ -314,6 +343,10 @@ export async function POST(req: NextRequest) {
       customer_name: customerName,
       customer_phone: customerPhone,
       customer_address: customerAddress,
+      alt_phone: altPhone,
+      district,
+      upazila,
+      delivery_instructions: deliveryInstructions,
       delivery_zone: deliveryZone,
       delivery_charge: deliveryCharge,
       total_amount: totalAmount,
@@ -349,6 +382,20 @@ export async function POST(req: NextRequest) {
       { success: false, error: "Could not create the order. Please try again." },
       { status: 500 }
     );
+  }
+
+  /* ---- Activity timeline: 'placed' event (migration 0011) ----
+     Best-effort via the service role — a failed event insert must
+     never fail an order that was already created. */
+  try {
+    await supabase.from("order_events").insert({
+      order_id: order.id,
+      vendor_id: vendorId,
+      event: "placed",
+      label: "Order placed",
+    });
+  } catch {
+    /* Timeline logging is best-effort by design. */
   }
 
   return NextResponse.json(

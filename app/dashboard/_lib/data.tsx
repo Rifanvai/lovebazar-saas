@@ -45,9 +45,11 @@ import {
   type CouponRow,
   type CourierId,
   type LeadRow,
+  type OrderEvent,
   type OrderRow,
   type OrderStatus,
   type ProductRow,
+  type ProductSpecification,
   type ProductVariant,
   type ResellerRow,
   type StoreSettings,
@@ -82,6 +84,12 @@ export function getDashboardSupabase(): SupabaseClient {
 export type ProductFormInput = {
   title: string;
   slug: string;
+  /** Optional seller stock-keeping code (migration 0010). */
+  sku: string;
+  /** Optional seller-entered specification rows (migration 0010). */
+  specifications: ProductSpecification[];
+  /** Optional seller-entered warranty text (migration 0010). */
+  warranty: string;
   regular_price: number;
   offer_price: number | null;
   buying_cost: number;
@@ -192,12 +200,21 @@ export type DashboardContextValue = {
   rejectLockedOrder: (order: OrderRow) => Promise<void>;
   changeOrderStatus: (order: OrderRow, status: OrderStatus) => Promise<void>;
   shipOrder: (order: OrderRow, courierId: CourierId, trackingId: string) => Promise<string | null>;
+  /** Activity timeline for one order (order_events, migration 0011).
+   * Returns [] on error — never throws into the UI. */
+  loadOrderEvents: (orderId: string) => Promise<OrderEvent[]>;
+  /** Save (or clear, with an empty note) the vendor's private internal
+   * note on one order. Never visible to the customer. */
+  saveOrderNote: (order: OrderRow, note: string) => Promise<void>;
   /** Preferred courier, loaded from courier_accounts.is_preferred (the
    * single source of truth). Null = none chosen yet; the courier modal
    * should fall back to "steadfast" only when this is null. */
   preferredCourier: CourierId | null;
   setPreferredCourier: (provider: CourierId) => Promise<void>;
   printInvoice: (order: OrderRow) => void;
+  /** Print MULTIPLE orders in one print document (each invoice starts
+   * on a new page). Locked orders show masked phone / no full address. */
+  printInvoices: (orders: OrderRow[]) => void;
   saveProduct: (
     input: ProductFormInput,
     editingId?: string | null
@@ -281,10 +298,24 @@ function mapProductRow(p: Record<string, unknown>): ProductRow {
         stock: Number((v as ProductVariant)?.stock ?? 0),
       }))
     : [{ size: "Standard", color: "Black", stock: Number(p.stock_quantity ?? 0) }];
+  /* Optional fields (migration 0010). Tolerant of rows saved before the
+   * migration ran — missing columns just read as empty. */
+  const specificationsRaw = p.specifications;
+  const specifications: ProductSpecification[] = Array.isArray(specificationsRaw)
+    ? (specificationsRaw as Array<Record<string, unknown>>)
+        .map((s) => ({
+          key: typeof s?.key === "string" ? s.key : "",
+          value: typeof s?.value === "string" ? s.value : "",
+        }))
+        .filter((s) => s.key.trim() !== "" || s.value.trim() !== "")
+    : [];
   return {
     id: String(p.id),
     title: String(p.title ?? ""),
     slug: String(p.slug ?? ""),
+    sku: typeof p.sku === "string" ? p.sku : "",
+    specifications,
+    warranty: typeof p.warranty === "string" ? p.warranty : "",
     regular_price: Number(p.regular_price ?? 0),
     offer_price: p.offer_price === null || p.offer_price === undefined ? null : Number(p.offer_price),
     buying_cost: Number(p.buying_cost ?? 0),
@@ -314,18 +345,37 @@ function mapProductRow(p: Record<string, unknown>): ProductRow {
   };
 }
 
-function mapOrderRow(o: Record<string, unknown>): OrderRow {
-  const joined = o.products as { title?: unknown; images?: unknown } | null;
-  const images = Array.isArray(joined?.images) ? (joined?.images as string[]) : [];
+function mapOrderRow(
+  o: Record<string, unknown>,
+  productsById?: Map<string, { title: string; images: string[]; sku: string }>
+): OrderRow {
+  // Product title/photo/SKU come from the embedded join when the
+  // server returns one, else from the already-loaded products list
+  // (client-side join). The orders_seller VIEW is never queried with
+  // an embedded products relation: PostgREST cannot reliably resolve
+  // FK embeds on views, so the embed is simply not requested.
+  const joined = o.products as { title?: unknown; images?: unknown; sku?: unknown } | null;
+  const lookedUp =
+    o.product_id && productsById ? productsById.get(String(o.product_id)) : undefined;
+  const title =
+    typeof joined?.title === "string" && joined.title ? joined.title : lookedUp?.title;
+  const images = Array.isArray(joined?.images)
+    ? (joined.images as string[])
+    : lookedUp?.images ?? [];
+  const sku =
+    typeof joined?.sku === "string" && joined.sku ? joined.sku : lookedUp?.sku ?? null;
   const createdAt = String(o.created_at ?? "");
   return {
     id: String(o.id),
     order_number: Number(o.order_number ?? 0),
     product_id: (o.product_id as string | null) ?? null,
     customer_name: String(o.customer_name ?? "Customer"),
-    customer_phone: String(o.customer_phone ?? ""),
-    customer_address: String(o.customer_address ?? ""),
-    product_title: typeof joined?.title === "string" && joined.title ? joined.title : "Product",
+    /* Locked rows arrive from the masked view (orders_seller,
+     * migration 0011) with NULL phone/address — map to "" so the UI
+     * never crashes on a null, and never shows data it does not have. */
+    customer_phone: typeof o.customer_phone === "string" ? o.customer_phone : "",
+    customer_address: typeof o.customer_address === "string" ? o.customer_address : "",
+    product_title: title && title.trim() ? title : "Product",
     product_img: images[0] ?? FALLBACK_IMG,
     // The real variant the customer chose (orders.variant, migration
     // 0009). "Standard" only when the column is null — legacy rows.
@@ -348,6 +398,15 @@ function mapOrderRow(o: Record<string, unknown>): OrderRow {
     courier_name: (o.courier_name as string | null) ?? null,
     created_at: createdAt,
     minutes_ago: minutesSince(createdAt),
+    unlocked_at: (o.unlocked_at as string | null) ?? null,
+    internal_notes: typeof o.internal_notes === "string" ? o.internal_notes : "",
+    sku: sku && sku.trim() ? sku : null,
+    discount_amount: Number(o.discount_amount ?? 0),
+    coupon_code: (o.coupon_code as string | null) ?? null,
+    alt_phone: (o.alt_phone as string | null) ?? null,
+    district: (o.district as string | null) ?? null,
+    upazila: (o.upazila as string | null) ?? null,
+    delivery_instructions: (o.delivery_instructions as string | null) ?? null,
   };
 }
 
@@ -400,6 +459,85 @@ async function adjustStock(
   });
   if (error) throw error;
   return data === true;
+}
+
+/* ------------------------------------------------------------------ */
+/* Order status transitions (mirrors the server-side trigger in       */
+/* migration 0011 — the client refuses invalid jumps with a toast      */
+/* BEFORE any DB call, so the vendor never waits on a round-trip       */
+/* just to be told no). Terminal: cancelled / refunded. Returned       */
+/* exits only to refunded.                                             */
+/* ------------------------------------------------------------------ */
+
+/** Statuses each current status may move to (same -> same is handled
+ * separately by the caller and is always allowed). */
+export const ORDER_STATUS_TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
+  pending: ["confirmed", "processing", "ready_to_ship", "shipped", "delivered", "cancelled"],
+  confirmed: ["processing", "ready_to_ship", "shipped", "delivered", "cancelled", "returned"],
+  processing: ["ready_to_ship", "shipped", "delivered", "cancelled", "returned"],
+  ready_to_ship: ["shipped", "delivered", "cancelled", "returned"],
+  shipped: ["delivered", "cancelled", "failed_delivery", "returned"],
+  delivered: ["return_requested", "returned"],
+  failed_delivery: ["shipped", "delivered", "cancelled", "returned"],
+  return_requested: ["returned"],
+  returned: ["refunded"],
+  cancelled: [],
+  refunded: [],
+};
+
+/** Plain-English timeline label for a status change. */
+export function statusEventLabel(status: OrderStatus): string {
+  switch (status) {
+    case "pending":
+      return "Order marked as Pending";
+    case "confirmed":
+      return "Order confirmed";
+    case "processing":
+      return "Order marked as Processing";
+    case "ready_to_ship":
+      return "Order marked as Ready to Ship";
+    case "shipped":
+      return "Order marked as Shipped";
+    case "delivered":
+      return "Order marked as Delivered";
+    case "cancelled":
+      return "Order cancelled";
+    case "failed_delivery":
+      return "Delivery failed";
+    case "return_requested":
+      return "Return requested";
+    case "returned":
+      return "Order returned";
+    case "refunded":
+      return "Order refunded";
+  }
+}
+
+/**
+ * Best-effort order_events insert (migration 0011). Never throws and
+ * never blocks the action it logs — a failed timeline write must not
+ * fail a status change, a shipment or a cancellation. Test orders are
+ * not real DB rows, so they are never logged.
+ */
+async function logOrderEvent(
+  vendorId: string,
+  order: OrderRow,
+  event: string,
+  label: string
+): Promise<void> {
+  if (order.is_test) return;
+  try {
+    const supabase = getDashboardSupabase();
+    const { error } = await supabase.from("order_events").insert({
+      order_id: order.id,
+      vendor_id: vendorId,
+      event,
+      label,
+    });
+    if (error) throw error;
+  } catch {
+    /* Timeline logging is best-effort by design — see above. */
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -581,34 +719,70 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           .eq("vendor_id", user.id)
           .order("created_at", { ascending: false }),
         (async () => {
-          // Join the product title/photo; fall back to a plain select if
-          // the embedded relation is unavailable.
+          // Orders come ONLY from the masked view (orders_seller,
+          // migration 0011): locked rows arrive with NULL phone /
+          // address / alt_phone / district / upazila / instructions,
+          // so locked contact data never reaches the browser at all.
+          // There is deliberately NO fallback to the raw orders table:
+          // if the view query fails (e.g. migration 0011 has not run
+          // yet) the error is surfaced honestly below instead of
+          // silently leaking the unmasked table.
           const joined = await supabase
-            .from("orders")
-            .select("*, products:product_id (title, images)")
+            .from("orders_seller")
+            .select(
+              "id, order_number, vendor_id, product_id, quantity, variant, " +
+                "customer_name, customer_phone, customer_address, alt_phone, " +
+                "district, upazila, delivery_instructions, delivery_zone, " +
+                "delivery_charge, total_amount, payment_method, sender_number, " +
+                "trx_id, customer_success_rate, order_status, is_unlocked, " +
+                "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
+                "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
+                "created_at, updated_at"
+            )
             .eq("vendor_id", user.id)
             .order("created_at", { ascending: false });
-          if (joined.error) {
-            return supabase
-              .from("orders")
-              .select("*")
-              .eq("vendor_id", user.id)
-              .order("created_at", { ascending: false });
-          }
           return joined;
         })(),
       ]);
+      // Products are loaded in the same batch: build the lookup the
+      // order rows use for title/photo/SKU (client-side join — the
+      // orders_seller view is never queried with an embedded relation,
+      // because PostgREST cannot reliably resolve FK embeds on views).
+      let mappedProducts: ProductRow[] = [];
       if (!prodRes.error && prodRes.data) {
-        setProducts(
-          (prodRes.data as Array<Record<string, unknown>>).map(mapProductRow)
-        );
+        mappedProducts = (prodRes.data as Array<Record<string, unknown>>).map(mapProductRow);
+        setProducts(mappedProducts);
       }
-      if (!ordRes.error && ordRes.data) {
-        const mapped = (ordRes.data as Array<Record<string, unknown>>).map(mapOrderRow);
+      const productsById = new Map(
+        mappedProducts.map((p) => [p.id, { title: p.title, images: p.images, sku: p.sku }])
+      );
+      if (ordRes.error) {
+        // Honest failure: without the masked view there is no safe way
+        // to show orders, so the dashboard says so instead of showing
+        // an empty list or falling back to the raw table.
+        setLoadError(
+          `Could not load your orders (orders_seller view): ${
+            ordRes.error.message ?? "database error"
+          } Run migration 0011 in Supabase SQL Editor, then refresh.`
+        );
+        if (!silent) setLoading(false);
+        return;
+      }
+      if (ordRes.data) {
+        const mapped = (ordRes.data as unknown as Array<Record<string, unknown>>).map((o) =>
+          mapOrderRow(o, productsById)
+        );
         // VIP = repeat buyer: 2+ orders from the same phone, compared on
         // normalized digits and ignoring cancelled/returned orders.
+        // Locked orders arrive with an EMPTY phone — an empty phone must
+        // never count as a buyer (deriveVipPhones already skips empty
+        // phones; the check here is belt & braces so a locked order can
+        // never be marked VIP by matching the empty string).
         const vipPhones = deriveVipPhones(mapped);
-        for (const o of mapped) o.is_vip = vipPhones.has(normalizePhone(o.customer_phone));
+        for (const o of mapped) {
+          const digits = normalizePhone(o.customer_phone);
+          o.is_vip = digits !== "" && vipPhones.has(digits);
+        }
         setOrders(mapped);
       }
 
@@ -810,25 +984,87 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           p_vendor_id: vendor.id,
         });
         if (error) throw error;
-        const nextBalance =
-          typeof data === "number" ? data : (data as { new_balance?: number } | null)?.new_balance;
+        // The RPC returns `credit_balance` (migration 0005/0011) —
+        // NOT `new_balance`. Reading the right key is what keeps the
+        // wallet in sync; a local decrement is only the last-resort
+        // fallback when the RPC shape is unexpectedly missing it.
+        const nextBalance = (data as { credit_balance?: number } | null)?.credit_balance;
         if (typeof nextBalance === "number") setCredits(nextBalance);
         else setCredits((c) => c - UNLOCK_COST_CREDITS);
       } catch (err) {
         showToast(err instanceof Error ? err.message : "Unlock failed. Please try again.");
         return;
       }
-      setOrders((prev) =>
-        prev.map((o) => (o.id === order.id ? { ...o, is_unlocked: true, order_status: "confirmed" } : o))
-      );
+      // Re-fetch THIS order from the masked view: it now returns the
+      // full phone / address (the locally-held row still has NULLs),
+      // plus unlocked_at from the RPC. Never trust the stale local row
+      // for the revealed details.
+      try {
+        const supabase = getDashboardSupabase();
+        const { data: fresh, error: refetchError } = await supabase
+          .from("orders_seller")
+          .select(
+            "id, order_number, vendor_id, product_id, quantity, variant, " +
+              "customer_name, customer_phone, customer_address, alt_phone, " +
+              "district, upazila, delivery_instructions, delivery_zone, " +
+              "delivery_charge, total_amount, payment_method, sender_number, " +
+              "trx_id, customer_success_rate, order_status, is_unlocked, " +
+              "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
+              "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
+              "created_at, updated_at"
+          )
+          .eq("id", order.id)
+          .single();
+        if (refetchError) throw refetchError;
+        const productsById = new Map(
+          products.map((p) => [p.id, { title: p.title, images: p.images, sku: p.sku }])
+        );
+        const mappedFresh = mapOrderRow(
+          fresh as unknown as Record<string, unknown>,
+          productsById
+        );
+        setOrders((prev) => {
+          const next = prev.map((o) => (o.id === order.id ? mappedFresh : o));
+          // The newly revealed phone can change VIP: recompute over
+          // the updated list (empty phones never count — see loadAll).
+          const vipPhones = deriveVipPhones(next);
+          for (const o of next) {
+            const digits = normalizePhone(o.customer_phone);
+            o.is_vip = digits !== "" && vipPhones.has(digits);
+          }
+          return next;
+        });
+      } catch {
+        // The unlock itself succeeded (credit deducted, order
+        // confirmed) — only the refetch failed. Mark it unlocked
+        // locally so the UI is truthful about the lock state; the
+        // revealed details arrive on the next refresh.
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, is_unlocked: true, order_status: "confirmed" } : o))
+        );
+        showToast(
+          `Order #LB-${order.order_number} unlocked! 1 Credit used (৳5). Refresh to see the customer details.`
+        );
+        return;
+      }
       showToast(`Order #LB-${order.order_number} unlocked! 1 Credit used (৳5). Customer details revealed.`);
     },
-    [credits, showToast, vendor]
+    [credits, products, showToast, vendor]
   );
 
   const changeOrderStatus = useCallback(
     async (order: OrderRow, status: OrderStatus) => {
       if (status === order.order_status) return;
+      // Client-side mirror of the server trigger (migration 0011):
+      // refuse an invalid jump with a toast BEFORE any DB call, so the
+      // vendor is never left waiting on a round-trip just to be told no.
+      const allowedNext = ORDER_STATUS_TRANSITIONS[order.order_status] ?? [];
+      if (!allowedNext.includes(status)) {
+        showToast(
+          `Cannot move order #LB-${order.order_number} from ${order.order_status} to ${status}.`
+        );
+        return;
+      }
       const wasTerminal =
         order.order_status === "cancelled" || order.order_status === "returned";
       const willBeTerminal = status === "cancelled" || status === "returned";
@@ -885,6 +1121,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             )
           );
         }
+        // Timeline: best-effort, never blocks the status change.
+        if (vendor) await logOrderEvent(vendor.id, order, status, statusEventLabel(status));
         showToast(`Order #LB-${order.order_number} → ${status}.`);
       } catch (err) {
         // Revert the optimistic change — the screen must never show a
@@ -908,7 +1146,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [showToast]
+    [showToast, vendor]
   );
 
   /** Mark an order shipped with a courier + the REAL tracking ID the vendor
@@ -960,6 +1198,17 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setCourierBusy(false);
+      // Timeline: best-effort, never blocks the shipment.
+      if (vendor) {
+        await logOrderEvent(
+          vendor.id,
+          order,
+          "courier_booked",
+          tracking
+            ? `Courier booked: ${courier.label} — Tracking ${tracking}`
+            : `Courier booked: ${courier.label}`
+        );
+      }
       showToast(
         tracking
           ? `Sent to ${courier.label}! Tracking ID: ${tracking}`
@@ -967,7 +1216,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       );
       return null;
     },
-    [showToast]
+    [showToast, vendor]
   );
 
   /**
@@ -1009,6 +1258,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setOrders((prev) =>
           prev.map((o) => (o.id === order.id ? { ...o, order_status: "cancelled" } : o))
         );
+        // Timeline: best-effort, never blocks the rejection.
+        await logOrderEvent(vendor.id, order, "cancelled", "Order cancelled");
         // Restore the units that were subtracted when the order was created.
         if (order.product_id) {
           try {
@@ -1043,6 +1294,77 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           `Could not reject order #LB-${order.order_number}: ${
             err instanceof Error ? err.message : "database error"
           }`
+        );
+      }
+    },
+    [showToast, vendor]
+  );
+
+  /**
+   * Activity timeline for one order (order_events, migration 0011),
+   * oldest first. Returns [] on any error — a timeline that cannot
+   * load must never throw into the order drawer.
+   */
+  const loadOrderEvents = useCallback(
+    async (orderId: string): Promise<OrderEvent[]> => {
+      if (!vendor) return [];
+      try {
+        const supabase = getDashboardSupabase();
+        const { data, error } = await supabase
+          .from("order_events")
+          .select("id, event, label, created_at")
+          .eq("order_id", orderId)
+          .eq("vendor_id", vendor.id)
+          .order("created_at", { ascending: true });
+        if (error) throw error;
+        return ((data ?? []) as Array<Record<string, unknown>>).map((r) => ({
+          id: String(r.id),
+          event: String(r.event ?? ""),
+          label: String(r.label ?? ""),
+          at: String(r.created_at ?? ""),
+        }));
+      } catch {
+        return [];
+      }
+    },
+    [vendor]
+  );
+
+  /**
+   * Save the vendor's PRIVATE internal note on one order (orders.
+   * internal_notes, migration 0011). The note is trimmed; an empty
+   * note clears it. The customer never sees it. Test orders keep the
+   * note in local state only — they are not real DB rows.
+   */
+  const saveOrderNote = useCallback(
+    async (order: OrderRow, note: string): Promise<void> => {
+      const clean = note.trim();
+      if (order.is_test) {
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, internal_notes: clean } : o))
+        );
+        showToast("Note saved on this test order (not stored in the database).");
+        return;
+      }
+      if (!vendor) {
+        showToast("Store not loaded yet — note not saved.");
+        return;
+      }
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("orders")
+          .update({ internal_notes: clean })
+          .eq("id", order.id)
+          .eq("vendor_id", vendor.id);
+        if (error) throw error;
+        setOrders((prev) =>
+          prev.map((o) => (o.id === order.id ? { ...o, internal_notes: clean } : o))
+        );
+        showToast(clean ? "Internal note saved." : "Internal note cleared.");
+      } catch (err) {
+        showToast(
+          `Could not save the note: ${err instanceof Error ? err.message : "database error"}`
         );
       }
     },
@@ -1169,10 +1491,18 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         return { ok: false, error: "Enter a valid reseller wholesale price." };
 
       const editingProduct = editingId ? products.find((p) => p.id === editingId) ?? null : null;
+      /* Optional fields: keep only specification rows that actually say
+       * something, so an empty row never saves as a blank spec. */
+      const cleanSpecs = input.specifications
+        .map((s) => ({ key: s.key.trim(), value: s.value.trim() }))
+        .filter((s) => s.key !== "" || s.value !== "");
       const row: ProductRow = {
         id: editingProduct?.id ?? `p-${Date.now()}`,
         title,
         slug,
+        sku: input.sku.trim(),
+        specifications: cleanSpecs,
+        warranty: input.warranty.trim(),
         regular_price: input.regular_price,
         offer_price: input.offer_price,
         buying_cost: input.buying_cost,
@@ -1215,6 +1545,13 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const extended = {
           ...base,
           buying_cost: input.buying_cost,
+          /* New optional columns (migration 0010). They ride in the
+           * extended payload, so the column-error fallback below retries
+           * without them when the migration has not run yet — the save
+           * still succeeds, the three fields just do not persist. */
+          sku: input.sku.trim() || null,
+          specifications: cleanSpecs,
+          warranty: input.warranty.trim() || null,
           variants: row.variants,
           wholesale_price: input.wholesale_price,
           open_box_check: input.open_box_check,
@@ -1414,43 +1751,111 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [showToast, storeUrl, vendor]
   );
 
-  const printInvoice = useCallback(
-    (order: OrderRow) => {
+  /**
+   * Invoice HTML for one or more orders. MASKING (audit fix): a locked
+   * order's phone/address NEVER appear here — the masked view already
+   * returns NULL for them, and this builder shows "•••" placeholders
+   * instead, so even a stale or locally-built locked row cannot leak
+   * contact data onto paper. Unlocked orders print the real details
+   * plus district / upazila / alt phone / delivery instructions when
+   * present. EVERY interpolated value is escaped (see escapeHtml).
+   */
+  const buildInvoicesHtml = useCallback(
+    (list: OrderRow[]): string => {
+      const storeName = vendor?.store_name ?? "Love Bazar Store";
+      const invoices = list
+        .map((order) => {
+          const orderNumber = order.order_number.toString();
+          /* Real scannable Code 39 barcode (shared helper) — never
+           * decorative bars. Non-numeric order numbers fall back to
+           * large-type text, same as the Orders page did. */
+          const barcode = code39Svg(orderNumber);
+          const barcodeHtml = barcode
+            ? `<div>${barcode}</div>`
+            : `<p style="font-size:28px;font-weight:bold;letter-spacing:2px">#LB-${escapeHtml(orderNumber)}</p>`;
+          const locked = !order.is_unlocked;
+          const phoneLine =
+            !locked && order.customer_phone ? escapeHtml(order.customer_phone) : "•••";
+          const addressLine =
+            !locked && order.customer_address
+              ? escapeHtml(order.customer_address)
+              : "••• Hidden — unlock this order to see the full address";
+          // Extra contact/location lines exist ONLY for unlocked orders.
+          const extraLines: string[] = [];
+          if (!locked) {
+            if (order.alt_phone) extraLines.push(`<b>Alt Phone:</b> ${escapeHtml(order.alt_phone)}`);
+            if (order.district) extraLines.push(`<b>District:</b> ${escapeHtml(order.district)}`);
+            if (order.upazila) extraLines.push(`<b>Upazila / Thana:</b> ${escapeHtml(order.upazila)}`);
+            if (order.delivery_instructions)
+              extraLines.push(`<b>Delivery Instructions:</b> ${escapeHtml(order.delivery_instructions)}`);
+          }
+          const discountLine =
+            order.discount_amount > 0
+              ? `<p>Discount${order.coupon_code ? ` (${escapeHtml(order.coupon_code)})` : ""}: −${escapeHtml(formatBdt(order.discount_amount))}</p>`
+              : "";
+          return `<div class="invoice">
+      <h1>${escapeHtml(storeName)} — Shipping Memo</h1>
+      <p>Order: <b>#LB-${escapeHtml(orderNumber)}</b> &nbsp;|&nbsp; Date: ${escapeHtml(order.created_at)} &nbsp;|&nbsp; ${escapeHtml(order.delivery_zone)}</p>
+      ${barcodeHtml}
+      <p><b>Customer:</b> ${escapeHtml(order.customer_name)}<br><b>Phone:</b> ${phoneLine}<br><b>Address:</b> ${addressLine}${extraLines.length ? `<br>${extraLines.join("<br>")}` : ""}</p>
+      <table><tr><th>Product</th><th>Variant</th><th>Qty</th><th>Amount</th></tr>
+      <tr><td>${escapeHtml(order.product_title)}</td><td>${escapeHtml(order.variant)}</td><td>${escapeHtml(order.quantity)}</td><td>${escapeHtml(formatBdt(productAmount(order)))}</td></tr></table>
+      ${discountLine}
+      <p>Delivery charge: ${escapeHtml(formatBdt(order.delivery_charge))}</p>
+      <p class="total">COD Amount to collect: ${escapeHtml(formatBdt(codAmount(order)))}</p>
+      <p>Payment: ${escapeHtml(order.payment_method)}${order.trx_id ? ` • TrxID: ${escapeHtml(order.trx_id)}` : ""}</p>
+      <p>Thank you for shopping with ${escapeHtml(vendor?.store_name ?? "Love Bazar")}!</p>
+      </div>`;
+        })
+        .join("\n");
+      const title =
+        list.length === 1
+          ? `Invoice #LB-${escapeHtml(String(list[0].order_number))}`
+          : `Invoices (${list.length} orders)`;
+      return `<!DOCTYPE html><html><head><title>${title}</title>
+      <style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}.total{font-weight:bold;font-size:18px}.invoice{page-break-after:always}.invoice:last-child{page-break-after:auto}</style>
+      </head><body>
+      ${invoices}
+      <script>window.onload=function(){window.print();}</script>
+      </body></html>`;
+    },
+    [vendor]
+  );
+
+  /** Open one print window with the given invoice HTML. */
+  const openPrintWindow = useCallback(
+    (html: string) => {
       const win = window.open("", "_blank", "width=800,height=900");
       if (!win) {
         showToast("Please allow pop-ups to print the invoice.");
         return;
       }
-      const orderNumber = order.order_number.toString();
-      /* Real scannable Code 39 barcode (shared helper) — never
-       * decorative bars. Non-numeric order numbers fall back to
-       * large-type text, same as the Orders page did. */
-      const barcode = code39Svg(orderNumber);
-      const barcodeHtml = barcode
-        ? `<div>${barcode}</div>`
-        : `<p style="font-size:28px;font-weight:bold;letter-spacing:2px">#LB-${escapeHtml(orderNumber)}</p>`;
-      // EVERY interpolated value is escaped: customer/store data is
-      // untrusted input, and an unescaped name like <img src=x
-      // onerror=...> would execute script in the dashboard origin.
-      // barcodeHtml is exempt — it is generated SVG from digits only.
-      win.document.write(`<!DOCTYPE html><html><head><title>Invoice #LB-${escapeHtml(orderNumber)}</title>
-      <style>body{font-family:Arial,sans-serif;padding:24px;color:#111}h1{font-size:20px}table{width:100%;border-collapse:collapse;margin-top:16px}td,th{border:1px solid #ddd;padding:8px;text-align:left;font-size:14px}.total{font-weight:bold;font-size:18px}</style>
-      </head><body>
-      <h1>${escapeHtml(vendor?.store_name ?? "Love Bazar Store")} — Shipping Memo</h1>
-      <p>Order: <b>#LB-${escapeHtml(orderNumber)}</b> &nbsp;|&nbsp; Date: ${escapeHtml(order.created_at)} &nbsp;|&nbsp; ${escapeHtml(order.delivery_zone)}</p>
-      ${barcodeHtml}
-      <p><b>Customer:</b> ${escapeHtml(order.customer_name)}<br><b>Phone:</b> ${escapeHtml(order.customer_phone)}<br><b>Address:</b> ${escapeHtml(order.customer_address)}</p>
-      <table><tr><th>Product</th><th>Variant</th><th>Qty</th><th>Amount</th></tr>
-      <tr><td>${escapeHtml(order.product_title)}</td><td>${escapeHtml(order.variant)}</td><td>${escapeHtml(order.quantity)}</td><td>${escapeHtml(formatBdt(productAmount(order)))}</td></tr></table>
-      <p>Delivery charge: ${escapeHtml(formatBdt(order.delivery_charge))}</p>
-      <p class="total">COD Amount to collect: ${escapeHtml(formatBdt(codAmount(order)))}</p>
-      <p>Payment: ${escapeHtml(order.payment_method)}${order.trx_id ? ` • TrxID: ${escapeHtml(order.trx_id)}` : ""}</p>
-      <p>Thank you for shopping with ${escapeHtml(vendor?.store_name ?? "Love Bazar")}!</p>
-      <script>window.onload=function(){window.print();}</script>
-      </body></html>`);
+      // barcodeHtml inside the document is exempt from escaping — it
+      // is generated SVG from digits only (see buildInvoicesHtml).
+      win.document.write(html);
       win.document.close();
     },
-    [showToast, vendor]
+    [showToast]
+  );
+
+  const printInvoice = useCallback(
+    (order: OrderRow) => {
+      openPrintWindow(buildInvoicesHtml([order]));
+    },
+    [buildInvoicesHtml, openPrintWindow]
+  );
+
+  /** Print MULTIPLE orders in one print document — each invoice starts
+   * on a new page. Locked orders print masked placeholders only. */
+  const printInvoices = useCallback(
+    (orders: OrderRow[]) => {
+      if (orders.length === 0) {
+        showToast("No orders selected to print.");
+        return;
+      }
+      openPrintWindow(buildInvoicesHtml(orders));
+    },
+    [buildInvoicesHtml, openPrintWindow, showToast]
   );
 
   const exportCsv = useCallback(() => {
@@ -1516,6 +1921,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           id: `p-import-${Date.now()}-${i}`,
           title,
           slug,
+          sku: "",
+          specifications: [],
+          warranty: "",
           regular_price: regular,
           offer_price: offer,
           buying_cost: 0,
@@ -2346,9 +2754,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     rejectLockedOrder,
     changeOrderStatus,
     shipOrder,
+    loadOrderEvents,
+    saveOrderNote,
     preferredCourier,
     setPreferredCourier,
     printInvoice,
+    printInvoices,
     saveProduct,
     toggleProductActive,
     deleteProduct,

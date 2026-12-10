@@ -55,11 +55,20 @@ type Vendor = {
 
 type ProductVariant = { size: string; color: string; stock: number };
 
+type ProductSpecification = { key: string; value: string };
+
 type Product = {
   id: string;
   vendor_id: string;
   title: string;
   slug: string;
+  /** Seller's stock-keeping code (migration 0010). Shown only when filled. */
+  sku: string | null;
+  /** Seller-entered specification rows (migration 0010). Shown only when
+   * at least one row is filled. */
+  specifications: ProductSpecification[] | null;
+  /** Seller-entered warranty text (migration 0010). Shown only when filled. */
+  warranty: string | null;
   regular_price: number;
   offer_price: number | null;
   stock_quantity: number;
@@ -266,6 +275,13 @@ export default function ProductLandingPage() {
   const [nameError, setNameError] = useState("");
   const [address, setAddress] = useState("");
   const [addressError, setAddressError] = useState("");
+  /* Optional delivery details (migration 0011) — ALL four are
+   * optional: the order still succeeds with them empty. */
+  const [altPhone, setAltPhone] = useState("");
+  const [altPhoneError, setAltPhoneError] = useState("");
+  const [district, setDistrict] = useState("");
+  const [upazila, setUpazila] = useState("");
+  const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [zone, setZone] = useState<DeliveryZone>("inside_dhaka");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
@@ -365,7 +381,7 @@ export default function ProductLandingPage() {
         const { data: p, error: pErr } = await sb
           .from("products")
           .select(
-            "id, vendor_id, title, slug, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active"
+            "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active"
           )
           .eq("vendor_id", vendorRow.id)
           .eq("slug", productSlug)
@@ -874,6 +890,13 @@ export default function ProductLandingPage() {
     } else {
       setAddressError("");
     }
+    /* Alternative phone is optional — validated only when filled. */
+    if (altPhone.trim() && !PHONE_RE.test(altPhone.trim())) {
+      setAltPhoneError("Enter a valid 11-digit Bangladesh mobile number (01XXXXXXXXX), or leave it empty.");
+      ok = false;
+    } else {
+      setAltPhoneError("");
+    }
     if (!ok) return;
     if (hasRealVariants && (!size || !color)) {
       setSubmitError("Please choose a size and color before ordering.");
@@ -903,6 +926,10 @@ export default function ProductLandingPage() {
           customer_name: name.trim(),
           customer_phone: phone.trim(),
           customer_address: address.trim(),
+          alt_phone: altPhone.trim() || undefined,
+          district: district.trim() || undefined,
+          upazila: upazila.trim() || undefined,
+          delivery_instructions: deliveryInstructions.trim() || undefined,
           delivery_zone: zone,
           variant: variant || undefined,
           coupon_code: appliedCouponCode || undefined,
@@ -1381,6 +1408,12 @@ export default function ProductLandingPage() {
                 <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
                 <td className="py-2 text-gray-800">{product.title}</td>
               </tr>
+              {product.sku && product.sku.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">SKU</td>
+                  <td className="py-2 text-gray-800">{product.sku.trim()}</td>
+                </tr>
+              )}
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Price</td>
                 <td className="py-2 text-gray-800">
@@ -1417,6 +1450,24 @@ export default function ProductLandingPage() {
                 <td className="py-2 pr-2 font-bold text-gray-500">Return</td>
                 <td className="py-2 text-gray-800">{RETURN_POLICY_DAYS}-day return policy</td>
               </tr>
+              {/* Seller-entered specifications — only when the seller
+                  filled at least one row. */}
+              {(product.specifications ?? [])
+                .filter((s) => s && (s.key?.trim() !== "" || s.value?.trim() !== ""))
+                .map((s, i) => (
+                  <tr key={i} className="border-b border-gray-100">
+                    <td className="py-2 pr-2 font-bold text-gray-500">
+                      {s.key?.trim() !== "" ? s.key.trim() : "Specification"}
+                    </td>
+                    <td className="py-2 text-gray-800">{s.value?.trim() ?? ""}</td>
+                  </tr>
+                ))}
+              {product.warranty && product.warranty.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
+                  <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </section>
@@ -1704,6 +1755,81 @@ export default function ProductLandingPage() {
               {addressError && (
                 <p className="mt-1 text-xs font-semibold text-red-600">{addressError}</p>
               )}
+            </div>
+
+            {/* Alternative Phone (optional) */}
+            <div>
+              <label htmlFor="cust-alt-phone" className="text-sm font-bold text-gray-800">
+                Alternative Phone <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <input
+                id="cust-alt-phone"
+                type="tel"
+                inputMode="numeric"
+                value={altPhone}
+                onChange={(e) => {
+                  const v = e.target.value.replace(/[^\d]/g, "").slice(0, 11);
+                  setAltPhone(v);
+                  if (altPhoneError && PHONE_RE.test(v)) setAltPhoneError("");
+                }}
+                placeholder="01XXXXXXXXX"
+                autoComplete="tel"
+                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+              />
+              {altPhoneError ? (
+                <p className="mt-1 text-xs font-semibold text-red-600">{altPhoneError}</p>
+              ) : (
+                <p className="mt-1 text-xs text-gray-500">
+                  Another number where the courier can reach you.
+                </p>
+              )}
+            </div>
+
+            {/* District (optional) */}
+            <div>
+              <label htmlFor="cust-district" className="text-sm font-bold text-gray-800">
+                District <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <input
+                id="cust-district"
+                type="text"
+                value={district}
+                onChange={(e) => setDistrict(e.target.value)}
+                placeholder="e.g. Dhaka"
+                autoComplete="address-level1"
+                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+              />
+            </div>
+
+            {/* Upazila / Thana (optional) */}
+            <div>
+              <label htmlFor="cust-upazila" className="text-sm font-bold text-gray-800">
+                Upazila / Thana <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <input
+                id="cust-upazila"
+                type="text"
+                value={upazila}
+                onChange={(e) => setUpazila(e.target.value)}
+                placeholder="e.g. Savar"
+                autoComplete="address-level2"
+                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+              />
+            </div>
+
+            {/* Delivery Instructions (optional) */}
+            <div>
+              <label htmlFor="cust-delivery-instructions" className="text-sm font-bold text-gray-800">
+                Delivery Instructions <span className="font-normal text-gray-500">(optional)</span>
+              </label>
+              <textarea
+                id="cust-delivery-instructions"
+                value={deliveryInstructions}
+                onChange={(e) => setDeliveryInstructions(e.target.value)}
+                placeholder="e.g. Call before delivery, leave with the guard"
+                rows={2}
+                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+              />
             </div>
 
             {/* Delivery zone */}
