@@ -75,16 +75,6 @@ export default function StorefrontPage({ params }: { params: { slug: string } })
         </div>
         <div className="p-2">
           <h3 className="text-[12px] leading-snug text-[#212121] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-            {p.tags.includes("12.12") && (
-              <span className="mr-1 rounded px-1 text-[9px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
-                12.12
-              </span>
-            )}
-            {p.tags.includes("dM") && (
-              <span className="mr-1 rounded px-1 text-[9px] font-bold text-white" style={{ backgroundColor: PURPLE_DM }}>
-                dM
-              </span>
-            )}
             {p.title}
           </h3>
           <p className="mt-1 flex items-baseline gap-1.5">

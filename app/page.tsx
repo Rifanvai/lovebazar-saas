@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { Zap } from "lucide-react";
 import {
   PINK,
   ORANGE,
@@ -11,7 +12,6 @@ import {
   COIN_TEXT,
   CANVAS,
   GOLD,
-  PURPLE_DM,
   PLACEHOLDERS,
   PRODUCTS,
   DAILY_DEALS,
@@ -24,7 +24,13 @@ import {
 import type { Product, TabKey } from "@/lib/daraz-products";
 
 export default function DarazCloneHomepage() {
-  const [view, setView] = useState<"mobile" | "desktop">("mobile");
+  // Desktop visitors see the full-width layout by default; narrow screens
+  // (phones) use the 480px app view. The toggle button still lets desktop
+  // users switch to the mobile preview.
+  const [view, setView] = useState<"mobile" | "desktop">("desktop");
+  useEffect(() => {
+    if (window.innerWidth < 1024) setView("mobile");
+  }, []);
   const [query, setQuery] = useState("");
   const [phIdx, setPhIdx] = useState(0);
   const [tab, setTab] = useState<TabKey>("foryou");
@@ -103,12 +109,13 @@ export default function DarazCloneHomepage() {
     feedRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const productCard = (p: Product) => (
+  const productCard = (p: Product, idx = 0) => (
     <article key={p.id} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
       <Link href={`/product/${p.id}`} className="block">
         <div className={`relative w-full overflow-hidden ${p.aspect} bg-gray-100`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={p.img} alt={p.title} className="h-full w-full object-cover" loading="lazy" />
+          {/* Above-the-fold images load eagerly so the grid is not blank on first paint; the rest stay lazy. */}
+          <img src={p.img} alt={p.title} className="h-full w-full object-cover" loading={idx < 6 ? "eager" : "lazy"} />
           <div className="absolute bottom-0 left-0 flex">
             {p.badges.includes("FREE DELIVERY") && (
               <span className="px-1.5 py-0.5 text-[9px] font-bold text-white" style={{ backgroundColor: GREEN }}>
@@ -124,16 +131,6 @@ export default function DarazCloneHomepage() {
         </div>
         <div className="rounded-b-lg bg-white p-2">
           <h3 className="text-[12px] leading-snug text-[#212121] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-            {p.tags.includes("12.12") && (
-              <span className="mr-1 rounded px-1 text-[9px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
-                12.12
-              </span>
-            )}
-            {p.tags.includes("dM") && (
-              <span className="mr-1 rounded px-1 text-[9px] font-bold text-white" style={{ backgroundColor: PURPLE_DM }}>
-                dM
-              </span>
-            )}
             {p.tags.includes("COINS") && (
               <span className="mr-1 rounded px-1 py-0.5 text-[9px] font-bold" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
                 🪙 COINS
@@ -344,7 +341,8 @@ export default function DarazCloneHomepage() {
         <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
             <p className="text-[15px] font-bold text-gray-900">
-              Fla⚡h Sale{" "}
+              <Zap className="mr-1 inline h-4 w-4 align-[-2px]" style={{ color: ORANGE }} />
+              Flash Sale{" "}
               <span className="ml-1 inline-flex items-center gap-0.5 text-[13px] font-bold" style={{ color: PINK }}>
                 <span className="rounded bg-pink-100 px-1.5 py-0.5">{hh}</span>:
                 <span className="rounded bg-pink-100 px-1.5 py-0.5">{mm}</span>:
@@ -429,7 +427,7 @@ export default function DarazCloneHomepage() {
               No products match “{query}”. Try another search.
             </p>
           )}
-          {filtered.map((p) => productCard(p))}
+          {filtered.map((p, i) => productCard(p, i))}
 
           {/* DarazMall promo card inside masonry */}
           <div className="mb-2 break-inside-avoid overflow-hidden rounded-lg p-4 text-white shadow-sm" style={{ background: "linear-gradient(135deg, #2563EB, #FACC15)" }}>

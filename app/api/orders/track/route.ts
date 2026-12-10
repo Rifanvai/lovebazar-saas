@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     const supabase = createAdminClient();
     const { data, error } = await supabase
       .from("orders")
-      .select("id, vendor_id, order_number, order_status, quantity, total, created_at, products(title)")
+      .select("id, vendor_id, order_number, order_status, quantity, total_amount, created_at, products(title)")
       .eq("order_number", num)
       .maybeSingle();
 
@@ -40,7 +40,7 @@ export async function GET(req: Request) {
         status: data.order_status,
         product_title: product?.title ?? "Product",
         quantity: data.quantity,
-        total: data.total,
+        total: (data as { total_amount?: number }).total_amount ?? 0,
         created_at: data.created_at,
       },
     });

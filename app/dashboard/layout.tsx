@@ -99,6 +99,50 @@ function Shell({ children }: { children: React.ReactNode }) {
     };
   }, [d.refresh, vendorForRefresh]);
 
+  // Bell badge + dropdown share the notifications module with the
+  // notifications page, so all three always agree. Read state persists
+  // in localStorage; the Settings toggles filter what shows here too.
+  //
+  // These hooks MUST live above the gate early-returns below. The first
+  // render is loading=true, so any hook placed after a gate changes the
+  // hook count between renders and React throws "Rendered more hooks
+  // than during the previous render" — the crash every vendor saw on
+  // /dashboard after the fix pass. The values are safe to compute while
+  // loading (the provider starts with empty arrays and credits 0, so
+  // the bell is simply empty until the data arrives).
+  const [bellReadIds, setBellReadIds] = useState<ReadonlySet<string>>(new Set());
+  const [bellPrefs, setBellPrefs] = useState<NotifPrefs>(() => readNotifPrefs());
+  useEffect(() => {
+    const refresh = () => {
+      setBellReadIds(loadReadIds());
+      setBellPrefs(readNotifPrefs());
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    // The layout does not remount on SPA navigation, so marking items
+    // read on the Notifications page would otherwise leave the bell red
+    // until the next focus/refresh. Listen for both the cross-tab
+    // 'storage' event (keys lb-notif-read / lb-notif-prefs) and the
+    // in-page 'lb-notif-changed' CustomEvent dispatched after saving
+    // read ids/prefs.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === NOTIF_READ_KEY || e.key === NOTIF_PREFS_KEY) {
+        refresh();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("lb-notif-changed", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("lb-notif-changed", refresh);
+    };
+  }, []);
+  const bellItems = useMemo(
+    () => applyNotifPrefs(buildNotifications(d), bellPrefs),
+    [d, bellPrefs]
+  );
+
   /* ---------------- Gate states ---------------- */
   if (d.loading) {
     return (
@@ -190,41 +234,6 @@ function Shell({ children }: { children: React.ReactNode }) {
   const vendor = d.vendor;
   const monogram = vendor.store_name?.slice(0, 2).toUpperCase() ?? "LB";
 
-  // Bell badge + dropdown share the notifications module with the
-  // notifications page, so all three always agree. Read state persists
-  // in localStorage; the Settings toggles filter what shows here too.
-  const [bellReadIds, setBellReadIds] = useState<ReadonlySet<string>>(new Set());
-  const [bellPrefs, setBellPrefs] = useState<NotifPrefs>(() => readNotifPrefs());
-  useEffect(() => {
-    const refresh = () => {
-      setBellReadIds(loadReadIds());
-      setBellPrefs(readNotifPrefs());
-    };
-    refresh();
-    window.addEventListener("focus", refresh);
-    // The layout does not remount on SPA navigation, so marking items
-    // read on the Notifications page would otherwise leave the bell red
-    // until the next focus/refresh. Listen for both the cross-tab
-    // 'storage' event (keys lb-notif-read / lb-notif-prefs) and the
-    // in-page 'lb-notif-changed' CustomEvent dispatched after saving
-    // read ids/prefs.
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === null || e.key === NOTIF_READ_KEY || e.key === NOTIF_PREFS_KEY) {
-        refresh();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-    window.addEventListener("lb-notif-changed", refresh);
-    return () => {
-      window.removeEventListener("focus", refresh);
-      window.removeEventListener("storage", onStorage);
-      window.removeEventListener("lb-notif-changed", refresh);
-    };
-  }, []);
-  const bellItems = useMemo(
-    () => applyNotifPrefs(buildNotifications(d), bellPrefs),
-    [d, bellPrefs]
-  );
   const unreadCount = countUnread(bellItems, bellReadIds);
   const unreadPreview = bellItems.filter((i) => !bellReadIds.has(i.id)).slice(0, 3);
 

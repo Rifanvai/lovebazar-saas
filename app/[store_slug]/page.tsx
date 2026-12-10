@@ -600,7 +600,7 @@ function VendorStorefrontPageInner() {
           </h1>
           {settings.slogan && <p className="mt-0.5 truncate text-sm text-gray-500">{settings.slogan}</p>}
           <p className="mt-1 text-sm text-gray-600">
-            <span>{products.length} product{products.length === 1 ? "" : "s"}</span>
+            <span>{`${products.length} product${products.length === 1 ? "" : "s"}`}</span>
           </p>
         </div>
       </header>
@@ -896,8 +896,7 @@ function VendorStorefrontPageInner() {
             {settings.showReturnPolicy && (
               <p>
                 <span className="font-bold text-gray-900">Return Policy:</span>{" "}
-                {RETURN_POLICY_DAYS}-day easy return — return products within{" "}
-                {RETURN_POLICY_DAYS} days of delivery.
+                {`${RETURN_POLICY_DAYS}-day easy return — return products within ${RETURN_POLICY_DAYS} days of delivery.`}
               </p>
             )}
             {settings.showDeliveryPolicy && (

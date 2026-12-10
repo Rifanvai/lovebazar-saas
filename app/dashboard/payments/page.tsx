@@ -365,7 +365,7 @@ export default function PaymentsPage() {
       </Card>
 
       <p className="pb-2 text-center text-[11px] leading-relaxed text-gray-400">
-        Earnings are product revenue from delivered orders only — delivery
+        Available Earnings are product revenue from delivered orders only — delivery
         charges are excluded, because delivery is a courier cost, not store
         revenue. Love Bazar charges 0% commission — the amounts above are
         yours in full, and the money comes directly to you: COD cash from
