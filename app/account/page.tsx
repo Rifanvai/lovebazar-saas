@@ -2,7 +2,34 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import getSupabase from "@/lib/supabase/client";
+import { createBrowserClient } from "@supabase/ssr";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+let supabaseClient: SupabaseClient | null = null;
+
+/**
+ * Lazy cookie-based browser Supabase client (anon key) — the SAME session
+ * storage the middleware (middleware.ts) reads, so a seller signed in here
+ * passes the /dashboard guard.
+ *
+ * FIX 2026-12-10: this page used the plain supabase-js client from
+ * @/lib/supabase/client, which stores the session in localStorage that
+ * the middleware cannot see. Result: a signed-in seller was bounced
+ * /dashboard -> /account forever, while /account still showed them as
+ * signed in. Same pattern as app/login/page.tsx.
+ */
+function getSupabase(): SupabaseClient {
+  if (supabaseClient) return supabaseClient;
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
+  if (!url || !key) {
+    throw new Error(
+      "Supabase is not configured. Set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY."
+    );
+  }
+  supabaseClient = createBrowserClient(url, key);
+  return supabaseClient;
+}
 
 /* ============================================================================
    Love Bazar — My Account Authentication Hub (/account)

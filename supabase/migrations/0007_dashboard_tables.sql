@@ -1,5 +1,5 @@
 -- ============================================================================
--- Love Bazar SaaS — Migration 0007: Seller Dashboard tables
+-- Love Bazar SaaS — Migration 0007: Seller Dashboard tables (v2 — flat DDL)
 -- ============================================================================
 -- New tables the rebuilt seller dashboard needs (coupons, resellers,
 -- leads, categories, reviews, support tickets, withdrawals, courier
@@ -8,9 +8,15 @@
 --  orders: sender_number / trx_id / 'returned' status;
 --  vendors: store profile + payment details + preferred courier).
 --
--- SAFE TO RUN ONCE in Supabase SQL Editor (idempotent: IF NOT EXISTS /
--- IF NOT EXISTS guards everywhere). Does NOT touch any existing data.
--- Do NOT run migration 0004 (flawed demo-store view) — it is excluded.
+-- SAFE TO RUN (and safe to RE-RUN) in Supabase SQL Editor. Idempotent:
+-- IF NOT EXISTS / IF EXISTS guards everywhere. Does NOT touch any
+-- existing data. Do NOT run migration 0004 (flawed demo-store view).
+--
+-- v2 NOTE: the first version failed in the Supabase editor at the
+-- FOREACH loop (LINE 219, error 42601) that built the RLS policies.
+-- This version has NO do-blocks and NO dollar-quoting — every policy
+-- and constraint is written out directly as plain SQL, so it pastes
+-- and runs cleanly even from a phone.
 -- After running, the dashboard pages that today show a "migration 0007"
 -- note will save to the database permanently.
 -- ============================================================================
@@ -179,24 +185,14 @@ create index if not exists products_category_idx on public.products (category_id
 -- Orders: bKash/Nagad sender + TrxID (collected at checkout), the courier
 -- name recorded when an order ships, and the 'returned' status the
 -- dashboard offers (0001's check lacked it).
+-- Plain drop + add (no do-block): safe to re-run.
 -- --------------------------------------------------------------------------
 alter table public.orders add column if not exists sender_number text;
 alter table public.orders add column if not exists trx_id        text;
 alter table public.orders add column if not exists courier_name text;
-do $$
-begin
-  if exists (
-    select 1 from pg_constraint
-    where conname = 'orders_order_status_check'
-      and conrelid = 'public.orders'::regclass
-  ) then
-    alter table public.orders drop constraint orders_order_status_check;
-  end if;
-  alter table public.orders add constraint orders_order_status_check
-    check (order_status in ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned'));
-exception when duplicate_object then
-  null; -- constraint already in the new form
-end $$;
+alter table public.orders drop constraint if exists orders_order_status_check;
+alter table public.orders add constraint orders_order_status_check
+  check (order_status in ('pending', 'confirmed', 'shipped', 'delivered', 'cancelled', 'returned'));
 
 -- ============================================================================
 -- Row Level Security — every new table is vendor-isolated:
@@ -212,18 +208,21 @@ alter table public.withdrawals enable row level security;
 alter table public.courier_accounts enable row level security;
 
 -- Vendor-owned tables: full access to own rows, nothing else.
-do $$
-declare
-  t text;
-begin
-  foreach t in array['coupons', 'resellers', 'leads', 'categories', 'reviews', 'support_tickets', 'courier_accounts'] loop
-    execute format('drop policy if exists %I on public.%I', t || '_vendor_all', t);
-    execute format(
-      'create policy %I on public.%I for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id)',
-      t || '_vendor_all', t
-    );
-  end loop;
-end $$;
+-- (Written out one by one — no loop — so it runs anywhere.)
+drop policy if exists "coupons_vendor_all" on public.coupons;
+create policy "coupons_vendor_all" on public.coupons for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "resellers_vendor_all" on public.resellers;
+create policy "resellers_vendor_all" on public.resellers for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "leads_vendor_all" on public.leads;
+create policy "leads_vendor_all" on public.leads for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "categories_vendor_all" on public.categories;
+create policy "categories_vendor_all" on public.categories for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "reviews_vendor_all" on public.reviews;
+create policy "reviews_vendor_all" on public.reviews for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "support_tickets_vendor_all" on public.support_tickets;
+create policy "support_tickets_vendor_all" on public.support_tickets for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
+drop policy if exists "courier_accounts_vendor_all" on public.courier_accounts;
+create policy "courier_accounts_vendor_all" on public.courier_accounts for all to authenticated using (auth.uid() = vendor_id) with check (auth.uid() = vendor_id);
 
 -- Withdrawals: vendors read + submit their own requests (pending only);
 -- they never update/delete them — admin / service_role handles approval.
