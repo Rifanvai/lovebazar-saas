@@ -8,7 +8,7 @@
  * lean, zero distractions, no login required. Loads the vendor + product
  * from Supabase (Part 1 schema), shows the offer, and submits a COD
  * order to /api/orders/create. Orders are created locked
- * (is_unlocked = false) — the vendor unlocks them with 5 credits.
+ * (is_unlocked = false) — the vendor unlocks them with 1 credit.
  *
  * Pixel tracking: Facebook Pixel (PageView on load, Purchase on order)
  * and TikTok Pixel (page on load, CompletePayment on order) fire ONLY
@@ -82,18 +82,6 @@ const STOCK_BAR_MAX = 50;
 /* ------------------------------------------------------------------ */
 function fmt(n: number): string {
   return `৳${Number(n).toLocaleString("en-US")}`;
-}
-
-function toWaLink(num: string | null | undefined): string | null {
-  if (!num) return null;
-  const d = num.replace(/\D/g, "");
-  if (!d) return null;
-  const intl = d.startsWith("880")
-    ? d
-    : d.startsWith("0")
-      ? `880${d.slice(1)}`
-      : d;
-  return `https://wa.me/${intl}`;
 }
 
 function toTelLink(num: string | null | undefined): string | null {
@@ -372,7 +360,6 @@ export default function ProductLandingPage() {
     : 0;
   const grandTotal = subtotal + deliveryCharge;
   const contact = vendor ? vendor.whatsapp_number || vendor.phone : null;
-  const waLink = toWaLink(contact);
   const telLink = toTelLink(contact);
 
   const scrollToForm = () => {
@@ -555,16 +542,6 @@ export default function ProductLandingPage() {
               We will call you shortly to confirm your order. Please keep your
               phone nearby.
             </p>
-            {waLink && (
-              <a
-                href={waLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-6 inline-block rounded-full bg-green-600 px-5 py-2.5 text-sm font-bold text-white"
-              >
-                Chat on WhatsApp
-              </a>
-            )}
           </div>
         </main>
       </div>
@@ -1101,33 +1078,18 @@ export default function ProductLandingPage() {
         </section>
       </main>
 
-      {/* Floating WhatsApp / Direct Call */}
-      {(waLink || telLink) && (
+      {/* Floating Direct Call — orders stay inside Love Bazar, no WhatsApp */}
+      {telLink && (
         <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
-          {telLink && (
-            <a
-              href={telLink}
-              aria-label="Call the store"
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg"
-            >
-              <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 011 1V20a1 1 0 01-1 1C10.4 21 3 13.6 3 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.24.2 2.45.57 3.57a1 1 0 01-.25 1.02l-2.2 2.2z" />
-              </svg>
-            </a>
-          )}
-          {waLink && (
-            <a
-              href={waLink}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label="Chat on WhatsApp"
-              className="flex h-12 w-12 items-center justify-center rounded-full bg-green-500 text-white shadow-lg"
-            >
-              <svg className="h-6 w-6" fill="currentColor" viewBox="0 0 24 24">
-                <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.9 9.9 0 004.79 1.22c5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm0 18.03a8.1 8.1 0 01-4.13-1.13l-.3-.18-3.12.82.83-3.04-.2-.31a8.08 8.08 0 01-1.25-4.28c0-4.47 3.64-8.11 8.17-8.11 4.47 0 8.11 3.64 8.11 8.11 0 4.47-3.64 8.12-8.11 8.12zm4.45-6.07c-.24-.12-1.44-.71-1.66-.79-.22-.08-.39-.12-.55.12-.16.25-.63.8-.77.96-.14.16-.29.18-.53.06-.25-.12-1.03-.38-1.96-1.21-.72-.65-1.21-1.44-1.36-1.68-.14-.25-.01-.38.11-.5.11-.11.24-.29.37-.43.12-.14.16-.25.24-.41.08-.17.04-.31-.02-.43-.06-.12-.55-1.32-.75-1.81-.2-.48-.4-.41-.55-.42h-.47c-.16 0-.43.06-.65.31-.22.24-.86.84-.86 2.05 0 1.2.88 2.37 1 2.53.12.16 1.72 2.63 4.18 3.69.58.25 1.04.4 1.4.52.59.19 1.12.16 1.54.1.47-.07 1.44-.59 1.65-1.16.2-.57.2-1.05.14-1.16-.06-.1-.22-.16-.46-.28z" />
-              </svg>
-            </a>
-          )}
+          <a
+            href={telLink}
+            aria-label="Call the store"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg"
+          >
+            <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
+              <path d="M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 011 1V20a1 1 0 01-1 1C10.4 21 3 13.6 3 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.24.2 2.45.57 3.57a1 1 0 01-.25 1.02l-2.2 2.2z" />
+            </svg>
+          </a>
         </div>
       )}
     </div>

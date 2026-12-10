@@ -48,6 +48,20 @@ function toAuthEmail(input: string): { email: string; phone: string } {
 
 const isPhone = (v: string) => /^01[3-9]\d{8}$/.test(v.replace(/[^0-9]/g, ""));
 
+/**
+ * Destination after login when middleware sent a signed-out visitor here
+ * (?next=/dashboard/orders). Only same-site paths are honoured, so a
+ * crafted link can never bounce the user to another site. "/account"
+ * itself is rejected to avoid a login loop.
+ */
+function safeNextPath(): string | null {
+  if (typeof window === "undefined") return null;
+  const raw = new URLSearchParams(window.location.search).get("next");
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return null;
+  if (raw === "/account" || raw.startsWith("/account?")) return null;
+  return raw;
+}
+
 export default function AccountPage() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
@@ -220,7 +234,9 @@ export default function AccountPage() {
         const loggedInRole = metaRole === "seller" ? "seller" : "customer";
         if (loggedInRole === "seller") {
           showToast("Welcome back to your Seller Dashboard!");
-          router.push("/dashboard");
+          // Return to the page the seller originally wanted (see
+          // middleware ?next=), or the dashboard when there is none.
+          router.push(safeNextPath() ?? "/dashboard");
           router.refresh();
         } else {
           showToast("Welcome back to Love Bazar!");
@@ -474,6 +490,13 @@ export default function AccountPage() {
                   </>
                 )}
               </div>
+              <button
+                onClick={() => setTrackOpen(true)}
+                className="w-full rounded-full border py-3 text-[14px] font-bold"
+                style={{ color: ORANGE, borderColor: ORANGE }}
+              >
+                📦 Track My Order
+              </button>
               <button
                 onClick={logout}
                 className="w-full rounded-full border border-red-200 bg-red-50 py-3 text-[14px] font-bold text-red-700"

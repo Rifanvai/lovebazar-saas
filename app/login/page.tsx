@@ -169,7 +169,7 @@ export default function LoginPage() {
         </div>
 
         <p className="mt-4 text-center text-xs text-gray-400">
-          1 Credit = ৳1 · 5 Credits unlock one order · No monthly fees
+          1 Credit = ৳5 · 1 Credit unlocks one order · No monthly fees
         </p>
       </div>
     </main>

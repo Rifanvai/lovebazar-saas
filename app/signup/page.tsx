@@ -250,7 +250,7 @@ export default function SignupPage() {
                 Create your free store
               </h1>
               <p className="mt-2 text-center text-sm text-gray-600">
-                Get 25 free credits — enough to unlock your first 5 orders.
+                Get 25 free credits — enough to unlock your first 25 orders.
                 No card required.
               </p>
 
@@ -365,7 +365,7 @@ export default function SignupPage() {
         </div>
 
         <p className="mt-4 text-center text-xs text-gray-400">
-          1 Credit = ৳1 · 5 Credits unlock one order · No monthly fees
+          1 Credit = ৳5 · 1 Credit unlocks one order · No monthly fees
         </p>
       </div>
     </main>

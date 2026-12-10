@@ -31,7 +31,7 @@ type Vendor = {
   store_name: string | null;
   store_slug: string;
   logo_url: string | null;
-  whatsapp_number: string | null;
+  theme_settings: unknown;
   is_active: boolean;
 };
 
@@ -94,7 +94,7 @@ export default function VendorStorefrontPage() {
         const supabase = getSupabase();
         const { data: v, error: vErr } = await supabase
           .from("public_stores")
-          .select("id,store_name,store_slug,logo_url,whatsapp_number,is_active")
+          .select("id,store_name,store_slug,logo_url,theme_settings,is_active")
           .eq("store_slug", storeSlug)
           .eq("is_active", true)
           .single();
@@ -173,10 +173,31 @@ export default function VendorStorefrontPage() {
     );
   }
 
-  const waNumber = (vendor.whatsapp_number ?? "").replace(/[^0-9]/g, "");
+  // Store Customize theme (vendors.theme_settings, migration 0006).
+  // Anything missing falls back to the Daraz-orange defaults.
+  const theme = (vendor.theme_settings ?? {}) as {
+    primaryColor?: string;
+    slogan?: string;
+    about?: string;
+    announcementEnabled?: boolean;
+    announcementText?: string;
+    banners?: Array<{ image?: string; headline?: string; subtext?: string; buttonText?: string }>;
+  };
+  const primary =
+    typeof theme.primaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(theme.primaryColor)
+      ? theme.primaryColor
+      : "#F85606";
+  const heroBanner = (theme.banners ?? []).find((b) => b?.image);
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
+      {/* ---------- Announcement bar (from Store Customize) ---------- */}
+      {theme.announcementEnabled && theme.announcementText && (
+        <p className="mb-4 rounded-full px-4 py-2 text-center text-[13px] font-bold text-white" style={{ backgroundColor: primary }}>
+          {theme.announcementText}
+        </p>
+      )}
+
       {/* ---------- Store Header ---------- */}
       <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
         {vendor.logo_url ? (
@@ -187,7 +208,7 @@ export default function VendorStorefrontPage() {
             className="h-16 w-16 rounded-2xl object-cover"
           />
         ) : (
-          <span className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#F85606] text-2xl font-extrabold text-white">
+          <span className="flex h-16 w-16 items-center justify-center rounded-2xl text-2xl font-extrabold text-white" style={{ backgroundColor: primary }}>
             {(vendor.store_name ?? "S").trim().charAt(0).toUpperCase()}
           </span>
         )}
@@ -195,6 +216,7 @@ export default function VendorStorefrontPage() {
           <h1 className="truncate text-2xl font-extrabold tracking-tight text-gray-900">
             {vendor.store_name ?? vendor.store_slug}
           </h1>
+          {theme.slogan && <p className="mt-0.5 truncate text-sm text-gray-500">{theme.slogan}</p>}
           <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-gray-600">
             <span className="inline-flex items-center gap-1 rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
               <svg
@@ -214,22 +236,25 @@ export default function VendorStorefrontPage() {
             <span>{products.length} products</span>
           </p>
         </div>
-        {waNumber && (
-          <a
-            href={`https://wa.me/${waNumber}?text=${encodeURIComponent(
-              `Hi ${vendor.store_name ?? ""}, I have a question about your products.`
-            )}`}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-4 py-2.5 text-sm font-bold text-white"
-          >
-            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2a10 10 0 00-8.6 15.1L2 22l5.1-1.3A10 10 0 1012 2zm0 18.2a8.2 8.2 0 01-4.2-1.1l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1112 20.2zm4.6-6.1c-.3-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1-.2.3-.6.8-.8 1-.1.2-.3.2-.5.1a6.7 6.7 0 01-3.3-2.9c-.3-.4 0-.5.2-.8l.4-.5c.1-.2.1-.4 0-.5l-.8-1.9c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.5.1-.7.3-.2.3-.9.9-.9 2.2s.9 2.5 1.1 2.7c.1.2 1.9 2.9 4.5 4 .6.3 1.1.4 1.5.6.6.2 1.2.2 1.6.1.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.2-.2-.5-.3z" />
-            </svg>
-            WhatsApp
-          </a>
-        )}
       </header>
+
+      {/* ---------- Hero banner (from Store Customize) ---------- */}
+      {heroBanner && (
+        <div className="relative mt-5 overflow-hidden rounded-2xl">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={heroBanner.image} alt={heroBanner.headline ?? "Store banner"} className="aspect-[16/6] w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
+          <div className="absolute inset-x-4 bottom-4">
+            {heroBanner.headline && <p className="text-lg font-extrabold text-white sm:text-2xl">{heroBanner.headline}</p>}
+            {heroBanner.subtext && <p className="mt-1 text-sm text-white/85">{heroBanner.subtext}</p>}
+            {heroBanner.buttonText && (
+              <span className="mt-2 inline-block rounded-full px-4 py-2 text-sm font-bold text-white" style={{ backgroundColor: primary }}>
+                {heroBanner.buttonText}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* ---------- Live Search ---------- */}
       <div className="mt-5">
@@ -306,7 +331,7 @@ export default function VendorStorefrontPage() {
                   <p className="mt-1.5 text-sm">
                     {p.offer_price ? (
                       <>
-                        <span className="font-extrabold text-[#F85606]">
+                        <span className="font-extrabold" style={{ color: primary }}>
                           {formatBdt(p.offer_price)}
                         </span>{" "}
                         <s className="text-xs text-gray-400">{formatBdt(p.regular_price)}</s>
@@ -320,8 +345,9 @@ export default function VendorStorefrontPage() {
                   <a
                     href={productLink}
                     className={`mt-3 rounded-full px-4 py-2.5 text-center text-sm font-bold text-white ${
-                      outOfStock ? "cursor-not-allowed bg-gray-400" : "bg-[#F85606] hover:bg-[#e04d05]"
+                      outOfStock ? "cursor-not-allowed bg-gray-400" : ""
                     }`}
+                    style={outOfStock ? undefined : { backgroundColor: primary }}
                     aria-disabled={outOfStock}
                     onClick={outOfStock ? (e) => e.preventDefault() : undefined}
                   >

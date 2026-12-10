@@ -14,11 +14,21 @@ import { PRODUCTS, type Product } from "./daraz-products";
    ========================================================================== */
 
 export const CAMERA_GALLERY: string[] = [
-  "https://codkala.com/wp-content/uploads/2025/03/camera.png.webp",
   "https://media-cdn.bnn.in.th/359673/TP-Link-Tapo-C200-square_medium.jpg",
+  "https://codkala.com/wp-content/uploads/2025/03/camera.png.webp",
   "https://rocket-style-forge.vercel.app/assets/wifi-camera-DIdDwt1i.jpg",
   "https://www.tradeinn.com/f/13982/139824580/tp-link-camara-ip-wifi-tapo-c225-2k.webp",
   "https://scontimania.s3.eu-south-1.amazonaws.com/media/catalog/product/cache/40b83d3e1c9dae4174df7101b42af836/4/-/4-12.jpg",
+];
+
+// Grinder (product 3) — five real mixer-grinder photos, all HTTP 200
+// verified with a browser-like user agent on 2026-12-09.
+export const GRINDER_GALLERY: string[] = [
+  "https://storage.liggohub.ru/products/f1f80937-e709-46a4-a26f-59e5773d9b07.webp",
+  "https://ug.jumia.is/tvBlURfKLNV6aHBChO_awL_1qLE=/fit-in/500x500/filters:fill(white)/product/31/8305952/1.jpg",
+  "https://f.nooncdn.com/p/pzsku/Z1C6AB244F3E959A498B3Z/45/_/1777138432/d4aca41f-8686-48f0-8c31-68e7a19df825.jpg",
+  "https://ae01.alicdn.com/kf/S49b4b759e3d7475eb0e554742bcbf90dn.jpg_640x640Q90.jpg_.webp",
+  "https://s.alicdn.com/@sc04/kf/Hc7f1a2623a504812a13dddf6d9c25eb6L.jpg_720x720q50.jpg",
 ];
 
 export const RELATED_ELECTRONICS: Product[] = [
@@ -110,6 +120,7 @@ export function getRelatedProducts(currentId: number): Product[] {
     get their own image first, then category images to fill 5 slides. */
 export function getGallery(product: Product): string[] {
   if (product.id === 1) return CAMERA_GALLERY;
+  if (product.id === 3) return GRINDER_GALLERY;
   const others = [
     product.img,
     ...RELATED_ELECTRONICS.map((p) => p.img),

@@ -13,8 +13,8 @@
  *    the vendor unlocks (green >= 70, amber 50–69, red < 50; neutral
  *    "Not checked yet" when null — a rate is never invented).
  *  - Locked orders: phone masked (01712-***890), address blurred, and a
- *    prominent "Unlock Order (5 Credits)" button that calls the Part 1
- *    RPC unlock_vendor_order(). Balance < 5 shows the insufficient
+ *    prominent "Unlock Order (1 Credit)" button that calls the
+ *    RPC unlock_vendor_order(). Balance < 1 shows the insufficient
  *    credits popup with a direct Recharge Credits button.
  *  - Unlocked orders: full name, clickable tel: phone, full address,
  *    "1-Click Copy for Courier" (Name / Phone / Address / COD Amount)
@@ -29,8 +29,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-// Unlocking one order costs 5 credits (1 credit = ৳1).
-const UNLOCK_COST = 5;
+// Unlocking one order costs 1 credit (NEW MODEL: 1 credit = ৳5, decided 2026-12-10).
+const UNLOCK_COST = 1;
 
 let supabaseClient: SupabaseClient | null = null;
 
@@ -272,12 +272,12 @@ export default function VendorOrdersPage() {
     }
   }, [orders, activeTab]);
 
-  /* ---- Unlock (5 credits) ----------------------------------------- */
+  /* ---- Unlock (1 credit) ----------------------------------------- */
   async function handleUnlock(order: OrderRow) {
     if (!vendorId) return;
     setUnlockError(null);
 
-    // Client-side balance gate: never call the RPC without 5 credits.
+    // Client-side balance gate: never call the RPC without 1 credit.
     if (creditBalance < UNLOCK_COST) {
       setShowInsufficient(true);
       return;

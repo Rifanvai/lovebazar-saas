@@ -4,7 +4,7 @@
  *
  * Creates a Cash on Delivery order in the Supabase `orders` table
  * (Part 1 schema). The order is created LOCKED (is_unlocked = false,
- * order_status = 'pending') — the vendor unlocks it with 5 credits.
+ * order_status = 'pending') — the vendor unlocks it with 1 credit.
  *
  * Security: totals are NEVER trusted from the client. The server
  * re-reads the product, computes delivery_charge from the product's

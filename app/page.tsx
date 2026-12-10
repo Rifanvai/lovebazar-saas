@@ -468,7 +468,8 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Enterprise Trust Footer ===== */}
-        <footer className="bg-white pb-[75px] pt-5" style={{ borderTop: "1px solid #EAEAEA" }}>
+        {/* pb grows while the floating login bar is shown, so the bar never covers the footer. */}
+        <footer className={loginBar ? "bg-white pb-[118px] pt-5" : "bg-white pb-[75px] pt-5"} style={{ borderTop: "1px solid #EAEAEA" }}>
           <div className="px-4">
             <p className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg text-[13px] font-extrabold text-white" style={{ backgroundColor: ORANGE }}>

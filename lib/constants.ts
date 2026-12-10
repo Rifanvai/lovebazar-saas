@@ -3,20 +3,20 @@
  * Keep in sync with the Part 1 database defaults and CHECK constraints.
  */
 
-// 1 Credit = ৳1
-export const CREDIT_TO_BDT = 1;
+// 1 Credit = ৳5 (NEW MODEL, decided 2026-12-10; was ৳1)
+export const CREDIT_TO_BDT = 5;
 
 // Credits a new vendor receives automatically on signup (DB default + trigger).
 export const SIGNUP_BONUS_CREDITS = 25;
 
 // Credits deducted to unlock one order (unlock_vendor_order RPC).
-export const UNLOCK_COST_CREDITS = 5;
+export const UNLOCK_COST_CREDITS = 1;
 
 // Credit packages offered in the recharge modal (Part 4).
 export const CREDIT_PACKAGES = [
-  { credits: 100, bonus: 0, priceBdt: 100, label: "Starter" },
-  { credits: 500, bonus: 25, priceBdt: 500, label: "Growth" },
-  { credits: 1000, bonus: 100, priceBdt: 1000, label: "Pro" },
+  { credits: 20, bonus: 0, priceBdt: 100, label: "Starter" },
+  { credits: 100, bonus: 5, priceBdt: 500, label: "Growth" },
+  { credits: 200, bonus: 20, priceBdt: 1000, label: "Pro" },
 ] as const;
 
 export const DELIVERY_ZONES = ["inside_dhaka", "outside_dhaka"] as const;

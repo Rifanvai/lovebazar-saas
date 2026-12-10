@@ -44,7 +44,7 @@ const PRODUCTS: Product[] = [
     rating: 4.8,
     reviews: 118,
     sold: "524 Sold",
-    img: "https://codkala.com/wp-content/uploads/2025/03/camera.png.webp",
+    img: "https://media-cdn.bnn.in.th/359673/TP-Link-Tapo-C200-square_medium.jpg",
     aspect: "aspect-[4/5]",
     badges: ["FREE DELIVERY", "VOUCHER MAX"],
     tags: ["12.12"],

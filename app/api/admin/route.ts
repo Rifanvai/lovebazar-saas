@@ -105,17 +105,19 @@ export async function GET(req: NextRequest) {
 
     if (type === "stats") {
       // Revenue + credits sold: approved/completed recharge amounts.
-      // 1 credit = ৳1, so revenue (BDT) and credits sold are the same sum.
+      // NEW MODEL (2026-12-10): 1 credit = ৳5, so revenue (BDT) is the
+      // credit sum × 5, while credits sold is the sum itself.
       const { data: txs, error: txErr } = await service
         .from("credit_transactions")
         .select("amount")
         .eq("transaction_type", "recharge")
         .in("status", ["approved", "completed"]);
       if (txErr) throw txErr;
-      const totalRevenue = (txs ?? []).reduce(
+      const totalCreditsSold = (txs ?? []).reduce(
         (sum, t) => sum + (t.amount ?? 0),
         0
       );
+      const totalRevenue = totalCreditsSold * 5;
 
       const { count: totalActiveVendors, error: vErr } = await service
         .from("vendors")
@@ -130,7 +132,7 @@ export async function GET(req: NextRequest) {
 
       return NextResponse.json({
         totalRevenue,
-        totalCreditsSold: totalRevenue,
+        totalCreditsSold,
         totalActiveVendors: totalActiveVendors ?? 0,
         totalOrders: totalOrders ?? 0,
       });

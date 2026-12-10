@@ -410,7 +410,7 @@ export default function AdminPage() {
                     <div>
                       <p className="text-xs text-slate-500">Amount</p>
                       <p className="font-bold text-orange-600">
-                        {req.amount} credits ({formatTaka(req.amount)})
+                        {req.amount} credits ({formatTaka(req.amount * 5)})
                       </p>
                     </div>
                     <div>
