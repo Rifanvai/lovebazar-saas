@@ -22,6 +22,13 @@ import {
   formatTaka,
 } from "@/lib/daraz-products";
 import type { Product, TabKey } from "@/lib/daraz-products";
+/* Real store products (Daraz model): same homepage card, real data. */
+import {
+  fetchRealProducts,
+  matchesRealProduct,
+  type RealProduct,
+} from "@/lib/real-products";
+import { createBrowserClient } from "@/lib/supabase/client";
 
 export default function DarazCloneHomepage() {
   // Desktop visitors see the full-width layout by default; narrow screens
@@ -34,6 +41,24 @@ export default function DarazCloneHomepage() {
   const [query, setQuery] = useState("");
   const [phIdx, setPhIdx] = useState(0);
   const [tab, setTab] = useState<TabKey>("foryou");
+  /* Real store products for the Daraz-model feed. Loaded once on
+   * mount through the public read path (lib/real-products.ts); an
+   * empty array on any failure — the samples below still render. */
+  const [realProducts, setRealProducts] = useState<RealProduct[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const rows = await fetchRealProducts(createBrowserClient());
+        if (!cancelled) setRealProducts(rows);
+      } catch {
+        if (!cancelled) setRealProducts([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [cart, setCart] = useState<Product[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -71,12 +96,24 @@ export default function DarazCloneHomepage() {
   const mm = String(Math.floor((countdown % 3600) / 60)).padStart(2, "0");
   const ss = String(countdown % 60).padStart(2, "0");
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  const q = query.trim().toLowerCase();
+
+  const sampleFiltered = useMemo(() => {
     let list = PRODUCTS.filter((p) => (tab === "foryou" ? true : p.tab === tab));
     if (q) list = list.filter((p) => p.title.toLowerCase().includes(q));
     return list;
-  }, [query, tab]);
+  }, [q, tab]);
+
+  /** Real store products: newest first, in the For You feed — and in
+   * search results whatever tab is active, because a search must find
+   * them (products cannot live only inside stores). */
+  const realFiltered = useMemo(() => {
+    if (tab !== "foryou" && !q) return [];
+    if (!q) return realProducts;
+    return realProducts.filter((r) => matchesRealProduct(r, q));
+  }, [q, tab, realProducts]);
+
+  const totalFound = realFiltered.length + sampleFiltered.length;
 
   const addToCart = (p: Product) => {
     setCart((c) => [...c, p]);
@@ -109,20 +146,97 @@ export default function DarazCloneHomepage() {
     feedRef.current?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const productCard = (p: Product, idx = 0) => (
-    <article key={p.id} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
-      <Link href={`/product/${p.id}`} className="block">
-        <div className={`relative w-full overflow-hidden ${p.aspect} bg-gray-100`}>
+  /** One card in the homepage feed, normalised so the 12 samples and
+   * the real store products render through the SAME homepage card —
+   * same tokens, same layout, same badges and price style. Only the
+   * data differs: a real product links to its store page
+   * (/[store_slug]/[product_slug]) and shows Order Now / Out of
+   * Stock instead of the demo + Cart button. Never the storefront's
+   * card or sections: the homepage keeps its own design. */
+  type FeedCard = {
+    key: string;
+    href: string;
+    img: string | null;
+    aspect: string;
+    badges: ("FREE DELIVERY" | "VOUCHER MAX")[];
+    title: string;
+    coinTag: boolean;
+    price: number;
+    /** 0 = no discount line. Samples always have one. */
+    discount: number;
+    coinSave?: number;
+    /** Rating/sold line after the star, e.g. "4.8 (118) · 524 Sold".
+     * Null = no real reviews/sales yet: the card shows "New" instead
+     * — a rating is never invented for a real product. */
+    metaText: string | null;
+    /** False when metaText is a plain label ("5 Sold", "New") with no star. */
+    metaStar: boolean;
+    /** Real products only: which store sells it. */
+    storeLine?: string;
+    outOfStock: boolean;
+    /** Samples only: adds the item to the local demo cart. */
+    onAddToCart?: () => void;
+  };
+
+  const sampleToFeed = (p: Product): FeedCard => ({
+    key: `sample-${p.id}`,
+    href: `/product/${p.id}`,
+    img: p.img,
+    aspect: p.aspect,
+    badges: p.badges,
+    title: p.title,
+    coinTag: p.tags.includes("COINS"),
+    price: p.price,
+    discount: p.discount,
+    coinSave: p.coinSave,
+    metaText: `${p.rating} (${p.reviews})\u00A0\u00B7\u00A0${p.sold}`,
+    metaStar: true,
+    outOfStock: false,
+    onAddToCart: () => addToCart(p),
+  });
+
+  const realToFeed = (r: RealProduct): FeedCard => ({
+    key: `real-${r.id}`,
+    href: `/${r.storeSlug}/${r.slug}`,
+    img: r.img,
+    aspect: "aspect-square",
+    badges: [],
+    title: r.title,
+    coinTag: false,
+    price: r.price,
+    discount: r.discount,
+    metaText: r.rating
+      ? `${r.rating.avg.toFixed(1)} (${r.rating.count})${
+          r.sold > 0 ? `\u00A0\u00B7\u00A0${r.sold} Sold` : ""
+        }`
+      : r.sold > 0
+        ? `${r.sold} Sold`
+        : null,
+    metaStar: r.rating !== null,
+    storeLine: `Sold by ${r.storeName}`,
+    outOfStock: r.stock <= 0,
+  });
+
+  const feedCard = (f: FeedCard, idx = 0) => (
+    <article key={f.key} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
+      <Link href={f.href} className="block">
+        <div className={`relative w-full overflow-hidden ${f.aspect} bg-gray-100`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {/* Above-the-fold images load eagerly so the grid is not blank on first paint; the rest stay lazy. */}
-          <img src={p.img} alt={p.title} className="h-full w-full object-cover" loading={idx < 6 ? "eager" : "lazy"} />
+          {f.img ? (
+            <img src={f.img} alt={f.title} className="h-full w-full object-cover" loading={idx < 6 ? "eager" : "lazy"} />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center text-[12px] font-bold text-gray-400">
+              No image
+            </span>
+          )}
           <div className="absolute bottom-0 left-0 flex">
-            {p.badges.includes("FREE DELIVERY") && (
+            {f.badges.includes("FREE DELIVERY") && (
               <span className="px-1.5 py-0.5 text-[9px] font-bold text-white" style={{ backgroundColor: GREEN }}>
                 FREE DELIVERY
               </span>
             )}
-            {p.badges.includes("VOUCHER MAX") && (
+            {f.badges.includes("VOUCHER MAX") && (
               <span className="border px-1.5 py-0.5 text-[9px] font-bold" style={{ backgroundColor: "#fff", color: PINK, borderColor: PINK }}>
                 VOUCHER MAX
               </span>
@@ -131,38 +245,72 @@ export default function DarazCloneHomepage() {
         </div>
         <div className="rounded-b-lg bg-white p-2">
           <h3 className="text-[12px] leading-snug text-[#212121] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-            {p.tags.includes("COINS") && (
+            {f.coinTag && (
               <span className="mr-1 rounded px-1 py-0.5 text-[9px] font-bold" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
                 🪙 COINS
               </span>
             )}
             {" "}
-            {p.title}
+            {f.title}
           </h3>
+          {f.storeLine && (
+            <p className="mt-0.5 text-[10px] text-[#757575]">{f.storeLine}</p>
+          )}
           <p className="mt-1 flex items-baseline gap-1.5">
             <span className="text-[15px] font-bold" style={{ color: ORANGE }}>
-              {formatTaka(p.price)}
+              {formatTaka(f.price)}
             </span>
-            <span className="text-[11px] text-[#757575]">-{p.discount}%</span>
+            {f.discount > 0 && (
+              <span className="text-[11px] text-[#757575]">-{f.discount}%</span>
+            )}
           </p>
-          {p.coinSave !== undefined && (
+          {f.coinSave !== undefined && (
             <span className="mt-1 inline-block rounded px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
-              Coins save {formatTaka(p.coinSave)}
+              Coins save {formatTaka(f.coinSave)}
             </span>
           )}
           <p className="mt-1 flex items-center text-[10px] text-[#757575]">
-            <span style={{ color: GOLD }}>★</span>&nbsp;{p.rating} ({p.reviews})&nbsp;·&nbsp;{p.sold}
+            {f.metaText === null ? (
+              "New"
+            ) : (
+              <>
+                {f.metaStar && (
+                  <>
+                    <span style={{ color: GOLD }}>★</span>&nbsp;
+                  </>
+                )}
+                {f.metaText}
+              </>
+            )}
           </p>
         </div>
       </Link>
       <div className="bg-white px-2 pb-2">
-        <button
-          onClick={() => addToCart(p)}
-          className="w-full rounded-full py-1.5 text-[12px] font-bold text-white"
-          style={{ backgroundColor: ORANGE }}
-        >
-          + Cart
-        </button>
+        {f.onAddToCart ? (
+          <button
+            onClick={f.onAddToCart}
+            className="w-full rounded-full py-1.5 text-[12px] font-bold text-white"
+            style={{ backgroundColor: ORANGE }}
+          >
+            + Cart
+          </button>
+        ) : f.outOfStock ? (
+          <button
+            type="button"
+            disabled
+            className="w-full cursor-not-allowed rounded-full bg-gray-400 py-1.5 text-[12px] font-bold text-white"
+          >
+            Out of Stock
+          </button>
+        ) : (
+          <Link
+            href={f.href}
+            className="block w-full rounded-full py-1.5 text-center text-[12px] font-bold text-white"
+            style={{ backgroundColor: ORANGE }}
+          >
+            Order Now
+          </Link>
+        )}
       </div>
     </article>
   );
@@ -403,7 +551,7 @@ export default function DarazCloneHomepage() {
               Search Results for “{query.trim()}”
             </p>
             <span className="rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ backgroundColor: ORANGE }}>
-              {filtered.length} found
+              {totalFound} found
             </span>
           </div>
         )}
@@ -423,12 +571,14 @@ export default function DarazCloneHomepage() {
         </div>
 
         <main className="columns-2 gap-2 px-[10px] pb-[110px] pt-2" style={{ backgroundColor: CANVAS }}>
-          {filtered.length === 0 && (
+          {totalFound === 0 && (
             <p className="col-span-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500">
               No products match “{query}”. Try another search.
             </p>
           )}
-          {filtered.map((p, i) => productCard(p, i))}
+          {/* Real store products first (Daraz model), then the samples. */}
+          {realFiltered.map((r, i) => feedCard(realToFeed(r), i))}
+          {sampleFiltered.map((p, i) => feedCard(sampleToFeed(p), realFiltered.length + i))}
 
           {/* DarazMall promo card inside masonry */}
           <div className="mb-2 break-inside-avoid overflow-hidden rounded-lg p-4 text-white shadow-sm" style={{ background: "linear-gradient(135deg, #2563EB, #FACC15)" }}>
