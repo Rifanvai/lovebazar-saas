@@ -136,24 +136,22 @@ export default function MyStorePage() {
     const cleanSlug = slug.trim().toLowerCase();
     const cleanPhone = phone.replace(/[\s-]/g, "");
     const cleanLogo = logoUrl.trim();
-    const supabase = getDashboardSupabase();
 
-    /* Vendor-row fields (incl. the business_address column). */
-    try {
-      const { error } = await supabase
-        .from("vendors")
-        .update({
-          store_name: storeName.trim(),
-          phone: cleanPhone,
-          logo_url: cleanLogo || null,
-          store_slug: cleanSlug,
-          business_address: address.trim() || null,
-        })
-        .eq("id", vendor.id);
-      if (error) throw error;
-    } catch (err) {
-      const code = (err as { code?: string } | null)?.code;
-      const message = err instanceof Error ? err.message : "";
+    /* Vendor-row fields (incl. the business_address column) — saved
+     * through the shared updateVendorRow() provider function, the same
+     * one Brand Identity's Contact & Social card uses, so the vendor
+     * row stays the single source of truth. Same payload and same
+     * duplicate-slug handling as the old inline update. */
+    const res = await d.updateVendorRow({
+      store_name: storeName.trim(),
+      phone: cleanPhone,
+      logo_url: cleanLogo || null,
+      store_slug: cleanSlug,
+      business_address: address.trim() || null,
+    });
+    if (!res.ok) {
+      const code = res.code;
+      const message = res.message ?? "";
       setSaving(false);
       if (code === "23505" || /duplicate|already exists|unique/i.test(message)) {
         setErrors((prev) => ({
@@ -481,6 +479,16 @@ export default function MyStorePage() {
           >
             View Live Store <ExternalLink size={14} />
           </Link>
+          {/* M8: the link still opens while the store is unpublished,
+            * but visitors see "Store not available" until it is
+            * published again (Store Customize → Overview → Store
+            * visibility). */}
+          {!c.isPublished && (
+            <p className="mt-2 text-center text-[12px] font-bold leading-relaxed text-amber-700">
+              Your store is unpublished — visitors see “Store not available” until you publish it
+              again in Store Customize → Overview.
+            </p>
+          )}
           <button
             type="button"
             onClick={() => void d.handleCopy("store-link", previewUrl, "Store link copied!")}

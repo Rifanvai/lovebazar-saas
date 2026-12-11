@@ -3,18 +3,37 @@
 /**
  * Love Bazar Seller Dashboard — Store Customize: Brand panel.
  *
- * Phase 1 of the Advanced Store Builder. Store identity (logo, mobile
- * logo, favicon, name, tagline, brand description, about), the five
- * brand colours with validated hex inputs, a colour-preset library, fonts,
- * button shape / radius / shadow, and a live brand preview strip.
+ * Phase 1 of the Advanced Store Builder + M5 (Store Builder V2).
+ * Store identity (logo, mobile logo, favicon, name, tagline, brand
+ * description, about), the store video URL, the five brand colours
+ * with validated hex inputs, a colour-preset library, fonts, button
+ * shape / radius / shadow, a Contact & Social card, and a live brand
+ * preview strip.
  *
- * Every field saves through update() — the shell's Save Draft / Publish
- * persists them. No WhatsApp anywhere. No fake data.
+ * TWO save paths live in this panel — they must not be confused:
+ * - Design fields (everything in StoreSettings, incl. the social
+ *   URLs and storeVideoUrl) save through update() — in-memory until
+ *   the shell's Save Draft / Publish, like every other brand field.
+ * - Contact Phone / Email / Business Address live on the vendor row
+ *   (vendors.phone, vendors.email, vendors.business_address — the
+ *   same columns My Store edits). They save through the shared
+ *   updateVendorRow() provider function with the card's own Save
+ *   button, immediately, NOT through Save Draft / Publish.
+ *
+ * Per-field reset restores a design field to its published value
+ * (or the default, when the store was never published — the
+ * published settings ARE the defaults then), in-memory until Save
+ * Draft / Publish. Contact fields reset to the saved vendor row.
+ *
+ * Recommended image dimensions are helper text only — uploads are
+ * checked for file type and size, never for dimensions. No WhatsApp
+ * anywhere. No fake data.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { RotateCcw } from "lucide-react";
 import { FONT_OPTIONS, THEME_PRESETS, type StoreSettings } from "../../_lib/types";
-import { Field, inputCls } from "../../_lib/ui";
+import { BtnPrimary, Field, inputCls } from "../../_lib/ui";
 import { MediaUploadButton } from "../../_lib/upload";
 import { useDashboard } from "../../_lib/data";
 
@@ -35,6 +54,26 @@ function toSixDigitHex(value: string, fallback: string): string {
   const m = /^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(v);
   if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
   return fallback;
+}
+
+/** Small "Reset" control, shown only when a field differs from its
+ * published (or saved) value. Restoring is in-memory only — Save
+ * Draft / Publish still decides what goes live. A button inside the
+ * Field label is interactive content, so clicking it does not
+ * trigger the label's focus behaviour. */
+function ResetButton({ onReset, label }: { onReset: () => void; label: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onReset}
+      title={`Reset ${label} to the published value`}
+      aria-label={`Reset ${label} to the published value`}
+      className="inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-bold text-gray-400 transition hover:bg-gray-100 hover:text-gray-600"
+    >
+      <RotateCcw size={11} />
+      Reset
+    </button>
+  );
 }
 
 type ColourKey =
@@ -68,6 +107,10 @@ export function BrandPanel({
   const vendorStoreName = d.vendor?.store_name ?? "";
   const storeDisplayName = (s.storeName || vendorStoreName || "Your Store").trim() || "Your Store";
   const initial = storeDisplayName.charAt(0).toUpperCase();
+  /** The live design — what a reset restores to. When the store was
+   * never published, parseStoreSettings returns the defaults, so a
+   * reset then restores the default. */
+  const pub = d.customize.publishedSettings;
 
   /* ---- Colour text inputs: draft locally, apply only valid hex ---- */
   const [colourText, setColourText] = useState<Record<ColourKey, string>>({
@@ -133,6 +176,116 @@ export function BrandPanel({
     });
   }
 
+  /** Reset one colour to its published value. themeId is restored
+   * too — it is derived from the colour set, so leaving it "custom"
+   * after a reset would mislabel the design. */
+  function resetColour(key: ColourKey) {
+    setColourErrors((prev) => ({ ...prev, [key]: "" }));
+    update({ [key]: pub[key], themeId: pub.themeId } as Partial<StoreSettings>);
+  }
+
+  const coloursChanged =
+    s.themeId !== pub.themeId ||
+    COLOUR_FIELDS.some((f) => s[f.key] !== pub[f.key]);
+
+  function resetAllColours() {
+    setColourErrors({
+      primaryColor: "",
+      secondaryColor: "",
+      accentColor: "",
+      backgroundColor: "",
+      textColor: "",
+    });
+    update({
+      themeId: pub.themeId,
+      primaryColor: pub.primaryColor,
+      secondaryColor: pub.secondaryColor,
+      accentColor: pub.accentColor,
+      backgroundColor: pub.backgroundColor,
+      textColor: pub.textColor,
+    });
+  }
+
+  /* ---- Contact details (vendor row, NOT the design draft) ---- */
+  const vendor = d.vendor;
+  const savedPhone = vendor?.phone ?? "";
+  const savedEmail = vendor?.email ?? "";
+  const savedAddress = vendor?.business_address ?? "";
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactEmail, setContactEmail] = useState("");
+  const [contactAddress, setContactAddress] = useState("");
+  const [contactBusy, setContactBusy] = useState(false);
+  const [contactMsg, setContactMsg] = useState<string | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
+  const contactInitRef = useRef(false);
+
+  // Fill the contact inputs once from the saved vendor row.
+  useEffect(() => {
+    if (contactInitRef.current || !vendor) return;
+    contactInitRef.current = true;
+    setContactPhone(vendor.phone ?? "");
+    setContactEmail(vendor.email ?? "");
+    setContactAddress(vendor.business_address ?? "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [vendor]);
+
+  const contactChanged =
+    contactPhone !== savedPhone ||
+    contactEmail !== savedEmail ||
+    contactAddress !== savedAddress;
+  const socialChanged =
+    s.facebookUrl !== pub.facebookUrl ||
+    s.tiktokUrl !== pub.tiktokUrl ||
+    s.youtubeUrl !== pub.youtubeUrl;
+
+  function resetContact() {
+    setContactPhone(savedPhone);
+    setContactEmail(savedEmail);
+    setContactAddress(savedAddress);
+    setContactError(null);
+    setContactMsg(null);
+  }
+
+  function resetContactAndSocial() {
+    resetContact();
+    update({
+      facebookUrl: pub.facebookUrl,
+      tiktokUrl: pub.tiktokUrl,
+      youtubeUrl: pub.youtubeUrl,
+    });
+  }
+
+  /* Contact save: the shared updateVendorRow() provider function —
+   * the same one My Store's save uses. Saves immediately to the
+   * vendor row (not via Save Draft / Publish). Phone/email format
+   * validation stays in My Store — this only refuses to blank the
+   * phone, which My Store requires, and says so. */
+  async function saveContact() {
+    if (!vendor || contactBusy) return;
+    setContactMsg(null);
+    setContactError(null);
+    if (contactPhone.trim() === "") {
+      setContactError(
+        "Contact phone is required — enter the number that is checked on the My Store page."
+      );
+      return;
+    }
+    setContactBusy(true);
+    const res = await d.updateVendorRow({
+      phone: contactPhone.trim(),
+      email: contactEmail.trim() || null,
+      business_address: contactAddress.trim() || null,
+    });
+    setContactBusy(false);
+    if (res.ok) {
+      setContactMsg("Contact details saved.");
+    } else {
+      setContactError(
+        res.message || "Could not save contact details. Please try again."
+      );
+    }
+  }
+
   const headingStack =
     FONT_OPTIONS.find((f) => f.id === s.headingFont)?.stack ?? FONT_OPTIONS[0].stack;
   const bodyStack =
@@ -150,7 +303,14 @@ export function BrandPanel({
     <div className="space-y-4">
       {/* ---- Logos ---- */}
       <div className="space-y-2.5">
-        <Field label="Store Logo Upload">
+        <Field
+          label="Store Logo Upload"
+          action={
+            s.logoUrl !== pub.logoUrl ? (
+              <ResetButton onReset={() => update({ logoUrl: pub.logoUrl })} label="Store Logo" />
+            ) : undefined
+          }
+        >
           <span className="mt-1 flex items-center gap-2">
             {s.logoUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
@@ -182,6 +342,7 @@ export function BrandPanel({
               onUploaded={(url) => update({ logoUrl: url })}
             />
             <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+              Recommended: square, 512 × 512 px (PNG with a transparent background looks best).
               Or upload a logo from your phone — JPG, PNG or WebP, under 5 MB.
             </span>
           </span>
@@ -189,7 +350,15 @@ export function BrandPanel({
 
         <Field
           label="Mobile Logo"
-          hint="Shown on phones; if empty, your main logo is used."
+          hint="Shown on phones; if empty, your main logo is used. Recommended: square, 512 × 512 px."
+          action={
+            s.mobileLogoUrl !== pub.mobileLogoUrl ? (
+              <ResetButton
+                onReset={() => update({ mobileLogoUrl: pub.mobileLogoUrl })}
+                label="Mobile Logo"
+              />
+            ) : undefined
+          }
         >
           <span className="mt-1 flex items-center gap-2">
             {s.mobileLogoUrl ? (
@@ -224,7 +393,15 @@ export function BrandPanel({
 
         <Field
           label="Favicon Upload"
-          hint="Shown in the browser tab. PNG or ICO, square works best."
+          hint="Shown in the browser tab. Recommended: square, 512 × 512 px PNG — simple shapes read best at tiny sizes."
+          action={
+            s.faviconUrl !== pub.faviconUrl ? (
+              <ResetButton
+                onReset={() => update({ faviconUrl: pub.faviconUrl })}
+                label="Favicon"
+              />
+            ) : undefined
+          }
         >
           <span className="mt-1 flex items-center gap-2">
             {s.faviconUrl ? (
@@ -256,11 +433,73 @@ export function BrandPanel({
             />
           </span>
         </Field>
+        <p className="text-[11px] leading-relaxed text-gray-400">
+          Sizes above are recommendations only — uploads are checked for file type and size, not
+          dimensions.
+        </p>
+      </div>
+
+      {/* ---- Store video (M5: the orphaned storeVideoUrl, finally editable) ---- */}
+      <div>
+        <p className="text-[12px] font-bold text-gray-600">Store Video</p>
+        <div className="mt-1.5 space-y-2.5">
+          <Field
+            label="Store Video URL"
+            hint="Landscape 16:9 works best (for example 1280 × 720). Shown in your store's Store Video section — turn that section on or off in Homepage Builder."
+            action={
+              s.storeVideoUrl !== pub.storeVideoUrl ? (
+                <ResetButton
+                  onReset={() => update({ storeVideoUrl: pub.storeVideoUrl })}
+                  label="Store Video URL"
+                />
+              ) : undefined
+            }
+          >
+            <input
+              value={s.storeVideoUrl}
+              onChange={(e) => update({ storeVideoUrl: e.target.value })}
+              placeholder="https://…/store-video.mp4"
+              className={inputCls}
+            />
+            {s.storeVideoUrl.trim() !== "" && (
+              // eslint-disable-next-line jsx-a11y/media-has-caption
+              <video
+                src={s.storeVideoUrl.trim()}
+                controls
+                preload="metadata"
+                className="mt-2 aspect-video w-full rounded-xl bg-black"
+              />
+            )}
+            <span className="mt-2 block">
+              <MediaUploadButton
+                kind="video"
+                folder="store"
+                vendorId={d.vendor?.id}
+                label="Upload store video"
+                onUploaded={(url) => update({ storeVideoUrl: url })}
+              />
+              <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                Or upload a video from your phone — MP4 or WebM, under 50 MB. The size above is
+                a recommendation only; uploads are checked for file type and size, not dimensions.
+              </span>
+            </span>
+          </Field>
+        </div>
       </div>
 
       {/* ---- Identity text ---- */}
       <div className="space-y-2.5">
-        <Field label="Store Name">
+        <Field
+          label="Store Name"
+          action={
+            s.storeName !== pub.storeName ? (
+              <ResetButton
+                onReset={() => update({ storeName: pub.storeName })}
+                label="Store Name"
+              />
+            ) : undefined
+          }
+        >
           <input
             value={s.storeName}
             onChange={(e) => update({ storeName: e.target.value })}
@@ -268,7 +507,14 @@ export function BrandPanel({
             className={`${inputCls} font-bold`}
           />
         </Field>
-        <Field label="Store Tagline">
+        <Field
+          label="Store Tagline"
+          action={
+            s.slogan !== pub.slogan ? (
+              <ResetButton onReset={() => update({ slogan: pub.slogan })} label="Store Tagline" />
+            ) : undefined
+          }
+        >
           <input
             value={s.slogan}
             onChange={(e) => update({ slogan: e.target.value })}
@@ -279,6 +525,14 @@ export function BrandPanel({
         <Field
           label="Brand Description"
           hint="Shown in your store's Brand Story section."
+          action={
+            s.brandDescription !== pub.brandDescription ? (
+              <ResetButton
+                onReset={() => update({ brandDescription: pub.brandDescription })}
+                label="Brand Description"
+              />
+            ) : undefined
+          }
         >
           <textarea
             value={s.brandDescription}
@@ -288,7 +542,14 @@ export function BrandPanel({
             className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
           />
         </Field>
-        <Field label="About Your Store">
+        <Field
+          label="About Your Store"
+          action={
+            s.about !== pub.about ? (
+              <ResetButton onReset={() => update({ about: pub.about })} label="About Your Store" />
+            ) : undefined
+          }
+        >
           <textarea
             value={s.about}
             onChange={(e) => update({ about: e.target.value })}
@@ -299,12 +560,188 @@ export function BrandPanel({
         </Field>
       </div>
 
+      {/* ---- Contact & Social (M5: consolidated here from My Store / Footer) ---- */}
+      <div className="rounded-2xl border border-gray-200 p-4">
+        <span className="flex items-center justify-between gap-2">
+          <p className="text-[12px] font-bold text-gray-600">Contact &amp; Social</p>
+          {contactChanged || socialChanged ? (
+            <ResetButton onReset={resetContactAndSocial} label="Contact & Social" />
+          ) : null}
+        </span>
+
+        {/* Contact details — vendor row, saved immediately, NOT via Save Draft / Publish. */}
+        <p className="mt-3 text-[12px] font-bold text-gray-600">Contact details</p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
+          Saved straight to your store profile when you tap Save contact details below — not
+          part of Save Draft / Publish. This is the same phone and address shown on the My
+          Store page.
+        </p>
+        <div className="mt-2 space-y-2.5">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Field
+              label="Contact Phone"
+              action={
+                contactPhone !== savedPhone ? (
+                  <ResetButton
+                    onReset={() => setContactPhone(savedPhone)}
+                    label="Contact Phone"
+                  />
+                ) : undefined
+              }
+            >
+              <input
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                placeholder="01XXXXXXXXX"
+                inputMode="tel"
+                className={inputCls}
+              />
+            </Field>
+            <Field
+              label="Contact Email"
+              action={
+                contactEmail !== savedEmail ? (
+                  <ResetButton
+                    onReset={() => setContactEmail(savedEmail)}
+                    label="Contact Email"
+                  />
+                ) : undefined
+              }
+            >
+              <input
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="you@example.com"
+                inputMode="email"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+          <Field
+            label="Business Address"
+            action={
+              contactAddress !== savedAddress ? (
+                <ResetButton
+                  onReset={() => setContactAddress(savedAddress)}
+                  label="Business Address"
+                />
+              ) : undefined
+            }
+          >
+            <input
+              value={contactAddress}
+              onChange={(e) => setContactAddress(e.target.value)}
+              placeholder="Shop address, area, city"
+              className={inputCls}
+            />
+          </Field>
+          <p className="text-[11px] leading-relaxed text-gray-400">
+            Changing the email here changes your store&apos;s contact email only — not the email
+            you log in with. Phone format is checked on the My Store page.
+          </p>
+          {contactError && (
+            <p className="text-[12px] font-bold text-red-600">{contactError}</p>
+          )}
+          {contactMsg && (
+            <p className="text-[12px] font-bold text-[#008B74]">{contactMsg}</p>
+          )}
+          <BtnPrimary
+            type="button"
+            disabled={contactBusy || !contactChanged}
+            onClick={() => void saveContact()}
+            className="w-full sm:w-auto"
+          >
+            {contactBusy ? "Saving…" : "Save contact details"}
+          </BtnPrimary>
+        </div>
+
+        {/* Social links — design fields, saved with Save Draft / Publish. */}
+        <p className="mt-4 border-t border-gray-100 pt-3 text-[12px] font-bold text-gray-600">
+          Social media links
+        </p>
+        <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
+          Saved with Save Draft / Publish, like the rest of Brand Identity. Shown in your
+          store&apos;s footer.
+        </p>
+        <div className="mt-2 space-y-2.5">
+          <Field
+            label="Facebook Page URL"
+            action={
+              s.facebookUrl !== pub.facebookUrl ? (
+                <ResetButton
+                  onReset={() => update({ facebookUrl: pub.facebookUrl })}
+                  label="Facebook Page URL"
+                />
+              ) : undefined
+            }
+          >
+            <input
+              value={s.facebookUrl}
+              onChange={(e) => update({ facebookUrl: e.target.value })}
+              placeholder="https://facebook.com/yourstore"
+              className={inputCls}
+            />
+          </Field>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <Field
+              label="TikTok URL"
+              action={
+                s.tiktokUrl !== pub.tiktokUrl ? (
+                  <ResetButton
+                    onReset={() => update({ tiktokUrl: pub.tiktokUrl })}
+                    label="TikTok URL"
+                  />
+                ) : undefined
+              }
+            >
+              <input
+                value={s.tiktokUrl}
+                onChange={(e) => update({ tiktokUrl: e.target.value })}
+                placeholder="https://tiktok.com/@yourstore"
+                className={inputCls}
+              />
+            </Field>
+            <Field
+              label="YouTube URL"
+              action={
+                s.youtubeUrl !== pub.youtubeUrl ? (
+                  <ResetButton
+                    onReset={() => update({ youtubeUrl: pub.youtubeUrl })}
+                    label="YouTube URL"
+                  />
+                ) : undefined
+              }
+            >
+              <input
+                value={s.youtubeUrl}
+                onChange={(e) => update({ youtubeUrl: e.target.value })}
+                placeholder="https://youtube.com/@yourstore"
+                className={inputCls}
+              />
+            </Field>
+          </div>
+        </div>
+      </div>
+
       {/* ---- Colours ---- */}
       <div>
-        <p className="text-[12px] font-bold text-gray-600">Colours</p>
+        <span className="flex items-center justify-between gap-2">
+          <p className="text-[12px] font-bold text-gray-600">Colours</p>
+          {coloursChanged ? (
+            <ResetButton onReset={resetAllColours} label="Colours" />
+          ) : null}
+        </span>
         <div className="mt-1.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {COLOUR_FIELDS.map((f) => (
-            <Field key={f.key} label={f.label}>
+            <Field
+              key={f.key}
+              label={f.label}
+              action={
+                s[f.key] !== pub[f.key] ? (
+                  <ResetButton onReset={() => resetColour(f.key)} label={`${f.label} colour`} />
+                ) : undefined
+              }
+            >
               <span className="mt-1 flex items-center gap-2">
                 <input
                   type="color"
@@ -371,7 +808,17 @@ export function BrandPanel({
 
       {/* ---- Typography ---- */}
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        <Field label="Heading Font">
+        <Field
+          label="Heading Font"
+          action={
+            s.headingFont !== pub.headingFont ? (
+              <ResetButton
+                onReset={() => update({ headingFont: pub.headingFont })}
+                label="Heading Font"
+              />
+            ) : undefined
+          }
+        >
           <select
             value={s.headingFont}
             onChange={(e) => update({ headingFont: e.target.value })}
@@ -384,7 +831,17 @@ export function BrandPanel({
             ))}
           </select>
         </Field>
-        <Field label="Body Font">
+        <Field
+          label="Body Font"
+          action={
+            s.fontFamily !== pub.fontFamily ? (
+              <ResetButton
+                onReset={() => update({ fontFamily: pub.fontFamily })}
+                label="Body Font"
+              />
+            ) : undefined
+          }
+        >
           <select
             value={s.fontFamily}
             onChange={(e) => update({ fontFamily: e.target.value })}
@@ -400,7 +857,17 @@ export function BrandPanel({
       </div>
 
       {/* ---- Button style ---- */}
-      <Field label="Button Style">
+      <Field
+        label="Button Style"
+        action={
+          s.buttonStyle !== pub.buttonStyle ? (
+            <ResetButton
+              onReset={() => update({ buttonStyle: pub.buttonStyle })}
+              label="Button Style"
+            />
+          ) : undefined
+        }
+      >
         <div className="mt-1 flex overflow-hidden rounded-xl border border-gray-200">
           {(
             [
@@ -427,7 +894,17 @@ export function BrandPanel({
       </Field>
 
       {/* ---- Border radius ---- */}
-      <Field label={`Border Radius — ${s.borderRadius} px`}>
+      <Field
+        label={`Border Radius — ${s.borderRadius} px`}
+        action={
+          s.borderRadius !== pub.borderRadius ? (
+            <ResetButton
+              onReset={() => update({ borderRadius: pub.borderRadius })}
+              label="Border Radius"
+            />
+          ) : undefined
+        }
+      >
         <span className="mt-1 flex items-center gap-3">
           <input
             type="range"
@@ -446,7 +923,17 @@ export function BrandPanel({
       </Field>
 
       {/* ---- Shadow style ---- */}
-      <Field label="Shadow Style">
+      <Field
+        label="Shadow Style"
+        action={
+          s.shadowStyle !== pub.shadowStyle ? (
+            <ResetButton
+              onReset={() => update({ shadowStyle: pub.shadowStyle })}
+              label="Shadow Style"
+            />
+          ) : undefined
+        }
+      >
         <div className="mt-1 flex overflow-hidden rounded-xl border border-gray-200">
           {(
             [

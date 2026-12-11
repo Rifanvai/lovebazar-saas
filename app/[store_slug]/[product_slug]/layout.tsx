@@ -55,6 +55,9 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
       .select("id, store_name, store_slug")
       .eq("store_slug", params.store_slug)
       .eq("is_active", true)
+      // M8 (Store Builder V2): no SEO metadata for an unpublished
+      // store's products — same two-flag rule as the pages.
+      .eq("is_published", true)
       .single();
     if (vErr || !v) return null;
 

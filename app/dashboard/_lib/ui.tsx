@@ -326,14 +326,23 @@ export function Field({
   label,
   children,
   hint,
+  action,
 }: {
   label: string;
   children: ReactNode;
   hint?: string;
+  /** M5 (Store Builder V2): an optional control at the right of the
+   * label row — used for the per-field Reset buttons in Brand
+   * Identity. A button here is interactive content, so clicking it
+   * does not trigger the label's focus behaviour. */
+  action?: ReactNode;
 }) {
   return (
     <label className="block">
-      <span className="text-[12px] font-bold text-gray-600">{label}</span>
+      <span className="flex items-center justify-between gap-2">
+        <span className="text-[12px] font-bold text-gray-600">{label}</span>
+        {action}
+      </span>
       <div className="mt-1">{children}</div>
       {hint && <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">{hint}</span>}
     </label>

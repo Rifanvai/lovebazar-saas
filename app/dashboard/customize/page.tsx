@@ -34,6 +34,7 @@ import {
   PanelTop,
   Layers,
   RotateCcw,
+  Redo2,
   Save,
   Settings,
   ShoppingCart,
@@ -176,6 +177,46 @@ export default function CustomizePage() {
     return () => window.removeEventListener("beforeunload", handler);
   }, [c.dirty]);
 
+  /* ---- M10: Undo / Redo shortcuts (Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y,
+   * Cmd on Mac). Scoped so native undo keeps working while the
+   * vendor is typing: the shortcuts are ignored when focus is in
+   * an input, textarea, select or any contentEditable element. */
+  const undoRef = useRef(c.undo);
+  undoRef.current = c.undo;
+  const redoRef = useRef(c.redo);
+  redoRef.current = c.redo;
+  const canUndoRef = useRef(c.canUndo);
+  canUndoRef.current = c.canUndo;
+  const canRedoRef = useRef(c.canRedo);
+  canRedoRef.current = c.canRedo;
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      const key = e.key.toLowerCase();
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (key === "z" && !e.shiftKey) {
+        if (!canUndoRef.current) return;
+        e.preventDefault();
+        undoRef.current();
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        if (!canRedoRef.current) return;
+        e.preventDefault();
+        redoRef.current();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
+
   function resetDesign() {
     if (
       !window.confirm(
@@ -209,16 +250,37 @@ export default function CustomizePage() {
   const saveMsg = c.msg;
   const saveMsgIsError = saveMsg?.startsWith("Could") ?? false;
 
+  /* M10: a DB draft loaded from a previous session has no
+   * in-memory save time (draftSavedAt is null after refresh) — the
+   * draft still exists, so say so without inventing a time.
+   * theme_settings_updated_at is the PUBLISH time, never the draft
+   * time, so it is never shown as a draft time. */
   const statusText = c.dirty
     ? "Unsaved changes — auto-saving draft…"
     : c.draftSavedAt
       ? `Draft saved ${fmtTime(c.draftSavedAt)} — not published yet`
-      : "No unsaved changes";
+      : c.hasDbDraft
+        ? "Draft saved — not published yet"
+        : "No unsaved changes";
   const publishedText = c.publishedAt
     ? `Last published ${fmtTime(c.publishedAt)}`
     : "Never published";
 
+  /* M3: same raw-id reconciliation as OverviewPanel — a DB template
+   * whose slug is not in the static preset list must not read as
+   * "Custom colours" here either. While dirty, "custom" is real. */
+  const themeIdForLabel =
+    !c.dirty && s.themeId === "custom" && c.savedThemeId && c.savedThemeId !== "custom"
+      ? c.savedThemeId
+      : s.themeId;
+
   const panelProps = { s, update: c.update };
+  const themesPanelProps = {
+    ...panelProps,
+    businessCategory: c.businessCategory,
+    savedThemeId: c.savedThemeId,
+    dirty: c.dirty,
+  };
 
   return (
     <div className="space-y-4 px-3 sm:px-0">
@@ -226,14 +288,25 @@ export default function CustomizePage() {
         title="Store Customize"
         subtitle="Design your store like the big platforms — pick a theme, arrange your homepage, and preview live before publishing. No coding needed."
         actions={
-          <a
-            href={d.storeUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-[13px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606]"
-          >
-            <ExternalLink size={14} /> View live store (published design)
-          </a>
+          <div className="flex flex-col items-end gap-1">
+            <a
+              href={d.storeUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-[13px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606]"
+            >
+              <ExternalLink size={14} /> View live store (published design)
+            </a>
+            {/* M8: the link still opens while the store is
+              * unpublished, but visitors see "Store not available"
+              * until it is published again (Overview → Store
+              * visibility). */}
+            {!d.customize.isPublished && (
+              <p className="max-w-[260px] text-right text-[11px] font-bold leading-snug text-amber-700">
+                Your store is unpublished — visitors see “Store not available” until you publish it in the Overview.
+              </p>
+            )}
+          </div>
         }
       />
 
@@ -293,12 +366,31 @@ export default function CustomizePage() {
                 NO DESIGNER NEEDED
               </span>
               <span className="text-[12px] font-bold text-gray-500">
-                {s.themeId === "custom"
+                {themeIdForLabel === "custom"
                   ? "Custom colours"
-                  : `Theme: ${THEME_PRESETS.find((t) => t.id === s.themeId)?.name ?? s.themeId}`}
+                  : `Theme: ${THEME_PRESETS.find((t) => t.id === themeIdForLabel)?.name ?? themeIdForLabel}`}
               </span>
             </div>
             <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+              {/* M10: Undo / Redo — in-memory draft only. Disabled
+                  when their stack is empty; Ctrl+Z / Ctrl+Shift+Z
+                  (or Ctrl+Y) work the same, except while typing. */}
+              <BtnOutline
+                onClick={() => c.undo()}
+                disabled={c.busy || !c.canUndo}
+                title="Undo last design change (Ctrl+Z)"
+                className="!px-4 !py-2.5 !text-[13px]"
+              >
+                <Undo2 size={14} /> Undo
+              </BtnOutline>
+              <BtnOutline
+                onClick={() => c.redo()}
+                disabled={c.busy || !c.canRedo}
+                title="Redo last undone change (Ctrl+Shift+Z or Ctrl+Y)"
+                className="!px-4 !py-2.5 !text-[13px]"
+              >
+                <Redo2 size={14} /> Redo
+              </BtnOutline>
               <BtnPrimary
                 onClick={() => void c.saveDraft()}
                 disabled={c.busy || !c.dirty}
@@ -317,7 +409,7 @@ export default function CustomizePage() {
               </BtnPrimary>
               <BtnOutline
                 onClick={discardDraft}
-                disabled={c.busy || (!c.dirty && !c.draftSavedAt)}
+                disabled={c.busy || (!c.dirty && !c.draftSavedAt && !c.hasDbDraft)}
                 className="!px-4 !py-2.5 !text-[13px]"
               >
                 <Undo2 size={14} /> Discard Changes
@@ -352,7 +444,7 @@ export default function CustomizePage() {
           {activeSection === "overview" && (
             <OverviewPanel onNavigate={setActiveSection} />
           )}
-          {activeSection === "themes" && <ThemesPanel {...panelProps} />}
+          {activeSection === "themes" && <ThemesPanel {...themesPanelProps} />}
           {activeSection === "brand" && <BrandPanel {...panelProps} />}
           {activeSection === "homepage" && <HomepageBuilder {...panelProps} />}
           {activeSection === "header" && <HeaderPanel {...panelProps} />}

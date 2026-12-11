@@ -437,8 +437,24 @@ function Shell({ children }: { children: React.ReactNode }) {
             </div>
             <Link
               href={`/${vendor.store_slug}`}
+              title={
+                d.customize.isPublished
+                  ? "View your live store"
+                  : "Your store is unpublished — visitors see “Store not available” until you publish it in Store Customize → Overview"
+              }
+              aria-label={
+                d.customize.isPublished
+                  ? "View Live Store"
+                  : "View Live Store — your store is unpublished, visitors see “Store not available”"
+              }
               className="flex shrink-0 items-center gap-1 rounded-full bg-[#F85606] px-2.5 py-2 text-[11px] font-bold text-white sm:px-3 sm:text-[12px]"
             >
+              {/* M8: amber dot while the store is unpublished — the
+                * link still opens, but the public sees "Store not
+                * available" until it is published again. */}
+              {!d.customize.isPublished && (
+                <span className="h-2 w-2 shrink-0 rounded-full bg-amber-300" aria-hidden="true" />
+              )}
               View Live Store <ExternalLink size={13} />
             </Link>
           </div>

@@ -17,6 +17,8 @@
  */
 
 import {
+  ArrowDown,
+  ArrowUp,
   Copy,
   ExternalLink,
   Eye,
@@ -26,13 +28,21 @@ import {
   LayoutGrid,
   Megaphone,
   Package,
+  PanelTop,
+  Plus,
+  RotateCcw,
   ShieldCheck,
   Store,
+  Trash2,
 } from "lucide-react";
 import { useDashboard } from "../../_lib/data";
 import { BtnOutline, Card, EmptyState, Field, Toggle, inputCls } from "../../_lib/ui";
 import { MediaUploadButton } from "../../_lib/upload";
-import { RETURN_POLICY_DAYS, type StoreSettings } from "../../_lib/types";
+import {
+  RETURN_POLICY_DAYS,
+  type NavMenuItem,
+  type StoreSettings,
+} from "../../_lib/types";
 
 export type Phase2PanelProps = {
   s: StoreSettings;
@@ -64,6 +74,54 @@ function SectionCard({
       {desc && <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">{desc}</p>}
       <div className="mt-3">{children}</div>
     </Card>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* M10: per-panel reset — restores ONE panel's fields to their
+ * published values (for a never-published store the published
+ * settings already carry the registry defaults, so the same button
+ * restores the defaults). In-memory until Save Draft / Publish,
+ * like every other edit here; undoable with Undo. Disabled when the
+ * panel already matches published, so it is never a fake control. */
+/* ------------------------------------------------------------------ */
+
+function PanelResetButton({
+  s,
+  update,
+  fields,
+  label,
+}: {
+  s: StoreSettings;
+  update: (patch: Partial<StoreSettings>) => void;
+  fields: (keyof StoreSettings)[];
+  label: string;
+}) {
+  const d = useDashboard();
+  const pub = d.customize.publishedSettings;
+  const isSame =
+    JSON.stringify(fields.map((f) => s[f])) ===
+    JSON.stringify(fields.map((f) => pub[f]));
+  function reset() {
+    const patch = {} as Partial<StoreSettings>;
+    for (const f of fields) {
+      const v = pub[f];
+      (patch as Record<string, unknown>)[f] =
+        v !== null && typeof v === "object" ? JSON.parse(JSON.stringify(v)) : v;
+    }
+    update(patch);
+  }
+  return (
+    <button
+      type="button"
+      onClick={reset}
+      disabled={isSame}
+      title={`Reset ${label} to the published values`}
+      aria-label={`Reset ${label} to the published values`}
+      className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+    >
+      <RotateCcw size={13} /> Reset {label}
+    </button>
   );
 }
 
@@ -143,6 +201,32 @@ function ComingSoonCard({
 /* ------------------------------------------------------------------ */
 
 export function HeaderPanel({ s, update }: Phase2PanelProps) {
+  const navMenu = s.navMenu ?? [];
+
+  function updateNavItem(idx: number, patch: Partial<NavMenuItem>) {
+    update({
+      navMenu: navMenu.map((item, ni) => (ni === idx ? { ...item, ...patch } : item)),
+    });
+  }
+
+  function moveNavItem(idx: number, dir: -1 | 1) {
+    const to = idx + dir;
+    if (to < 0 || to >= navMenu.length) return;
+    const next = [...navMenu];
+    const [moved] = next.splice(idx, 1);
+    next.splice(to, 0, moved);
+    update({ navMenu: next });
+  }
+
+  function removeNavItem(idx: number) {
+    update({ navMenu: navMenu.filter((_, ni) => ni !== idx) });
+  }
+
+  function addNavItem() {
+    if (navMenu.length >= 10) return;
+    update({ navMenu: [...navMenu, { label: "", href: "" }] });
+  }
+
   return (
     <div className="space-y-4">
       <SectionCard
@@ -170,25 +254,201 @@ export function HeaderPanel({ s, update }: Phase2PanelProps) {
         </div>
       </SectionCard>
 
-      <ComingSoonCard
-        title="Header layout & navigation"
-        intro="These header controls are planned for Phase 2 and are not available yet."
-        items={[
-          "Logo position",
-          "Header layout options",
-          "Navigation menu editor",
-          "Dropdown menus",
-          "Sticky header",
-          "Header background / typography controls",
-        ]}
-      />
+      {/* M6 (Store Builder V2): header & navigation, built for real.
+          Every control here is wired through the draft path to the
+          live storefront and the Live Preview. No cart icon anywhere
+          (D2: COD-only — there is no cart). */}
+      <SectionCard
+        title="Header Layout & Navigation"
+        desc="How your store header looks and what links it shows. Classic follows your template's header; Centered and Compact override it."
+        icon={<PanelTop size={17} />}
+      >
+        <div className="space-y-4">
+          <div>
+            <p className="text-[12px] font-bold text-gray-600">Header Layout</p>
+            <div className="mt-1.5 grid grid-cols-3 gap-2">
+              {(
+                [
+                  { id: "classic", label: "Classic" },
+                  { id: "centered", label: "Centered" },
+                  { id: "compact", label: "Compact" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => update({ headerLayout: opt.id })}
+                  className={`rounded-xl border-2 py-2.5 text-[13px] font-extrabold ${
+                    s.headerLayout === opt.id
+                      ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                      : "border-gray-200 text-gray-600"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+              Classic keeps your template&apos;s own header (logo left for
+              marketplace, centred for editorial / boutique / showcase,
+              compact for dense-catalog).
+            </p>
+          </div>
+
+          <div>
+            <p className="text-[12px] font-bold text-gray-600">Logo Position</p>
+            <div className="mt-1.5 grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: "left", label: "Left" },
+                  { id: "center", label: "Center" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => update({ logoPosition: opt.id })}
+                  className={`rounded-xl border-2 py-2.5 text-[13px] font-extrabold ${
+                    s.logoPosition === opt.id
+                      ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                      : "border-gray-200 text-gray-600"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[12px] font-bold text-gray-600">Navigation Menu</p>
+            <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
+              Leave the menu empty and your store shows an automatic menu:
+              Home, All Products, and your top categories. Add links below to
+              replace it with your own menu (max 10 links).
+            </p>
+            <div className="mt-2 space-y-2">
+              {navMenu.map((item, idx) => (
+                <div
+                  key={idx}
+                  className="flex items-start gap-2 rounded-xl bg-gray-50 p-2.5"
+                  style={{ border: "1px solid #EAEAEA" }}
+                >
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <input
+                      value={item.label}
+                      onChange={(e) => updateNavItem(idx, { label: e.target.value })}
+                      placeholder="Link text, e.g. New Arrivals"
+                      aria-label={`Menu link ${idx + 1} text`}
+                      className="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-[13px] font-bold outline-none focus:border-[#F85606]"
+                    />
+                    <input
+                      value={item.href}
+                      onChange={(e) => updateNavItem(idx, { href: e.target.value })}
+                      placeholder="Link, e.g. /my-store or https://…"
+                      aria-label={`Menu link ${idx + 1} address`}
+                      className="h-10 w-full rounded-xl border border-gray-200 bg-white px-3 text-[13px] outline-none focus:border-[#F85606]"
+                    />
+                    <p className="text-[11px] leading-relaxed text-gray-400">
+                      A link is shown only when it starts with http(s)://, / or
+                      # — anything else shows as plain text.
+                    </p>
+                  </div>
+                  <span className="flex shrink-0 flex-col gap-1">
+                    <button
+                      type="button"
+                      onClick={() => moveNavItem(idx, -1)}
+                      disabled={idx === 0}
+                      className="rounded-full bg-white p-1.5 text-gray-600 shadow-sm disabled:opacity-30"
+                      aria-label="Move menu link up"
+                    >
+                      <ArrowUp size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => moveNavItem(idx, 1)}
+                      disabled={idx === navMenu.length - 1}
+                      className="rounded-full bg-white p-1.5 text-gray-600 shadow-sm disabled:opacity-30"
+                      aria-label="Move menu link down"
+                    >
+                      <ArrowDown size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeNavItem(idx)}
+                      className="rounded-full bg-red-50 p-1.5 text-red-500"
+                      aria-label="Remove menu link"
+                    >
+                      <Trash2 size={13} />
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-2">
+              <BtnOutline
+                disabled={navMenu.length >= 10}
+                onClick={addNavItem}
+                className="!px-3 !py-1.5 !text-[12px]"
+              >
+                <Plus size={14} /> Add Menu Link
+              </BtnOutline>
+            </div>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
+              Dropdown sub-menus are not available yet — each menu link goes
+              to one page.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <ToggleRow
+              label="Show search box"
+              note="The product search box on your store"
+              checked={s.searchVisible}
+              onChange={(v) => update({ searchVisible: v })}
+            />
+            <ToggleRow
+              label="Sticky header"
+              note="Keep the header and menu visible at the top while customers scroll"
+              checked={s.stickyHeader}
+              onChange={(v) => update({ stickyHeader: v })}
+            />
+            <ToggleRow
+              label="My Account link"
+              note="Show a link to the customer Account Hub (/account) in the menu"
+              checked={s.accountLinkVisible}
+              onChange={(v) => update({ accountLinkVisible: v })}
+            />
+          </div>
+        </div>
+      </SectionCard>
 
       <Card className="p-4 sm:p-5">
         <p className="text-[13px] leading-relaxed text-gray-600">
-          Your store header today shows your logo, store name and slogan with your brand
-          colours.
+          Your store header shows your logo, store name and slogan with your
+          brand colours, plus the menu links above. There is no cart icon —
+          customers order directly from each product page with Cash on
+          Delivery.
         </p>
       </Card>
+
+      <div className="flex justify-end">
+        <PanelResetButton
+          s={s}
+          update={update}
+          fields={[
+            "announcementEnabled",
+            "announcementText",
+            "headerLayout",
+            "logoPosition",
+            "navMenu",
+            "searchVisible",
+            "stickyHeader",
+            "accountLinkVisible",
+          ]}
+          label="Header"
+        />
+      </div>
     </div>
   );
 }
@@ -331,10 +591,82 @@ export function CollectionPanel({ s, update }: Phase2PanelProps) {
               <option value="price-high">Price: High to Low</option>
             </select>
           </Field>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+            Applies to the main All Products grid only — each homepage
+            section can sort its own products in the Homepage Builder.
+          </p>
+        </div>
+        <div className="mt-3">
+          <p className="text-[12px] font-bold text-gray-600">Product Image Ratio</p>
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
+            {(
+              [
+                { value: undefined, label: "Template default" },
+                { value: "1:1", label: "Square 1:1" },
+                { value: "4:3", label: "Wide 4:3" },
+                { value: "16:9", label: "Video 16:9" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.label}
+                type="button"
+                onClick={() => update({ imageRatio: opt.value })}
+                className={`rounded-xl border-2 py-2.5 text-[13px] font-extrabold ${
+                  s.imageRatio === opt.value
+                    ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                    : "border-gray-200 text-gray-600"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+            Your choice wins over your template&apos;s card shape.
+            &ldquo;Template default&rdquo; follows the template — square
+            for the classic marketplace look, taller photos for boutique
+            and showcase templates.
+          </p>
+        </div>
+        <div className="mt-3">
+          <Field label="Products Per Page (All Products grid)">
+            <select
+              value={s.productsPerPage}
+              onChange={(e) => update({ productsPerPage: Number(e.target.value) })}
+              className={`${inputCls} bg-white`}
+            >
+              <option value={0}>Show all products (no pages)</option>
+              <option value={12}>12 per page</option>
+              <option value={24}>24 per page</option>
+              <option value={48}>48 per page</option>
+            </select>
+          </Field>
+          <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+            Paged grids show Previous / Next and page numbers. Changing
+            the category or search goes back to page 1. Homepage
+            sections keep their own product limits.
+          </p>
         </div>
         <p className="mt-3 text-[12px] leading-relaxed text-gray-500">
           These settings apply to your store&apos;s product grid and category pages.
         </p>
+        <div className="mt-3 flex justify-end">
+          <PanelResetButton
+            s={s}
+            update={update}
+            fields={[
+              "gridCols",
+              "showFreeDeliveryBadge",
+              "showDiscountBadge",
+              "showRating",
+              "showSold",
+              "sortOrder",
+              "imageRatio",
+              "productsPerPage",
+            ]}
+            label="Product Display"
+          />
+        </div>
       </SectionCard>
     </div>
   );
@@ -384,32 +716,13 @@ export function FooterPanel({ s, update }: Phase2PanelProps) {
         icon={<ShieldCheck size={17} />}
       >
         <div className="space-y-2.5">
-          <Field label="Facebook Page URL">
-            <input
-              value={s.facebookUrl}
-              onChange={(e) => update({ facebookUrl: e.target.value })}
-              placeholder="https://facebook.com/yourstore"
-              className={inputCls}
-            />
-          </Field>
-          <div className="grid grid-cols-2 gap-2.5">
-            <Field label="TikTok URL">
-              <input
-                value={s.tiktokUrl}
-                onChange={(e) => update({ tiktokUrl: e.target.value })}
-                placeholder="https://tiktok.com/@yourstore"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="YouTube URL">
-              <input
-                value={s.youtubeUrl}
-                onChange={(e) => update({ youtubeUrl: e.target.value })}
-                placeholder="https://youtube.com/@yourstore"
-                className={inputCls}
-              />
-            </Field>
-          </div>
+          {/* M5 (Store Builder V2): the social-link editors moved to
+              Brand Identity → Contact & Social, which edits these
+              same fields — they are NOT duplicated here. */}
+          <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-[12px] leading-relaxed text-gray-600" style={{ border: "1px solid #EAEAEA" }}>
+            Social links (Facebook, TikTok, YouTube) are edited in Brand Identity → Contact
+            &amp; Social.
+          </p>
           <ToggleRow
             label="Love Bazar In-App Chat"
             note="Customers message you inside Love Bazar — chats and orders stay here."
@@ -464,10 +777,26 @@ export function FooterPanel({ s, update }: Phase2PanelProps) {
             />
           </Field>
           <p className="text-[12px] leading-relaxed text-gray-500">
-            Your business address is managed on the My Store page.
+            Your business address is managed in Brand Identity → Contact &amp; Social.
           </p>
         </div>
       </SectionCard>
+
+      <div className="flex justify-end">
+        <PanelResetButton
+          s={s}
+          update={update}
+          fields={[
+            "inAppChatEnabled",
+            "showReturnPolicy",
+            "showDeliveryPolicy",
+            "showWarranty",
+            "showPaymentBadges",
+            "footerCopyright",
+          ]}
+          label="Footer"
+        />
+      </div>
     </div>
   );
 }
@@ -529,7 +858,8 @@ export function PopupPanel({ s: _s, update: _update }: Phase2PanelProps) {
 
 /* ------------------------------------------------------------------ */
 /* 8. SEO & Share (moved from old §7, plus favicon). Social links     */
-/*    live in Footer Builder — they are NOT duplicated here.           */
+/*    live in Brand Identity → Contact & Social (M5) — they are NOT   */
+/*    duplicated here.                                                 */
 /* ------------------------------------------------------------------ */
 
 export function SeoPanel({ s, update }: Phase2PanelProps) {
@@ -584,11 +914,13 @@ export function SeoPanel({ s, update }: Phase2PanelProps) {
                 onUploaded={(url) => update({ shareImage: url })}
               />
               <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
-                Or upload an image from your phone — JPG, PNG or WebP, under 5 MB.
+                Recommended: 1200 × 630 px — the size Facebook uses for link previews. Or
+                upload an image from your phone — JPG, PNG or WebP, under 5 MB. Sizes are
+                recommendations only; uploads are checked for file type and size, not dimensions.
               </span>
             </span>
           </Field>
-          <Field label="Favicon" hint="Shown in the browser tab.">
+          <Field label="Favicon" hint="Shown in the browser tab. Recommended: square, 512 × 512 px PNG.">
             <span className="mt-1 flex items-center gap-2">
               {s.faviconUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -613,13 +945,22 @@ export function SeoPanel({ s, update }: Phase2PanelProps) {
                 onUploaded={(url) => update({ faviconUrl: url })}
               />
               <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
-                Or upload an image from your phone — JPG, PNG or WebP, under 5 MB.
+                Or upload an image from your phone — JPG, PNG or WebP, under 5 MB. Sizes are
+                recommendations only; uploads are checked for file type and size, not dimensions.
               </span>
             </span>
           </Field>
           <p className="text-[12px] leading-relaxed text-gray-500">
-            Social media links are managed in Footer Builder.
+            Social media links are managed in Brand Identity → Contact &amp; Social.
           </p>
+          <div className="mt-3 flex justify-end">
+            <PanelResetButton
+              s={s}
+              update={update}
+              fields={["seoTitle", "seoDescription", "shareImage", "faviconUrl"]}
+              label="SEO & Share"
+            />
+          </div>
         </div>
       </SectionCard>
     </div>
@@ -675,6 +1016,14 @@ export function DomainPanel({ s, update }: Phase2PanelProps) {
             className={inputCls}
           />
         </Field>
+        <div className="mt-3 flex justify-end">
+          <PanelResetButton
+            s={s}
+            update={update}
+            fields={["customDomain"]}
+            label="Custom Domain"
+          />
+        </div>
       </SectionCard>
 
       <SectionCard

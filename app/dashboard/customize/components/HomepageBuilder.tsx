@@ -17,12 +17,12 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDown,
   ArrowUp,
-  ChevronDown,
   Copy,
   GripVertical,
   ImagePlus,
   LayoutGrid,
   Plus,
+  RotateCcw,
   Trash2,
 } from "lucide-react";
 import { useDashboard } from "../../_lib/data";
@@ -32,6 +32,7 @@ import {
   SECTION_DEFINITIONS,
   type BannerSlide,
   type SectionDefinition,
+  type SectionSort,
   type StoreSectionConfig,
   type StoreSectionItem,
   type StoreSettings,
@@ -189,7 +190,7 @@ export function HomepageBuilder({
 }) {
   const d = useDashboard();
   const c = d.customize;
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dropIdx, setDropIdx] = useState<number | null>(null);
 
@@ -220,6 +221,21 @@ export function HomepageBuilder({
     () => s.sections.filter((sec) => sec.enabled || !isRegistryId(sec.id)),
     [s.sections]
   );
+
+  /* M6 (Store Builder V2): true 3-panel builder. The left panel
+   * lists the sections (click to edit); the centre panel edits the
+   * selected section. The LivePreview in the shell is the third
+   * panel. selectedId is null until the seller picks a row, in which
+   * case the first visible section is edited. */
+  const selectedSection =
+    visibleSections.find((sec) => sec.id === selectedId) ?? visibleSections[0] ?? null;
+  const selectedIdx = selectedSection
+    ? s.sections.findIndex((x) => x.id === selectedSection.id)
+    : -1;
+  const selectedDef = selectedSection ? definitionFor(selectedSection) : undefined;
+  const selectedVisibleIdx = selectedSection
+    ? visibleSections.findIndex((x) => x.id === selectedSection.id)
+    : -1;
 
   const availableDefs = SECTION_DEFINITIONS.filter((def) => {
     const row = s.sections.find((x) => x.id === def.id);
@@ -287,7 +303,7 @@ export function HomepageBuilder({
     const next = [...s.sections];
     next.splice(idx + 1, 0, clone);
     update({ sections: next });
-    setExpandedId(clone.id);
+    setSelectedId(clone.id);
   }
 
   function removeSection(idx: number) {
@@ -301,8 +317,53 @@ export function HomepageBuilder({
       // Duplicates are vendor-created rows: remove them entirely.
       update({ sections: s.sections.filter((_, si) => si !== idx) });
     }
-    if (expandedId === sec.id) setExpandedId(null);
+    if (selectedId === sec.id) setSelectedId(null);
   }
+
+  /** M10: the published value of ONE section — what a Reset restores
+   * to. Exact id first; a duplicate (suffixed id) falls back to its
+   * base section's published value; a never-published section falls
+   * back to the registry default. Position and id are never changed
+   * — only title, enabled flag and config. In-memory until Save
+   * Draft / Publish, like every other edit here (and undoable). */
+  function resetSourceFor(sec: StoreSectionItem): StoreSectionItem | null {
+    const pub = c.publishedSettings.sections;
+    const fromPublished =
+      pub.find((x) => x.id === sec.id) ?? pub.find((x) => x.id === baseIdOf(sec.id));
+    if (fromPublished) return fromPublished;
+    const def = definitionFor(sec);
+    if (!def) return null;
+    return {
+      id: sec.id,
+      label: def.label,
+      enabled: def.defaultEnabled,
+      title: def.defaultTitle,
+    };
+  }
+
+  function resetSection(idx: number) {
+    const sec = s.sections[idx];
+    const source = resetSourceFor(sec);
+    if (!source) return;
+    updateSection(idx, {
+      enabled: source.enabled,
+      title: source.title,
+      config: source.config
+        ? (JSON.parse(JSON.stringify(source.config)) as StoreSectionConfig)
+        : undefined,
+    });
+  }
+
+  /** Whether the selected section already matches its reset source
+   * (then the Reset button is disabled — there is nothing to reset). */
+  const selectedResetSource = selectedSection ? resetSourceFor(selectedSection) : null;
+  const selectedIsReset =
+    !selectedSection ||
+    !selectedResetSource ||
+    (selectedSection.enabled === selectedResetSource.enabled &&
+      selectedSection.title === selectedResetSource.title &&
+      JSON.stringify(selectedSection.config ?? null) ===
+        JSON.stringify(selectedResetSource.config ?? null));
 
   function addSection(def: SectionDefinition) {
     const idx = s.sections.findIndex((x) => x.id === def.id);
@@ -430,6 +491,12 @@ export function HomepageBuilder({
                       label="Upload banner image"
                       onUploaded={(url) => updateBanner(idx, { image: url })}
                     />
+                    <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
+                      Recommended: wide 1600 × 900 px (16:9). The banner is cropped to fit on
+                      some store layouts, so keep text away from the edges. Sizes are
+                      recommendations only; uploads are checked for file type and size, not
+                      dimensions.
+                    </span>
                   </span>
                 </div>
               </div>
@@ -481,8 +548,12 @@ export function HomepageBuilder({
         </p>
       </Card>
 
-      {/* ---------- Homepage sections ---------- */}
-      <Card className="p-4 sm:p-5">
+      {/* ---------- Homepage sections: true 3-panel builder ----------
+          Left = sections list (drag to reorder, click to edit);
+          centre = editor for the selected section. The LivePreview
+          in the shell is the third panel. On mobile (~390px) the list
+          stacks above the editor — no horizontal overflow. */}
+      <div>
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
           <span className="text-[#F85606]">
             <LayoutGrid size={17} />
@@ -491,150 +562,241 @@ export function HomepageBuilder({
         </p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
           Turn sections on/off, rename them, and move them up or down — your
-          store shows them in this order. Tap a section to change its settings.
+          store shows them in this order. Tap a section on the left to edit it.
         </p>
-        <div className="mt-3 space-y-2">
-          {visibleSections.map((sec, visibleIdx) => {
-            const idx = s.sections.findIndex((x) => x.id === sec.id);
-            const def = definitionFor(sec);
-            const kind = def?.kind ?? "custom";
-            const expanded = expandedId === sec.id;
-            const isDragOver = dropIdx === visibleIdx && dragIdx !== null && dragIdx !== visibleIdx;
-            return (
-              <div
-                key={sec.id}
-                draggable
-                onDragStart={() => setDragIdx(visibleIdx)}
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  if (dragIdx !== null && dragIdx !== visibleIdx) setDropIdx(visibleIdx);
-                }}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  if (dragIdx !== null) reorderVisible(dragIdx, visibleIdx);
-                  setDragIdx(null);
-                  setDropIdx(null);
-                }}
-                onDragEnd={() => {
-                  setDragIdx(null);
-                  setDropIdx(null);
-                }}
-                className={`rounded-xl bg-white ${sec.enabled ? "" : "opacity-70"} ${
-                  isDragOver ? "ring-2 ring-[#F85606]" : ""
-                } ${dragIdx === visibleIdx ? "opacity-50" : ""}`}
-                style={{ border: "1px solid #EAEAEA" }}
-              >
-                <div className="flex items-center gap-2 p-2.5">
-                  <span
-                    className="shrink-0 cursor-grab touch-none text-gray-400 active:cursor-grabbing"
-                    title="Drag to reorder"
-                    aria-label="Drag to reorder"
+        <div className="mt-3 grid grid-cols-1 items-start gap-3 lg:grid-cols-[240px_minmax(0,1fr)]">
+          {/* Left panel: sections list */}
+          <Card className="p-3">
+            <p className="px-1 pb-2 text-[12px] font-extrabold uppercase tracking-wide text-gray-400">
+              Sections ({visibleSections.filter((x) => x.enabled).length} on)
+            </p>
+            <div className="space-y-2">
+              {visibleSections.map((sec, visibleIdx) => {
+                const def = definitionFor(sec);
+                const kind = def?.kind ?? "custom";
+                const isSelected = selectedSection?.id === sec.id;
+                const isDragOver =
+                  dropIdx === visibleIdx && dragIdx !== null && dragIdx !== visibleIdx;
+                const idx = s.sections.findIndex((x) => x.id === sec.id);
+                return (
+                  <div
+                    key={sec.id}
+                    draggable
+                    onDragStart={() => setDragIdx(visibleIdx)}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragIdx !== null && dragIdx !== visibleIdx) setDropIdx(visibleIdx);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      if (dragIdx !== null) reorderVisible(dragIdx, visibleIdx);
+                      setDragIdx(null);
+                      setDropIdx(null);
+                    }}
+                    onDragEnd={() => {
+                      setDragIdx(null);
+                      setDropIdx(null);
+                    }}
+                    onClick={() => setSelectedId(sec.id)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedId(sec.id);
+                      }
+                    }}
+                    aria-pressed={isSelected}
+                    className={`cursor-pointer rounded-xl bg-white p-2.5 ${sec.enabled ? "" : "opacity-70"} ${
+                      isDragOver ? "ring-2 ring-[#F85606]" : ""
+                    } ${dragIdx === visibleIdx ? "opacity-50" : ""} ${
+                      isSelected ? "bg-orange-50/50 ring-2 ring-[#F85606]" : ""
+                    }`}
+                    style={{ border: "1px solid #EAEAEA" }}
                   >
-                    <GripVertical size={16} />
-                  </span>
-                  <span className="flex shrink-0 flex-col">
-                    <button
-                      type="button"
-                      onClick={() => reorderVisible(visibleIdx, visibleIdx - 1)}
-                      disabled={visibleIdx === 0}
-                      className="text-gray-500 disabled:opacity-30"
-                      aria-label="Move section up"
-                    >
-                      <ArrowUp size={13} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => reorderVisible(visibleIdx, visibleIdx + 1)}
-                      disabled={visibleIdx === visibleSections.length - 1}
-                      className="text-gray-500 disabled:opacity-30"
-                      aria-label="Move section down"
-                    >
-                      <ArrowDown size={13} />
-                    </button>
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-gray-500">
-                      {sec.label}
+                    <div className="flex items-center gap-2">
                       <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${KIND_BADGE_CLS[kind]}`}
+                        className="shrink-0 cursor-grab touch-none text-gray-400 active:cursor-grabbing"
+                        title="Drag to reorder"
+                        aria-label="Drag to reorder"
                       >
-                        {kindLabel(kind)}
+                        <GripVertical size={16} />
                       </span>
-                      {!isRegistryId(sec.id) && (
+                      <span className="flex shrink-0 flex-col">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderVisible(visibleIdx, visibleIdx - 1);
+                          }}
+                          disabled={visibleIdx === 0}
+                          className="text-gray-500 disabled:opacity-30"
+                          aria-label="Move section up"
+                        >
+                          <ArrowUp size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            reorderVisible(visibleIdx, visibleIdx + 1);
+                          }}
+                          disabled={visibleIdx === visibleSections.length - 1}
+                          className="text-gray-500 disabled:opacity-30"
+                          aria-label="Move section down"
+                        >
+                          <ArrowDown size={13} />
+                        </button>
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-gray-500">
+                          {sec.label}
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${KIND_BADGE_CLS[kind]}`}
+                          >
+                            {kindLabel(kind)}
+                          </span>
+                          {!isRegistryId(sec.id) && (
+                            <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-extrabold text-gray-500">
+                              Copy
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 truncate text-[13px] font-bold text-gray-900">
+                          {sec.title}
+                        </p>
+                      </div>
+                      <span onClick={(e) => e.stopPropagation()}>
+                        <Toggle
+                          checked={sec.enabled}
+                          onChange={(v) => updateSection(idx, { enabled: v })}
+                          label={`Toggle ${sec.label}`}
+                        />
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 px-1 text-[12px] leading-relaxed text-gray-500">
+              Remove on a built-in section only turns it off — it moves to
+              &ldquo;Available sections&rdquo; below and can be added back any time.
+              Remove on a copy deletes that copy for good.
+            </p>
+          </Card>
+
+          {/* Centre panel: editor for the selected section */}
+          <Card className="min-w-0 p-4 sm:p-5">
+            {selectedSection && selectedIdx >= 0 ? (
+              <>
+                <div className="flex flex-wrap items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="flex flex-wrap items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
+                      {selectedSection.label}
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${KIND_BADGE_CLS[selectedDef?.kind ?? "custom"]}`}
+                      >
+                        {kindLabel(selectedDef?.kind ?? "custom")}
+                      </span>
+                      {!isRegistryId(selectedSection.id) && (
                         <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-extrabold text-gray-500">
                           Copy
                         </span>
                       )}
                     </p>
-                    <input
-                      value={sec.title}
-                      disabled={!sec.enabled}
-                      onChange={(e) => updateSection(idx, { title: e.target.value })}
-                      className="mt-0.5 h-9 w-full rounded-lg border border-gray-200 px-2.5 text-[13px] font-bold outline-none focus:border-[#F85606] disabled:bg-gray-50"
-                      aria-label={`Title for ${sec.label}`}
-                    />
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-gray-500">
+                      {selectedDef?.description ?? "Edit this section's content below."}
+                    </p>
                   </div>
                   <Toggle
-                    checked={sec.enabled}
-                    onChange={(v) => updateSection(idx, { enabled: v })}
-                    label={`Toggle ${sec.label}`}
+                    checked={selectedSection.enabled}
+                    onChange={(v) => updateSection(selectedIdx, { enabled: v })}
+                    label={`Toggle ${selectedSection.label}`}
                   />
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
-                    onClick={() => duplicateSection(idx)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-gray-100 px-2 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200"
-                    aria-label={`Duplicate ${sec.label}`}
-                    title="Duplicate"
+                    onClick={() => reorderVisible(selectedVisibleIdx, selectedVisibleIdx - 1)}
+                    disabled={selectedVisibleIdx <= 0}
+                    className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200 disabled:opacity-40"
                   >
-                    <Copy size={13} />
-                    <span className="hidden sm:inline">Duplicate</span>
+                    <ArrowUp size={13} /> Move up
                   </button>
                   <button
                     type="button"
-                    onClick={() => removeSection(idx)}
-                    className="flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-100"
-                    aria-label={`Remove ${sec.label}`}
-                    title="Remove"
+                    onClick={() => reorderVisible(selectedVisibleIdx, selectedVisibleIdx + 1)}
+                    disabled={
+                      selectedVisibleIdx < 0 || selectedVisibleIdx >= visibleSections.length - 1
+                    }
+                    className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200 disabled:opacity-40"
                   >
-                    <Trash2 size={13} />
-                    <span className="hidden sm:inline">Remove</span>
+                    <ArrowDown size={13} /> Move down
                   </button>
                   <button
                     type="button"
-                    onClick={() => setExpandedId(expanded ? null : sec.id)}
-                    className="shrink-0 rounded-full p-1.5 text-gray-500 hover:bg-gray-100"
-                    aria-label={expanded ? `Collapse ${sec.label} settings` : `Expand ${sec.label} settings`}
-                    aria-expanded={expanded}
+                    onClick={() => duplicateSection(selectedIdx)}
+                    className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200"
                   >
-                    <ChevronDown
-                      size={16}
-                      className={`transition-transform ${expanded ? "rotate-180" : ""}`}
-                    />
+                    <Copy size={13} /> Duplicate
+                  </button>
+                  {/* M10: per-section reset — restores ONLY this
+                      section (title, on/off, settings) to its
+                      published value, or the registry default if it
+                      was never published. In-memory until Save Draft
+                      / Publish; undoable with Undo. */}
+                  <button
+                    type="button"
+                    onClick={() => resetSection(selectedIdx)}
+                    disabled={selectedIsReset}
+                    title={
+                      selectedResetSource
+                        ? "Reset this section to its published value (or the default, if never published)"
+                        : "Nothing to reset for this section"
+                    }
+                    className="flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1.5 text-[11px] font-bold text-gray-600 hover:bg-gray-200 disabled:opacity-40"
+                  >
+                    <RotateCcw size={13} /> Reset
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => removeSection(selectedIdx)}
+                    className="flex items-center gap-1 rounded-full bg-red-50 px-2.5 py-1.5 text-[11px] font-bold text-red-600 hover:bg-red-100"
+                  >
+                    <Trash2 size={13} /> Remove
                   </button>
                 </div>
-
-                {expanded && (
-                  <SectionSettings
-                    sec={sec}
-                    def={def}
-                    idx={idx}
-                    productCount={sectionProductCount(sec, def)}
-                    categoryCount={d.categories.length}
-                    categories={d.categories}
-                    hasProducts={counts.all > 0}
-                    onConfig={(patch) => updateSectionConfig(idx, patch)}
-                  />
-                )}
-              </div>
-            );
-          })}
+                <div className="mt-4">
+                  <Field label="Section Title">
+                    <input
+                      value={selectedSection.title}
+                      disabled={!selectedSection.enabled}
+                      onChange={(e) => updateSection(selectedIdx, { title: e.target.value })}
+                      className={`${inputCls} font-bold disabled:bg-gray-50`}
+                      aria-label={`Title for ${selectedSection.label}`}
+                    />
+                  </Field>
+                </div>
+                <SectionSettings
+                  sec={selectedSection}
+                  def={selectedDef}
+                  idx={selectedIdx}
+                  productCount={sectionProductCount(selectedSection, selectedDef)}
+                  categoryCount={d.categories.length}
+                  categories={d.categories}
+                  hasProducts={counts.all > 0}
+                  onConfig={(patch) => updateSectionConfig(selectedIdx, patch)}
+                />
+              </>
+            ) : (
+              <p className="rounded-xl border border-dashed border-gray-300 bg-gray-50 p-4 text-center text-[13px] leading-relaxed text-gray-500">
+                No sections on your homepage yet — add one from
+                &ldquo;Available sections&rdquo; below, then tap it in the list to edit it.
+              </p>
+            )}
+          </Card>
         </div>
-        <p className="mt-3 text-[12px] leading-relaxed text-gray-500">
-          Remove on a built-in section only turns it off — it moves to
-          &ldquo;Available sections&rdquo; below and can be added back any time.
-          Remove on a copy deletes that copy for good.
-        </p>
-      </Card>
+      </div>
 
       {/* ---------- Available sections ---------- */}
       <Card className="p-4 sm:p-5">
@@ -786,6 +948,29 @@ function SectionSettings({
               className={inputCls}
             />
           </Field>
+          {/* M7: per-section sort — applies ONLY inside this section.
+              The main All Products grid keeps using the Default Sort
+              Order from Product Display. */}
+          <div className="mt-3">
+            <Field label="Sort Order (this section only)">
+              <select
+                value={cfg.sort ?? "default"}
+                onChange={(e) => onConfig({ sort: e.target.value as SectionSort })}
+                className={`${inputCls} bg-white`}
+              >
+                <option value="default">Section default</option>
+                <option value="newest">Newest first</option>
+                <option value="price-low">Price: Low to High</option>
+                <option value="price-high">Price: High to Low</option>
+              </select>
+            </Field>
+            <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
+              Sorts only the products in this section. &ldquo;Section
+              default&rdquo; keeps the section&apos;s natural order
+              (pinned first for Featured, newest first for Best Sellers
+              and New Arrivals, offer-only for Flash Deals).
+            </p>
+          </div>
           {!hasProducts ? (
             <p className="mt-1.5 text-[12px] leading-relaxed text-gray-500">
               You have no products yet — add products from the Products page and

@@ -59,6 +59,10 @@ type Vendor = {
   tiktok_pixel_id: string | null;
   whatsapp_number: string | null;
   is_active: boolean;
+  /** M8 (Store Builder V2): the vendor's own publish switch
+   * (migration 0014). The query below requires it to be true, so
+   * an unpublished store's product pages never render. */
+  is_published: boolean;
 };
 
 type ProductVariant = { size: string; color: string; stock: number };
@@ -427,10 +431,16 @@ export default function ProductLandingPage() {
         const { data: v, error: vErr } = await sb
           .from("public_stores")
           .select(
-            "id, store_name, store_slug, logo_url, phone, fb_pixel_id, tiktok_pixel_id, whatsapp_number, is_active"
+            "id, store_name, store_slug, logo_url, phone, fb_pixel_id, tiktok_pixel_id, whatsapp_number, is_active, is_published"
           )
           .eq("store_slug", storeSlug)
           .eq("is_active", true)
+          // M8 (Store Builder V2): the vendor's own publish switch.
+          // BOTH flags must be on for the public product page —
+          // is_active (admin suspend / vendor pause in My Store) and
+          // is_published (vendor publish control in Store
+          // Customize). Either one off shows "Store not available".
+          .eq("is_published", true)
           .single();
         if (vErr || !v) {
           if (!cancelled) {

@@ -32,6 +32,7 @@ import {
   ADMIN_BKASH_NUMBER,
   ADMIN_NAGAD_NUMBER,
   BD_MOBILE_RE,
+  BUSINESS_CATEGORIES,
   COURIERS,
   CREDIT_PRICE_BDT,
   FALLBACK_IMG,
@@ -40,6 +41,7 @@ import {
   SITE_URL,
   UNLOCK_COST_CREDITS,
   LP_DEFAULT_SECTIONS,
+  parseBusinessCategory,
   parseLpSections,
   parseStoreSettings,
   type ChatMsg,
@@ -147,6 +149,19 @@ export type LpStats = {
 /* Context value                                                       */
 /* ------------------------------------------------------------------ */
 
+/** M5 (Store Builder V2): the vendor-row columns writable through
+ * the shared updateVendorRow() provider function. Only the profile
+ * columns — credit_balance is never writable here (RLS revokes it),
+ * and design fields live in theme_settings, never in this patch. */
+export type VendorRowPatch = {
+  store_name?: string;
+  phone?: string;
+  email?: string | null;
+  logo_url?: string | null;
+  store_slug?: string;
+  business_address?: string | null;
+};
+
 export type DashboardContextValue = {
   vendor: Vendor | null;
   credits: number;
@@ -156,6 +171,15 @@ export type DashboardContextValue = {
   setupNeeded: boolean;
   storeUrl: string;
   refresh: (opts?: { silent?: boolean }) => Promise<void>;
+  /** M5 (Store Builder V2): the ONE shared vendor-row write used by
+   * My Store and by Brand Identity's Contact & Social card. Same
+   * table, same columns, same client — the vendor row stays the
+   * single source of truth for phone / email / address instead of
+   * each page writing it inline. Returns ok:false with the DB code
+   * (e.g. 23505 for a taken store link) instead of throwing. */
+  updateVendorRow: (
+    patch: VendorRowPatch
+  ) => Promise<{ ok: boolean; code?: string; message?: string }>;
   products: ProductRow[];
   orders: OrderRow[];
   realOrders: OrderRow[];
@@ -305,6 +329,20 @@ export type DashboardContextValue = {
     publishedAt: string | null;
     /** True when the in-memory design differs from what is saved. */
     dirty: boolean;
+    /** True when a draft row exists in the DB (theme_settings_draft),
+     * even one loaded from a previous session — the LivePreview
+     * badge and the status lines use this so a draft is never
+     * mislabelled "Published design" after a refresh (M10). */
+    hasDbDraft: boolean;
+    /** M10: undo / redo over the in-memory DRAFT only. Undo swaps
+     * the working design to the previous snapshot; redo re-applies
+     * the undone one. Neither touches products, orders or the
+     * published design — the vendor still saves/publishes
+     * explicitly. canUndo/canRedo drive the publish-bar buttons. */
+    undo: () => void;
+    redo: () => void;
+    canUndo: boolean;
+    canRedo: boolean;
     /** Saved design snapshots (store_theme_versions, migration 0012). */
     versions: StoreThemeVersion[];
     versionsBusy: boolean;
@@ -327,6 +365,42 @@ export type DashboardContextValue = {
     busy: boolean;
     msg: string | null;
     previewProducts: ProductRow[];
+    /** M3 (Store Builder V2): the vendor's ONE primary business
+     * category (vendors.business_category, migration 0014). Null =
+     * not chosen yet, or the column does not exist yet (migration
+     * not run) — the UI treats both as "not chosen". */
+    businessCategory: string | null;
+    /** True while a category save is in flight. */
+    businessCategoryBusy: boolean;
+    /** Last category-save error (null = no error). */
+    businessCategoryMsg: string | null;
+    /** Save a new business category to the vendor row (own-row
+     * update). Returns true on success. Changing it never touches
+     * products or orders — the category lives on the vendor row
+     * only. */
+    setBusinessCategory: (category: string) => Promise<boolean>;
+    /** M8 (Store Builder V2): the vendor's own publish switch
+     * (vendors.is_published, migration 0014). True = the public
+     * storefront is visible (as long as the store is also Active);
+     * false = the store and all its products are hidden from the
+     * public. True when the column does not exist yet (migration
+     * not run) — same as the column default. */
+    isPublished: boolean;
+    /** True while a publish/unpublish save is in flight. */
+    isPublishedBusy: boolean;
+    /** Last publish-save error (null = no error). */
+    isPublishedMsg: string | null;
+    /** Publish or unpublish the store (own-row update). Returns true
+     * on success. Never touches design, products, orders or the
+     * store link. */
+    setPublished: (published: boolean) => Promise<boolean>;
+    /** M3: the RAW themeId from the saved design JSON, before
+     * parseStoreSettings whitelists it against the static
+     * KNOWN_TEMPLATE_IDS. The gallery reconciles it against the
+     * loaded template rows (resolveAppliedThemeId) so a template
+     * that exists in the DB but not in the static set is still
+     * recognised as applied. Null when no themeId was saved. */
+    savedThemeId: string | null;
   };
   chat: {
     order: OrderRow | null;
@@ -757,6 +831,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   const [storeSettings, setStoreSettings] = useState<StoreSettings>(() =>
     parseStoreSettings(null)
   );
+  /** M10: mirror of storeSettings for the undo/redo history — the
+   * history helpers run from stable callbacks that must capture the
+   * settings BEFORE the change being recorded, i.e. the value at
+   * call time, not a stale closure. */
+  const storeSettingsRef = useRef(storeSettings);
+  storeSettingsRef.current = storeSettings;
   const [storeSaveBusy, setStoreSaveBusy] = useState(false);
   const [storeSaveMsg, setStoreSaveMsg] = useState<string | null>(null);
   /* Advanced Store Builder (Phase 1): draft vs published design.
@@ -779,6 +859,134 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   /** True when a draft row exists in the DB (from the last load, or
    * from a saveDraft this session). Used by discardDraft. */
   const [hasDbDraft, setHasDbDraft] = useState(false);
+  /* M10 (Store Builder V2) — undo/redo history (in-memory, per
+   * session only, nothing persisted). past/future hold full
+   * StoreSettings snapshots. A change burst (e.g. typing in a
+   * title) is coalesced: the snapshot taken is the settings BEFORE
+   * the burst, committed 750ms after the last change in the burst,
+   * so one Undo undoes the whole burst instead of one keystroke.
+   * Stacks are capped at 50 entries (oldest dropped). Undo/redo
+   * only swap the in-memory draft — products, orders and the
+   * published design are never touched; the vendor still
+   * saves/publishes explicitly (auto-save may persist the undone
+   * draft, like any other draft edit). History is cleared on
+   * publish / discard / clean reload from the DB, because those
+   * set a new baseline. */
+  const HISTORY_DEBOUNCE_MS = 750;
+  const HISTORY_MAX_ENTRIES = 50;
+  const historyPastRef = useRef<StoreSettings[]>([]);
+  const historyFutureRef = useRef<StoreSettings[]>([]);
+  const historyPendingRef = useRef<StoreSettings | null>(null);
+  const historyTimerRef = useRef<number | null>(null);
+  /** Re-render trigger for the Undo/Redo buttons (their disabled
+   * state reads the refs above). */
+  const [historyTick, setHistoryTick] = useState(0);
+  const bumpHistoryTick = useCallback(() => setHistoryTick((t) => t + 1), []);
+  /** Push one snapshot onto the undo stack and clear the redo stack
+   * (standard behaviour: a new change makes redo unavailable). */
+  const pushHistorySnapshot = useCallback(
+    (snap: StoreSettings) => {
+      historyPastRef.current = [
+        ...historyPastRef.current.slice(-(HISTORY_MAX_ENTRIES - 1)),
+        snap,
+      ];
+      historyFutureRef.current = [];
+      bumpHistoryTick();
+    },
+    [bumpHistoryTick]
+  );
+  /** Commit a pending burst snapshot now (used by undo/redo so the
+   * burst in progress is undoable before the debounce fires). */
+  const flushHistoryPush = useCallback(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    const pending = historyPendingRef.current;
+    historyPendingRef.current = null;
+    if (pending) pushHistorySnapshot(pending);
+  }, [pushHistorySnapshot]);
+  /** Record the settings BEFORE a design change. The first call in
+   * a burst snapshots the pre-burst settings; later calls in the
+   * same burst only restart the 750ms timer. The snapshot is
+   * committed when the timer fires (or when undo/redo flushes it). */
+  const scheduleHistoryPush = useCallback(() => {
+    if (historyPendingRef.current === null) {
+      historyPendingRef.current = JSON.parse(
+        JSON.stringify(storeSettingsRef.current)
+      ) as StoreSettings;
+    }
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+    }
+    historyTimerRef.current = window.setTimeout(() => {
+      historyTimerRef.current = null;
+      const pending = historyPendingRef.current;
+      historyPendingRef.current = null;
+      if (pending) pushHistorySnapshot(pending);
+    }, HISTORY_DEBOUNCE_MS);
+  }, [pushHistorySnapshot]);
+  /** Drop both stacks (new baseline: publish, discard, clean reload). */
+  const clearHistory = useCallback(() => {
+    if (historyTimerRef.current !== null) {
+      window.clearTimeout(historyTimerRef.current);
+      historyTimerRef.current = null;
+    }
+    historyPendingRef.current = null;
+    historyPastRef.current = [];
+    historyFutureRef.current = [];
+    bumpHistoryTick();
+  }, [bumpHistoryTick]);
+  /** Undo one discrete change (or one coalesced burst): the current
+   * draft is pushed onto the redo stack, the last snapshot becomes
+   * the draft. In-memory only — nothing is written to the DB here. */
+  const undoStore = useCallback(() => {
+    flushHistoryPush();
+    const past = historyPastRef.current;
+    if (past.length === 0) return;
+    const prev = past[past.length - 1];
+    historyPastRef.current = past.slice(0, -1);
+    historyFutureRef.current = [
+      ...historyFutureRef.current.slice(-(HISTORY_MAX_ENTRIES - 1)),
+      JSON.parse(JSON.stringify(storeSettingsRef.current)) as StoreSettings,
+    ];
+    setStoreSettings(prev);
+    setStoreSaveMsg(null);
+    setDirty(true);
+    bumpHistoryTick();
+  }, [bumpHistoryTick, flushHistoryPush, setDirty]);
+  /** Redo the last undone change (only while no new change has been
+   * made since the undo — any new change clears the redo stack). */
+  const redoStore = useCallback(() => {
+    flushHistoryPush();
+    const future = historyFutureRef.current;
+    if (future.length === 0) return;
+    const next = future[future.length - 1];
+    historyFutureRef.current = future.slice(0, -1);
+    historyPastRef.current = [
+      ...historyPastRef.current.slice(-(HISTORY_MAX_ENTRIES - 1)),
+      JSON.parse(JSON.stringify(storeSettingsRef.current)) as StoreSettings,
+    ];
+    setStoreSettings(next);
+    setStoreSaveMsg(null);
+    setDirty(true);
+    bumpHistoryTick();
+  }, [bumpHistoryTick, flushHistoryPush, setDirty]);
+  /* M3 (Store Builder V2): the vendor's primary business category
+   * (vendors.business_category, migration 0014) and the RAW saved
+   * themeId (see loadAll — the gallery reconciles it against the
+   * loaded template rows). */
+  const [businessCategory, setBusinessCategoryState] = useState<string | null>(null);
+  const [businessCategoryBusy, setBusinessCategoryBusy] = useState(false);
+  const [businessCategoryMsg, setBusinessCategoryMsg] = useState<string | null>(null);
+  /* M8 (Store Builder V2): the vendor's own publish switch
+   * (vendors.is_published, migration 0014). Defaults to true —
+   * same as the column default, so a store is public until its
+   * owner unpublishes it. */
+  const [isPublished, setIsPublishedState] = useState(true);
+  const [isPublishedBusy, setIsPublishedBusy] = useState(false);
+  const [isPublishedMsg, setIsPublishedMsg] = useState<string | null>(null);
+  const [savedThemeId, setSavedThemeId] = useState<string | null>(null);
   const [themeVersions, setThemeVersions] = useState<StoreThemeVersion[]>([]);
   const [versionsBusy, setVersionsBusy] = useState(false);
   const [versionsMsg, setVersionsMsg] = useState<string | null>(null);
@@ -877,6 +1085,36 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ? (rowAny.theme_settings_updated_at as string)
           : null
       );
+      // M3 (Store Builder V2): the vendor's primary business
+      // category (migration 0014). Read tolerantly — the column is
+      // absent until 0014 runs, and PostgREST simply omits it from
+      // the row; null then means "not chosen", never a crash, and
+      // the builder keeps working (gallery defaults to All).
+      setBusinessCategoryState(parseBusinessCategory(rowAny.business_category));
+      // M8 (Store Builder V2): the vendor's publish switch
+      // (migration 0014). Read tolerantly — the column is absent
+      // until 0014 runs, and then the column default is true, so a
+      // missing value means "published", never a crash. The
+      // dashboard always reads the vendor row directly, so
+      // unpublishing never locks the vendor out of their own
+      // dashboard.
+      setIsPublishedState(
+        typeof rowAny.is_published === "boolean" ? rowAny.is_published : true
+      );
+      // M3: keep the RAW saved themeId. parseStoreSettings
+      // whitelists themeId against the static KNOWN_TEMPLATE_IDS,
+      // so a template that exists in the DB but not in the static
+      // set parses back as "custom". The gallery reconciles this
+      // raw id against the loaded template rows
+      // (resolveAppliedThemeId). Read it from the same source the
+      // editor works on: the draft when one exists, else the
+      // published design.
+      const editorRaw = hasDraft ? draftRaw : vendorRow.theme_settings;
+      const rawThemeId =
+        editorRaw && typeof editorRaw === "object"
+          ? (editorRaw as Record<string, unknown>).themeId
+          : undefined;
+      setSavedThemeId(typeof rawThemeId === "string" ? rawThemeId : null);
       // REFRESH GUARD: layout.tsx re-runs loadAll on window focus and
       // every 60s — it must NEVER clobber unsaved local edits. When
       // dirty, skip the editor reload (products/orders/etc. below still
@@ -887,6 +1125,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         setStoreSettings(parseStoreSettings(hasDraft ? draftRaw : vendorRow.theme_settings));
         setDraftSavedAt(null);
         setCustomizeDirty(false);
+        // M10: a clean reload from the DB sets a new baseline —
+        // undo history from the previous load no longer applies.
+        clearHistory();
       }
 
       const [prodRes, ordRes, lpRes] = await Promise.all([
@@ -3282,19 +3523,156 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [sPixel, sCapi, sTiktok, vendor]
   );
 
+  /** M3 (Store Builder V2): save the vendor's ONE primary business
+   * category. Own-row update through the dashboard's existing
+   * vendor-row save path (same as My Store / pixel settings — direct
+   * `vendors` update with the anon-key client, no new API). The
+   * category lives on the vendor row only: products and orders are
+   * never read or written here, so changing it later cannot touch
+   * them. Returns true on success. When migration 0014 has not been
+   * run yet the column does not exist and the update fails with a
+   * missing-column error — the old value is kept and the message
+   * says so honestly instead of faking a success. */
+  const setBusinessCategory = useCallback(
+    async (category: string): Promise<boolean> => {
+      if (!vendor) return false;
+      if (!BUSINESS_CATEGORIES.includes(category)) return false;
+      setBusinessCategoryBusy(true);
+      setBusinessCategoryMsg(null);
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("vendors")
+          .update({ business_category: category })
+          .eq("id", vendor.id);
+        if (error) throw error;
+        setBusinessCategoryState(category);
+        setVendor((v) => (v ? { ...v, business_category: category } : v));
+        showToast("Business category saved.");
+        return true;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        const message = err instanceof Error ? err.message : "";
+        const missingColumn =
+          code === "PGRST204" ||
+          code === "42703" ||
+          message.includes("business_category");
+        setBusinessCategoryMsg(
+          missingColumn
+            ? "Could not save the business category — the Store Builder V2 database update (migration 0014) has not been run yet, so the category cannot be stored. Nothing was changed."
+            : `Could not save the business category: ${message || "database error"}`
+        );
+        return false;
+      } finally {
+        setBusinessCategoryBusy(false);
+      }
+    },
+    [showToast, vendor]
+  );
+
+  /** M8 (Store Builder V2): publish / unpublish the store. Own-row
+   * update through the SAME direct `vendors` update path M3 used
+   * for business_category (anon-key client, own-row RLS, no new
+   * API). Only the flag changes: the design, products, orders and
+   * store link are never read or written here, so unpublishing
+   * deletes nothing and publishing again restores the store
+   * exactly as it was. Returns true on success. When migration
+   * 0014 has not been run yet the column does not exist and the
+   * update fails with a missing-column error — the old value is
+   * kept and the message says so honestly instead of faking a
+   * success. */
+  const setPublished = useCallback(
+    async (published: boolean): Promise<boolean> => {
+      if (!vendor) return false;
+      setIsPublishedBusy(true);
+      setIsPublishedMsg(null);
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("vendors")
+          .update({ is_published: published })
+          .eq("id", vendor.id);
+        if (error) throw error;
+        setIsPublishedState(published);
+        setVendor((v) => (v ? { ...v, is_published: published } : v));
+        showToast(
+          published
+            ? "Store published — customers can see your store again."
+            : "Store unpublished — customers can no longer see your store."
+        );
+        return true;
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code;
+        const message = err instanceof Error ? err.message : "";
+        const missingColumn =
+          code === "PGRST204" ||
+          code === "42703" ||
+          message.includes("is_published");
+        setIsPublishedMsg(
+          missingColumn
+            ? "Could not change the publish status — the Store Builder V2 database update (migration 0014) has not been run yet, so the publish switch cannot be stored. Nothing was changed."
+            : `Could not change the publish status: ${message || "database error"}`
+        );
+        return false;
+      } finally {
+        setIsPublishedBusy(false);
+      }
+    },
+    [showToast, vendor]
+  );
+
+  /** M5 (Store Builder V2): the ONE shared vendor-row write, used by
+   * My Store's save and by Brand Identity's Contact & Social card.
+   * Same direct `vendors` update with the anon-key client My Store
+   * always used (no new API, no design write — theme_settings is
+   * never touched here). The local vendor state is updated on
+   * success, so both pages read the new values without a reload.
+   * Returns ok:false with the DB code/message instead of throwing,
+   * so the caller can map 23505 to "store link already taken" the
+   * way My Store does. Phone/email format validation stays in My
+   * Store — this function saves what it is given. */
+  const updateVendorRow = useCallback(
+    async (
+      patch: VendorRowPatch
+    ): Promise<{ ok: boolean; code?: string; message?: string }> => {
+      if (!vendor) return { ok: false, message: "Store not loaded yet." };
+      try {
+        const supabase = getDashboardSupabase();
+        const { error } = await supabase
+          .from("vendors")
+          .update(patch)
+          .eq("id", vendor.id);
+        if (error) throw error;
+        setVendor((v) => (v ? { ...v, ...patch } : v));
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          code: (err as { code?: string } | null)?.code,
+          message: err instanceof Error ? err.message : "database error",
+        };
+      }
+    },
+    [vendor]
+  );
+
   const updateStore = useCallback(
     (patch: Partial<StoreSettings>) => {
+      // M10: record the pre-change settings for undo (coalesced —
+      // a typing burst becomes one undoable step).
+      scheduleHistoryPush();
       setStoreSettings((s) => ({ ...s, ...patch }));
       setStoreSaveMsg(null);
       setDirty(true);
     },
-    [setDirty]
+    [scheduleHistoryPush, setDirty]
   );
 
   const moveBanner = useCallback(
     (i: number, dir: -1 | 1) => {
       const j = i + dir;
       if (j < 0 || j >= storeSettings.banners.length) return;
+      scheduleHistoryPush();
       setStoreSettings((s) => {
         const banners = [...s.banners];
         [banners[i], banners[j]] = [banners[j], banners[i]];
@@ -3303,13 +3681,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setStoreSaveMsg(null);
       setDirty(true);
     },
-    [setDirty, storeSettings.banners]
+    [scheduleHistoryPush, setDirty, storeSettings.banners]
   );
 
   const moveSection = useCallback(
     (i: number, dir: -1 | 1) => {
       const j = i + dir;
       if (j < 0 || j >= storeSettings.sections.length) return;
+      scheduleHistoryPush();
       setStoreSettings((s) => {
         const sections = [...s.sections];
         [sections[i], sections[j]] = [sections[j], sections[i]];
@@ -3318,7 +3697,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setStoreSaveMsg(null);
       setDirty(true);
     },
-    [setDirty, storeSettings.sections]
+    [scheduleHistoryPush, setDirty, storeSettings.sections]
   );
 
   /** Save the current design as a DRAFT only — the live store keeps
@@ -3411,6 +3790,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setDraftSavedAt(null);
       setHasDbDraft(false);
       setDirty(false);
+      // M10: publish sets a new baseline — the old undo history
+      // no longer applies to the new published design.
+      clearHistory();
       setStoreSaveMsg("Store design published — your live store now uses this design.");
       showToast("Store design published!");
     } catch (err) {
@@ -3420,7 +3802,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setStoreSaveBusy(false);
     }
-  }, [setDirty, showToast, storeSettings, vendor]);
+  }, [clearHistory, setDirty, showToast, storeSettings, vendor]);
 
   /** Alias of publish — the old customize page calls save(). */
   const saveStoreSettings = publishStore;
@@ -3451,8 +3833,11 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setStoreSettings(publishedSettings);
     setDraftSavedAt(null);
     setDirty(false);
+    // M10: discard sets a new baseline (the published design) —
+    // the discarded draft's undo history no longer applies.
+    clearHistory();
     setStoreSaveMsg("Draft discarded — showing the last published design.");
-  }, [draftSavedAt, hasDbDraft, publishedSettings, setDirty, vendor]);
+  }, [clearHistory, draftSavedAt, hasDbDraft, publishedSettings, setDirty, vendor]);
 
   /** Load the vendor's saved design versions (newest first, max 20).
    * Silent on error (e.g. migration 0012 not run yet): versions are a
@@ -3480,14 +3865,18 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   }, [vendor]);
 
   /** Load a version into the editor as a DRAFT — never straight to
-   * live. The vendor must publish to make it live. */
+   * live. The vendor must publish to make it live. M10: the
+   * pre-restore draft is undoable, so a mistaken restore can be
+   * undone with one Undo. */
   const restoreVersion = useCallback(
     (v: StoreThemeVersion) => {
+      scheduleHistoryPush();
+      flushHistoryPush();
       setStoreSettings(parseStoreSettings(v.settings));
       setDirty(true);
       setStoreSaveMsg("Version restored to draft — publish to make it live.");
     },
-    [setDirty]
+    [flushHistoryPush, scheduleHistoryPush, setDirty]
   );
 
   const previewProducts = useMemo(() => {
@@ -3542,6 +3931,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     setupNeeded,
     storeUrl,
     refresh: loadAll,
+    updateVendorRow,
     products,
     orders,
     realOrders,
@@ -3664,6 +4054,14 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       draftSavedAt,
       publishedAt,
       dirty: customizeDirty,
+      hasDbDraft,
+      undo: undoStore,
+      redo: redoStore,
+      // historyTick is the re-render trigger for the stacks (the
+      // refs above only change when it bumps, so reading it here
+      // keeps these booleans fresh).
+      canUndo: historyTick >= 0 && historyPastRef.current.length > 0,
+      canRedo: historyTick >= 0 && historyFutureRef.current.length > 0,
       versions: themeVersions,
       versionsBusy,
       versionsMsg,
@@ -3679,6 +4077,15 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       busy: storeSaveBusy,
       msg: storeSaveMsg,
       previewProducts,
+      businessCategory,
+      businessCategoryBusy,
+      businessCategoryMsg,
+      setBusinessCategory,
+      isPublished,
+      isPublishedBusy,
+      isPublishedMsg,
+      setPublished,
+      savedThemeId,
     },
     chat: {
       order: chatOrder,

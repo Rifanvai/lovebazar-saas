@@ -107,6 +107,23 @@ export type Vendor = {
   tiktok_pixel_id: string | null;
   theme_settings: unknown;
   is_active: boolean;
+  /** vendors.business_address (migration 0007). Optional — older
+   * rows / older selects may omit it; null = not set yet. */
+  business_address?: string | null;
+  /** M3 (Store Builder V2): the vendor's ONE primary business
+   * category (migration 0014, nullable). Optional — the column does
+   * not exist until 0014 runs. Null = not chosen yet. Changing it
+   * never touches products or orders: it lives on the vendor row
+   * only. */
+  business_category?: string | null;
+  /** M8 (Store Builder V2): the vendor's own publish switch
+   * (migration 0014, boolean, default true). Optional — the column
+   * does not exist until 0014 runs; absent means published (the
+   * column default). False hides the store AND its products from
+   * the public; true shows them as long as is_active is also true.
+   * The vendor's own dashboard reads the vendors row directly, so
+   * unpublishing never locks the vendor out. */
+  is_published?: boolean | null;
 };
 
 export type ProductVariant = { size: string; color: string; stock: number };
@@ -281,6 +298,14 @@ export type StoreThemeVersion = {
   settings: unknown;
 };
 
+/** M7 (Store Builder V2) — per-section sort order. "default" keeps the
+ * section's natural order (pinned first for Featured, newest first for
+ * Best Sellers / New Arrivals / Trending, offer-only for Flash Deals).
+ * A per-section sort applies ONLY inside that section — the global
+ * Default Sort Order (StoreSettings.sortOrder) still governs the main
+ * "All Products" grid and never touches homepage sections. */
+export type SectionSort = "default" | "newest" | "price-low" | "price-high";
+
 /** Optional per-section configuration (Advanced Store Builder).
  * Values are coerced on parse — never trust raw JSON types. */
 export type StoreSectionConfig = {
@@ -294,6 +319,8 @@ export type StoreSectionConfig = {
   customHtml?: string;
   categoryId?: string;
   limit?: number;
+  /** M7: per-section sort (see SectionSort). Absent = "default". */
+  sort?: SectionSort;
 };
 
 export type StoreSectionItem = {
@@ -304,6 +331,26 @@ export type StoreSectionItem = {
   config?: StoreSectionConfig;
 };
 
+/** M6 (Store Builder V2) — one editable navigation-menu link.
+ * `href` is rendered as a real link only when it is a safe URL
+ * (absolute http(s)://, site-relative /… or anchor #…) — anything
+ * else renders as plain text, same safe-link rule as banner buttons. */
+export type NavMenuItem = {
+  label: string;
+  href: string;
+};
+
+/** M6: header layout the seller picks in Header & Navigation.
+ * "classic" = follow the template family's header (row for
+ * marketplace, centred for editorial/boutique/showcase, compact for
+ * dense-catalog); "centered"/"compact" override the family. */
+export type HeaderLayout = "classic" | "centered" | "compact";
+
+/** M6: logo position inside the header's brand row. "center" centres
+ * the logo + store name (a no-op on the already-centred header
+ * variant); "left" keeps the family's arrangement. */
+export type LogoPosition = "left" | "center";
+
 export type StoreSettings = {
   logoUrl: string;
   storeName: string;
@@ -311,6 +358,20 @@ export type StoreSettings = {
   about: string;
   announcementEnabled: boolean;
   announcementText: string;
+  /** M6 (Store Builder V2): header & navigation settings, additive.
+   * headerLayout "classic" follows the template family's header;
+   * logoPosition centres the brand row when "center"; navMenu empty
+   * = auto menu (Home, All Products, top categories); searchVisible
+   * hides the store search box when false; stickyHeader pins the
+   * header + nav to the top while scrolling; accountLinkVisible
+   * shows a link to the customer Account Hub (/account). No cart
+   * icon exists anywhere (D2: COD-only, there is no cart). */
+  headerLayout: HeaderLayout;
+  logoPosition: LogoPosition;
+  navMenu: NavMenuItem[];
+  searchVisible: boolean;
+  stickyHeader: boolean;
+  accountLinkVisible: boolean;
   themeId: string;
   primaryColor: string;
   accentColor: string;
@@ -320,6 +381,21 @@ export type StoreSettings = {
   /** Optional video file URL for the Store Video section (empty = no video). */
   storeVideoUrl: string;
   gridCols: number;
+  /** M7 (Store Builder V2): the vendor's explicit product image ratio.
+   * OPTIONAL and additive — absent means "no explicit choice", so the
+   * layout family's cardImageRatio applies (see resolveCardImageClass).
+   * It is deliberately NOT defaulted to "1:1" here: the default family
+   * (marketplace) is square, so a store that never chose a ratio keeps
+   * the current 1:1 behaviour, while a boutique/showcase store keeps
+   * its family's portrait cards until its owner picks a ratio. Once
+   * the vendor picks one in the Collection panel it is saved and wins
+   * over the family default. */
+  imageRatio?: "1:1" | "4:3" | "16:9";
+  /** M7 (Store Builder V2): products per page for the main "All
+   * Products" grid. 0 = show all (the current behaviour — no
+   * pagination). 12 / 24 / 48 paginate that grid only; homepage
+   * sections keep their own per-section limits. */
+  productsPerPage: number;
   showFreeDeliveryBadge: boolean;
   showDiscountBadge: boolean;
   showRating: boolean;
@@ -356,6 +432,11 @@ export type StoreSettings = {
   customDomain: string;
   /** Footer copyright line (empty = default "© <store> <year>"). */
   footerCopyright: string;
+  /** M4 (Store Builder V2): the store's layout override. Optional
+   * and additive — set when a template is applied (its family), or
+   * carried from a template's settings JSON. Absent = resolve the
+   * family from themeId; "custom"/unknown themeId = marketplace. */
+  layout?: StoreLayoutOverride;
 };
 
 /** One store-design theme preset. `primary`/`accent` are the colours
@@ -379,6 +460,14 @@ export type ThemePreset = {
   borderRadius: number;
   shadowStyle: "none" | "soft" | "strong";
   swatch: string[];
+  /** M4 (Store Builder V2): the layout family this template belongs
+   * to (see TEMPLATE_LAYOUT_FAMILY). Optional — a preset without it
+   * resolves through the slug map, and "custom" has no family. */
+  layoutFamily?: StoreLayoutFamilyId;
+  /** M4: per-template layout override carried in the template's
+   * settings JSON (`layout` object). Wins over the family defaults
+   * when present. Additive, never required. */
+  layout?: StoreLayoutOverride;
 };
 
 export const THEME_PRESETS: ThemePreset[] = [
@@ -407,6 +496,686 @@ export const THEME_CATEGORIES: string[] = [
   "General Ecommerce Store",
   "Premium Minimal Store",
 ];
+
+/* ------------------------------------------------------------------ */
+/* Store Builder V2 (M2) — DB-backed template registry.               */
+/*                                                                     */
+/* `store_templates` (migration 0014) is the source of truth for the   */
+/* template gallery. THEME_PRESETS above stays ONLY as seed/fallback   */
+/* data: the gallery falls back to it when the table query fails or    */
+/* returns empty (e.g. migration 0014 not run yet live).               */
+/* ------------------------------------------------------------------ */
+
+/** The prompt's 15 business categories (master prompt §03). A
+ * template's `category` column holds one of these; the gallery's
+ * filter chips are built from the loaded rows, in this order. */
+export const BUSINESS_CATEGORIES: string[] = [
+  "Fashion & Clothing",
+  "Electronics & Gadgets",
+  "Beauty & Cosmetics",
+  "Health & Personal Care",
+  "Grocery & Food",
+  "Home & Furniture",
+  "Shoes & Footwear",
+  "Jewelry & Accessories",
+  "Baby & Kids",
+  "Sports & Fitness",
+  "Books & Stationery",
+  "Automotive Accessories",
+  "Pet Supplies",
+  "Gifts & Lifestyle",
+  "Other Businesses",
+];
+
+/** Coerce a raw vendors.business_category value: one of the 15
+ * business categories, else null ("not chosen"). The column is
+ * nullable and absent until migration 0014 runs — null covers both
+ * cases, so the UI never has to know whether the migration ran. */
+export function parseBusinessCategory(value: unknown): string | null {
+  return typeof value === "string" && BUSINESS_CATEGORIES.includes(value)
+    ? value
+    : null;
+}
+
+/** Known template slugs: the 12 seeded presets plus "custom"
+ * (seller-tuned colours). parseStoreSettings whitelists themeId
+ * against this set — an unknown/stale id falls back to "custom" so
+ * it never renders as raw text. NOTE: a template added to the DB
+ * later (admin/migration) has a slug this static set does not know,
+ * so it would read back as "custom" until this list is extended —
+ * its saved colours/fonts are still kept exactly as saved. */
+export const KNOWN_TEMPLATE_IDS: ReadonlySet<string> = new Set([
+  ...THEME_PRESETS.map((t) => t.id),
+  "custom",
+]);
+
+/** Seed mapping from preset id to its business category — the same
+ * mapping migration 0014 uses when seeding `store_templates`, so the
+ * fallback gallery filters exactly like the DB gallery. */
+export const PRESET_BUSINESS_CATEGORY: Record<string, string> = {
+  daraz: "Other Businesses",
+  emerald: "Grocery & Food",
+  pink: "Beauty & Cosmetics",
+  dark: "Electronics & Gadgets",
+  fashion: "Fashion & Clothing",
+  electronics: "Electronics & Gadgets",
+  beauty: "Beauty & Cosmetics",
+  grocery: "Grocery & Food",
+  furniture: "Home & Furniture",
+  jewellery: "Jewelry & Accessories",
+  general: "Other Businesses",
+  minimal: "Other Businesses",
+};
+
+/** Fallback gallery data: the 12 seed presets, with `category` set
+ * to the business category (not the old picker label) and
+ * `layoutFamily` set from TEMPLATE_LAYOUT_FAMILY, so filtering and
+ * layout behave identically whether the rows came from the DB or the
+ * fallback. Returns a fresh array each call — never mutate it. */
+export function fallbackTemplates(): ThemePreset[] {
+  return THEME_PRESETS.map((t) => ({
+    ...t,
+    category: PRESET_BUSINESS_CATEGORY[t.id] ?? "Other Businesses",
+    layoutFamily: TEMPLATE_LAYOUT_FAMILY[t.id] ?? "marketplace",
+    swatch: [...t.swatch],
+  }));
+}
+
+/** Coerce one `store_templates` row into a ThemePreset. The row's
+ * `settings` JSONB carries the design fields (same shape as the
+ * seed JSON in migration 0014); every field is validated and falls
+ * back to the Daraz defaults, so a malformed row can never break
+ * the gallery. Returns null when the row has no usable slug. */
+export function parseStoreTemplateRow(row: unknown): ThemePreset | null {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const r = row as Record<string, unknown>;
+  const slug = typeof r.slug === "string" ? r.slug.trim() : "";
+  if (!slug) return null;
+  const s =
+    r.settings && typeof r.settings === "object" && !Array.isArray(r.settings)
+      ? (r.settings as Record<string, unknown>)
+      : {};
+  const str = (v: unknown, fb: string): string =>
+    typeof v === "string" && v.trim() !== "" ? v : fb;
+  const buttonStyle =
+    s.buttonStyle === "rounded" || s.buttonStyle === "pill" || s.buttonStyle === "square"
+      ? s.buttonStyle
+      : "rounded";
+  const shadowStyle =
+    s.shadowStyle === "none" || s.shadowStyle === "soft" || s.shadowStyle === "strong"
+      ? s.shadowStyle
+      : "soft";
+  const category =
+    typeof r.category === "string" && BUSINESS_CATEGORIES.includes(r.category)
+      ? r.category
+      : "Other Businesses";
+  const primary = str(s.primary, "#F85606");
+  const accent = str(s.accent, "#FF6A00");
+  const background = str(s.background, "#FFFFFF");
+  const swatchRaw = Array.isArray(s.swatch)
+    ? s.swatch.filter((v): v is string => typeof v === "string" && v !== "")
+    : [];
+  // M4: a template's settings JSON may carry a `layout` value — either
+  // a family id string ("boutique") or a layout override object
+  // ({ family: "boutique", cardImageRatio: "portrait-3-4" }). Both
+  // forms are additive and optional; a malformed value is ignored
+  // and the slug map decides the family instead.
+  const layoutParsed = parseLayoutOverride(s.layout);
+  const layoutFamilyRaw =
+    typeof s.layout === "string" && isStoreLayoutFamilyId(s.layout)
+      ? s.layout
+      : typeof s.layoutFamily === "string" && isStoreLayoutFamilyId(s.layoutFamily)
+        ? s.layoutFamily
+        : undefined;
+  const preset: ThemePreset = {
+    id: slug,
+    name: str(r.name, slug),
+    tagline: str(s.tagline, ""),
+    category,
+    primary,
+    accent,
+    secondary: str(s.secondary, "#111827"),
+    background,
+    text: str(s.text, "#111827"),
+    fontFamily: str(s.fontFamily, "default"),
+    headingFont: str(s.headingFont, "default"),
+    buttonStyle,
+    borderRadius: clampBorderRadius(s.borderRadius),
+    shadowStyle,
+    swatch: swatchRaw.length > 0 ? swatchRaw.slice(0, 3) : [primary, accent, background],
+  };
+  if (layoutFamilyRaw) preset.layoutFamily = layoutFamilyRaw;
+  if (layoutParsed) preset.layout = layoutParsed;
+  return preset;
+}
+
+/* ------------------------------------------------------------------ */
+/* Store Builder V2 (M4) — distinct template layouts.                */
+/*                                                                     */
+/* The 12 seed templates used to differ ONLY by colours/fonts. A      */
+/* layout family is the structural half of a template: header          */
+/* variant, hero variant, grid columns, card style and image ratio,    */
+/* section heading alignment, where the category chips live, and the   */
+/* family's recommended section order. Colours/fonts still come from   */
+/* the template's design fields (or the vendor's own saved colours);   */
+/* the family only decides STRUCTURE, so a dark template and a light   */
+/* template can share a family and still look different.               */
+/*                                                                     */
+/* Resolution order (same for the DB rows and the seed fallback, so    */
+/* the gallery and the storefront always agree):                       */
+/*   1. a `layout` override object wins (template settings JSON, or    */
+/*      the vendor's saved theme_settings.layout);                     */
+/*   2. else the template slug's family in TEMPLATE_LAYOUT_FAMILY;     */
+/*   3. else "marketplace" — the current default layout, exactly as   */
+/*      today. "custom" and any unknown id always land here, so no     */
+/*      existing store changes appearance unless its owner applies a   */
+/*      named template.                                                */
+/* ------------------------------------------------------------------ */
+
+/** The 5 layout families. Picked to fit the 12 seed templates:
+ * marketplace (general stores), editorial (minimal / home),
+ * boutique (fashion / beauty), dense-catalog (grocery / everyday),
+ * showcase (dark / luxe). */
+export type StoreLayoutFamilyId =
+  | "marketplace"
+  | "editorial"
+  | "boutique"
+  | "dense-catalog"
+  | "showcase";
+
+export type StoreLayoutHeader = "row" | "centered" | "compact";
+export type StoreLayoutHero = "overlay" | "below" | "card" | "strip" | "panel";
+export type StoreLayoutCardImageRatio =
+  | "square"
+  | "portrait-4-5"
+  | "portrait-3-4"
+  | "landscape-4-3";
+export type StoreLayoutCardStyle = "bordered" | "borderless" | "compact";
+
+/** One layout family: every structural decision a template makes.
+ * `heroRatio` is a literal Tailwind aspect class (kept literal so
+ * Tailwind v3 picks it up from this file). `sectionOrder` is the
+ * family's recommended section order — applied when a template is
+ * applied (reorders sections, never enables/disables them); the
+ * storefront itself always honours the vendor's saved section order.
+ * `gridColsMobile`/`gridColsDesktop` are the family's fixed column
+ * counts; only `marketplace` still honours the vendor's saved
+ * gridCols setting (2 or 3), because that is the current behaviour. */
+export type StoreLayoutDefinition = {
+  id: StoreLayoutFamilyId;
+  name: string;
+  description: string;
+  header: StoreLayoutHeader;
+  hero: StoreLayoutHero;
+  heroRatio: string;
+  gridColsMobile: 1 | 2 | 3;
+  gridColsDesktop: 2 | 3 | 4;
+  cardImageRatio: StoreLayoutCardImageRatio;
+  cardStyle: StoreLayoutCardStyle;
+  sectionHeadingAlign: "left" | "center";
+  categoriesPosition: "below-search" | "under-header";
+  sectionOrder: string[];
+};
+
+/** Optional per-template / per-store layout override. Every field is
+ * optional; only present, valid values are applied on top of the
+ * family's definition. Stored as `layout` inside a template's
+ * settings JSON or inside the vendor's theme_settings JSON. */
+export type StoreLayoutOverride = {
+  family?: StoreLayoutFamilyId;
+  header?: StoreLayoutHeader;
+  hero?: StoreLayoutHero;
+  gridColsMobile?: 1 | 2 | 3;
+  gridColsDesktop?: 2 | 3 | 4;
+  cardImageRatio?: StoreLayoutCardImageRatio;
+  cardStyle?: StoreLayoutCardStyle;
+  sectionHeadingAlign?: "left" | "center";
+  categoriesPosition?: "below-search" | "under-header";
+};
+
+export const STORE_LAYOUT_FAMILIES: Record<StoreLayoutFamilyId, StoreLayoutDefinition> = {
+  marketplace: {
+    id: "marketplace",
+    name: "Marketplace",
+    description:
+      "The classic marketplace look — logo left, big overlay hero, square product cards.",
+    header: "row",
+    hero: "overlay",
+    heroRatio: "aspect-[16/6]",
+    gridColsMobile: 2,
+    gridColsDesktop: 3,
+    cardImageRatio: "square",
+    cardStyle: "bordered",
+    sectionHeadingAlign: "left",
+    categoriesPosition: "below-search",
+    sectionOrder: [
+      "featured",
+      "deals",
+      "categories",
+      "best",
+      "new",
+      "trending",
+      "collections",
+      "promo-grid",
+      "image-banner",
+      "promo-banner",
+      "video",
+      "story",
+      "reviews",
+      "testimonials",
+      "image-text",
+      "newsletter",
+      "custom-html",
+    ],
+  },
+  editorial: {
+    id: "editorial",
+    name: "Minimal Editorial",
+    description:
+      "Quiet and spacious — centred header, hero text under the image, one wide product per row on mobile, borderless cards.",
+    header: "centered",
+    hero: "below",
+    heroRatio: "aspect-[16/9]",
+    gridColsMobile: 1,
+    gridColsDesktop: 2,
+    cardImageRatio: "portrait-4-5",
+    cardStyle: "borderless",
+    sectionHeadingAlign: "left",
+    categoriesPosition: "below-search",
+    sectionOrder: [
+      "story",
+      "featured",
+      "image-text",
+      "new",
+      "categories",
+      "best",
+      "image-banner",
+      "reviews",
+      "testimonials",
+      "trending",
+      "collections",
+      "deals",
+      "promo-grid",
+      "promo-banner",
+      "video",
+      "newsletter",
+      "custom-html",
+    ],
+  },
+  boutique: {
+    id: "boutique",
+    name: "Boutique",
+    description:
+      "Soft and stylish — centred header, rounded hero card with centred text, tall portrait product photos, centred headings.",
+    header: "centered",
+    hero: "card",
+    heroRatio: "aspect-[16/9]",
+    gridColsMobile: 2,
+    gridColsDesktop: 3,
+    cardImageRatio: "portrait-3-4",
+    cardStyle: "bordered",
+    sectionHeadingAlign: "center",
+    categoriesPosition: "below-search",
+    sectionOrder: [
+      "featured",
+      "categories",
+      "new",
+      "image-banner",
+      "best",
+      "collections",
+      "image-text",
+      "reviews",
+      "testimonials",
+      "trending",
+      "deals",
+      "promo-grid",
+      "promo-banner",
+      "video",
+      "story",
+      "newsletter",
+      "custom-html",
+    ],
+  },
+  "dense-catalog": {
+    id: "dense-catalog",
+    name: "Dense Catalog",
+    description:
+      "Built for many everyday products — compact header, category chips right under the header, short hero strip, three small cards per row on mobile.",
+    header: "compact",
+    hero: "strip",
+    heroRatio: "aspect-[16/4]",
+    gridColsMobile: 3,
+    gridColsDesktop: 4,
+    cardImageRatio: "landscape-4-3",
+    cardStyle: "compact",
+    sectionHeadingAlign: "left",
+    categoriesPosition: "under-header",
+    sectionOrder: [
+      "categories",
+      "deals",
+      "featured",
+      "best",
+      "new",
+      "trending",
+      "collections",
+      "promo-grid",
+      "image-banner",
+      "promo-banner",
+      "video",
+      "story",
+      "reviews",
+      "testimonials",
+      "image-text",
+      "newsletter",
+      "custom-html",
+    ],
+  },
+  showcase: {
+    id: "showcase",
+    name: "Showcase",
+    description:
+      "Premium and dramatic — centred header, tall hero with centred text, portrait product photos, centred headings.",
+    header: "centered",
+    hero: "panel",
+    heroRatio: "aspect-[16/8]",
+    gridColsMobile: 2,
+    gridColsDesktop: 3,
+    cardImageRatio: "portrait-4-5",
+    cardStyle: "bordered",
+    sectionHeadingAlign: "center",
+    categoriesPosition: "below-search",
+    sectionOrder: [
+      "featured",
+      "image-banner",
+      "story",
+      "best",
+      "new",
+      "image-text",
+      "collections",
+      "reviews",
+      "testimonials",
+      "trending",
+      "categories",
+      "deals",
+      "promo-grid",
+      "promo-banner",
+      "video",
+      "newsletter",
+      "custom-html",
+    ],
+  },
+};
+
+/** Which layout family each of the 12 seed template slugs belongs
+ * to. The same map drives the DB rows (same slugs) and the
+ * seed-preset fallback, so the gallery and the storefront agree.
+ * A slug added later (new template row) that is not in this map
+ * resolves through its own `layout` value, else marketplace. */
+export const TEMPLATE_LAYOUT_FAMILY: Record<string, StoreLayoutFamilyId> = {
+  daraz: "marketplace",
+  general: "marketplace",
+  electronics: "marketplace",
+  minimal: "editorial",
+  furniture: "editorial",
+  fashion: "boutique",
+  beauty: "boutique",
+  pink: "boutique",
+  emerald: "dense-catalog",
+  grocery: "dense-catalog",
+  dark: "showcase",
+  jewellery: "showcase",
+};
+
+export function isStoreLayoutFamilyId(value: unknown): value is StoreLayoutFamilyId {
+  return (
+    typeof value === "string" &&
+    (value === "marketplace" ||
+      value === "editorial" ||
+      value === "boutique" ||
+      value === "dense-catalog" ||
+      value === "showcase")
+  );
+}
+
+/** Coerce a raw `layout` value (template settings JSON or saved
+ * theme_settings) into a StoreLayoutOverride. Only known keys with
+ * valid values survive; anything else is dropped. Returns undefined
+ * when the raw value holds nothing usable. Never throws. */
+export function parseLayoutOverride(raw: unknown): StoreLayoutOverride | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: StoreLayoutOverride = {};
+  if (isStoreLayoutFamilyId(r.family)) out.family = r.family;
+  if (r.header === "row" || r.header === "centered" || r.header === "compact")
+    out.header = r.header;
+  if (
+    r.hero === "overlay" ||
+    r.hero === "below" ||
+    r.hero === "card" ||
+    r.hero === "strip" ||
+    r.hero === "panel"
+  )
+    out.hero = r.hero;
+  if (r.gridColsMobile === 1 || r.gridColsMobile === 2 || r.gridColsMobile === 3)
+    out.gridColsMobile = r.gridColsMobile;
+  if (
+    r.gridColsDesktop === 2 ||
+    r.gridColsDesktop === 3 ||
+    r.gridColsDesktop === 4
+  )
+    out.gridColsDesktop = r.gridColsDesktop;
+  if (
+    r.cardImageRatio === "square" ||
+    r.cardImageRatio === "portrait-4-5" ||
+    r.cardImageRatio === "portrait-3-4" ||
+    r.cardImageRatio === "landscape-4-3"
+  )
+    out.cardImageRatio = r.cardImageRatio;
+  if (
+    r.cardStyle === "bordered" ||
+    r.cardStyle === "borderless" ||
+    r.cardStyle === "compact"
+  )
+    out.cardStyle = r.cardStyle;
+  if (r.sectionHeadingAlign === "left" || r.sectionHeadingAlign === "center")
+    out.sectionHeadingAlign = r.sectionHeadingAlign;
+  if (r.categoriesPosition === "below-search" || r.categoriesPosition === "under-header")
+    out.categoriesPosition = r.categoriesPosition;
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Resolve the layout for a store: the vendor's saved `layout`
+ * override wins (its `family`, if set, picks the family); otherwise
+ * the themeId's family from TEMPLATE_LAYOUT_FAMILY; "custom" and any
+ * unknown id resolve to the marketplace family — the current default
+ * layout, exactly as today. Never throws. */
+export function resolveStoreLayout(
+  themeId: string,
+  override?: StoreLayoutOverride
+): StoreLayoutDefinition {
+  const family: StoreLayoutFamilyId =
+    (override?.family && isStoreLayoutFamilyId(override.family)
+      ? override.family
+      : TEMPLATE_LAYOUT_FAMILY[themeId]) ?? "marketplace";
+  const base = STORE_LAYOUT_FAMILIES[family] ?? STORE_LAYOUT_FAMILIES.marketplace;
+  if (!override) return base;
+  const merged: StoreLayoutDefinition = { ...base, sectionOrder: [...base.sectionOrder] };
+  if (override.header) merged.header = override.header;
+  if (override.hero) merged.hero = override.hero;
+  if (override.gridColsMobile) merged.gridColsMobile = override.gridColsMobile;
+  if (override.gridColsDesktop) merged.gridColsDesktop = override.gridColsDesktop;
+  if (override.cardImageRatio) merged.cardImageRatio = override.cardImageRatio;
+  if (override.cardStyle) merged.cardStyle = override.cardStyle;
+  if (override.sectionHeadingAlign)
+    merged.sectionHeadingAlign = override.sectionHeadingAlign;
+  if (override.categoriesPosition)
+    merged.categoriesPosition = override.categoriesPosition;
+  return merged;
+}
+
+/** Resolve the layout for a template (gallery + mockups): the
+ * template's own `layout` override wins, else its `layoutFamily`,
+ * else its slug's family in TEMPLATE_LAYOUT_FAMILY, else
+ * marketplace. The same function the storefront's resolver is built
+ * on, so a template's preview can never disagree with its live
+ * store. */
+export function resolveTemplateLayout(t: ThemePreset): StoreLayoutDefinition {
+  const family: StoreLayoutFamilyId =
+    (t.layout?.family && isStoreLayoutFamilyId(t.layout.family)
+      ? t.layout.family
+      : t.layoutFamily && isStoreLayoutFamilyId(t.layoutFamily)
+        ? t.layoutFamily
+        : TEMPLATE_LAYOUT_FAMILY[t.id]) ?? "marketplace";
+  const base = STORE_LAYOUT_FAMILIES[family] ?? STORE_LAYOUT_FAMILIES.marketplace;
+  if (!t.layout) return base;
+  const merged: StoreLayoutDefinition = { ...base, sectionOrder: [...base.sectionOrder] };
+  if (t.layout.header) merged.header = t.layout.header;
+  if (t.layout.hero) merged.hero = t.layout.hero;
+  if (t.layout.gridColsMobile) merged.gridColsMobile = t.layout.gridColsMobile;
+  if (t.layout.gridColsDesktop) merged.gridColsDesktop = t.layout.gridColsDesktop;
+  if (t.layout.cardImageRatio) merged.cardImageRatio = t.layout.cardImageRatio;
+  if (t.layout.cardStyle) merged.cardStyle = t.layout.cardStyle;
+  if (t.layout.sectionHeadingAlign)
+    merged.sectionHeadingAlign = t.layout.sectionHeadingAlign;
+  if (t.layout.categoriesPosition)
+    merged.categoriesPosition = t.layout.categoriesPosition;
+  return merged;
+}
+
+/** Tailwind grid classes for a layout. Every returned string is a
+ * full literal (never built by concatenation) so Tailwind v3 picks
+ * it up. Only `marketplace` honours the vendor's saved gridCols
+ * (2 or 3) — the other families have fixed column counts by design.
+ * Mobile is always the family's mobile count; the sm: count is the
+ * family's desktop count. */
+export function layoutGridClasses(
+  layout: StoreLayoutDefinition,
+  gridCols: number
+): string {
+  if (layout.id === "marketplace") {
+    return gridCols === 3
+      ? "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4"
+      : "grid grid-cols-2 gap-3 sm:gap-4";
+  }
+  if (layout.gridColsMobile === 1 && layout.gridColsDesktop === 2)
+    return "grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4";
+  if (layout.gridColsMobile === 1 && layout.gridColsDesktop === 3)
+    return "grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4";
+  if (layout.gridColsMobile === 2 && layout.gridColsDesktop === 2)
+    return "grid grid-cols-2 gap-3 sm:gap-4";
+  if (layout.gridColsMobile === 2 && layout.gridColsDesktop === 3)
+    return "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4";
+  if (layout.gridColsMobile === 3 && layout.gridColsDesktop === 3)
+    return "grid grid-cols-3 gap-2 sm:grid-cols-3 sm:gap-4";
+  if (layout.gridColsMobile === 3 && layout.gridColsDesktop === 4)
+    return "grid grid-cols-3 gap-2 sm:grid-cols-4 sm:gap-4";
+  return "grid grid-cols-2 gap-3 sm:gap-4";
+}
+
+/** Tailwind aspect class for a layout's card image ratio. Full
+ * literals only, so Tailwind v3 picks them up. */
+export function layoutCardImageClass(
+  ratio: StoreLayoutCardImageRatio
+): string {
+  switch (ratio) {
+    case "portrait-4-5":
+      return "aspect-[4/5]";
+    case "portrait-3-4":
+      return "aspect-[3/4]";
+    case "landscape-4-3":
+      return "aspect-[4/3]";
+    default:
+      return "aspect-square";
+  }
+}
+
+/** M7 (Store Builder V2): resolve the product-card image class a store
+ * actually renders, in BOTH the live storefront and LivePreview.
+ * PRECEDENCE — the vendor's explicit imageRatio choice wins over the
+ * layout family's cardImageRatio; when the vendor never chose a ratio
+ * (imageRatio absent) the family's ratio applies untouched. That keeps
+ * every M4 family distinct by default — marketplace stays square,
+ * boutique/showcase stay portrait, dense-catalog stays 4:3 — and only
+ * an explicit vendor pick overrides it. Full literals only, so
+ * Tailwind v3 picks them up. */
+export function resolveCardImageClass(
+  imageRatio: StoreSettings["imageRatio"],
+  layout: StoreLayoutDefinition
+): string {
+  switch (imageRatio) {
+    case "1:1":
+      return "aspect-square";
+    case "4:3":
+      return "aspect-[4/3]";
+    case "16:9":
+      return "aspect-video";
+    default:
+      return layoutCardImageClass(layout.cardImageRatio);
+  }
+}
+
+/** M7 (Store Builder V2): apply a per-section sort to a product list.
+ * Returns a NEW array; the input is never mutated. "default" (and an
+ * absent sort) keep the list exactly as the section built it — the
+ * section's natural order. "newest" sorts by created_at desc; when a
+ * row has no created_at (dashboard preview rows) the stable sort keeps
+ * the load order, which already arrives newest-first. Price sorts use
+ * the effective price (offer price when set, else regular price).
+ * Used by the live storefront AND LivePreview, so both render a
+ * section in the same order. The global sortOrder never reaches this
+ * helper — it governs only the main "All Products" grid. */
+export function sortSectionProducts<
+  T extends {
+    created_at?: string;
+    regular_price: number;
+    offer_price: number | null;
+  },
+>(list: readonly T[], sort: SectionSort | undefined): T[] {
+  if (!sort || sort === "default") return [...list];
+  const copy = [...list];
+  switch (sort) {
+    case "newest":
+      return copy.sort((a, b) =>
+        (b.created_at ?? "").localeCompare(a.created_at ?? "")
+      );
+    case "price-low":
+      return copy.sort(
+        (a, b) =>
+          (a.offer_price ?? a.regular_price) - (b.offer_price ?? b.regular_price)
+      );
+    case "price-high":
+      return copy.sort(
+        (a, b) =>
+          (b.offer_price ?? b.regular_price) - (a.offer_price ?? a.regular_price)
+      );
+  }
+}
+
+/** Reorder a vendor's sections to a layout family's recommended
+ * order. Stable: sections the family does not list (unknown ids,
+ * duplicates like "featured-2") keep their current relative order
+ * and are appended after the listed ones. Enabled flags are NEVER
+ * changed — only the order. Used when a template is applied; the
+ * vendor can reorder again in the Homepage Builder. */
+export function orderSectionsForLayout(
+  sections: StoreSectionItem[],
+  layout: StoreLayoutDefinition
+): StoreSectionItem[] {
+  const rank = new Map<string, number>();
+  layout.sectionOrder.forEach((id, i) => {
+    if (!rank.has(id)) rank.set(id, i);
+  });
+  const baseKind = (id: string) => id.replace(/-\d+$/, "");
+  return [...sections]
+    .map((s, i) => ({ s, i }))
+    .sort((a, b) => {
+      const ra = rank.get(baseKind(a.s.id)) ?? 999;
+      const rb = rank.get(baseKind(b.s.id)) ?? 999;
+      if (ra !== rb) return ra - rb;
+      return a.i - b.i;
+    })
+    .map(({ s }) => s);
+}
 
 export const FONT_OPTIONS: Array<{ id: string; name: string; stack: string }> = [
   { id: "default", name: "Modern Sans (Default)", stack: "Inter, system-ui, sans-serif" },
@@ -465,6 +1234,12 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   about: "",
   announcementEnabled: false,
   announcementText: "",
+  headerLayout: "classic",
+  logoPosition: "left",
+  navMenu: [],
+  searchVisible: true,
+  stickyHeader: false,
+  accountLinkVisible: true,
   themeId: "daraz",
   primaryColor: "#F85606",
   accentColor: "#FF6A00",
@@ -475,6 +1250,11 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   sections: DEFAULT_SECTIONS.map((s) => ({ ...s })),
   storeVideoUrl: "",
   gridCols: 2,
+  // M7: imageRatio is intentionally absent here (see the field comment):
+  // no explicit choice = the layout family's card ratio, which is
+  // square (1:1) for the default marketplace family — the current
+  // behaviour. productsPerPage 0 = show all, also the current behaviour.
+  productsPerPage: 0,
   showFreeDeliveryBadge: true,
   showDiscountBadge: true,
   showRating: true,
@@ -534,6 +1314,16 @@ function parseSectionConfig(raw: unknown): StoreSectionConfig | undefined {
     const n = Number(r.limit);
     if (Number.isFinite(n)) cfg.limit = Math.min(12, Math.max(1, Math.round(n)));
   }
+  // M7: per-section sort — only the four known values are kept; an
+  // unknown value parses to "no sort key" (= the section default).
+  if (
+    r.sort === "default" ||
+    r.sort === "newest" ||
+    r.sort === "price-low" ||
+    r.sort === "price-high"
+  ) {
+    cfg.sort = r.sort;
+  }
   return Object.keys(cfg).length > 0 ? cfg : undefined;
 }
 
@@ -547,6 +1337,39 @@ function validFontId(value: unknown): string {
   return typeof value === "string" && FONT_OPTIONS.some((f) => f.id === value)
     ? value
     : "default";
+}
+
+/** Dynamic themeId reconciliation (M3). parseStoreSettings can only
+ * whitelist themeId against the static KNOWN_TEMPLATE_IDS, so a
+ * template that exists in the DB but not in the static set parses
+ * back as "custom" — its saved colours/fonts are kept, but the UI
+ * would mislabel it "custom" and show no "Applied" state. Once the
+ * gallery has loaded the real store_templates rows, resolve the
+ * applied id against them:
+ * - the parsed themeId is authoritative whenever it names a loaded
+ *   template (e.g. a template applied in this session);
+ * - otherwise, on a CLEAN load, a parsed "custom" whose RAW saved id
+ *   names a loaded template resolves to that template;
+ * - while dirty, "custom" is real (the seller just tuned colours in
+ *   this session), so the old saved id is never resurrected then.
+ * The static whitelist in parseStoreSettings stays untouched as the
+ * safety net for genuinely unknown ids. */
+export function resolveAppliedThemeId(
+  currentThemeId: string,
+  savedThemeId: string | null,
+  loadedTemplateIds: ReadonlySet<string>,
+  dirty: boolean
+): string {
+  if (loadedTemplateIds.has(currentThemeId)) return currentThemeId;
+  if (
+    !dirty &&
+    currentThemeId === "custom" &&
+    savedThemeId !== null &&
+    loadedTemplateIds.has(savedThemeId)
+  ) {
+    return savedThemeId;
+  }
+  return currentThemeId;
 }
 
 /** Merge saved JSON over the defaults so old or missing keys never break the UI. */
@@ -582,6 +1405,24 @@ export function parseStoreSettings(raw: unknown): StoreSettings {
       : "soft";
   merged.headingFont = validFontId(r.headingFont);
   merged.fontFamily = validFontId(r.fontFamily);
+  // M2 (Store Builder V2): themeId whitelist. A saved themeId must be
+  // a known template slug ("custom" = seller-tuned colours). An
+  // unknown or stale id (e.g. a retired template) falls back to
+  // "custom" so it never renders as raw text in the UI — and every
+  // saved colour/font is kept exactly as saved, never reset. A
+  // missing themeId keeps the default ("daraz"), it is NOT "custom".
+  merged.themeId =
+    r.themeId === undefined || r.themeId === null
+      ? base.themeId
+      : typeof r.themeId === "string" && KNOWN_TEMPLATE_IDS.has(r.themeId)
+        ? r.themeId
+        : "custom";
+  // M4 (Store Builder V2): layout override, additive only. A saved
+  // `layout` object is coerced field by field (invalid values are
+  // dropped, never reset); a missing/invalid value means "no
+  // override" — the family resolves from themeId instead. Never
+  // renames or removes any other key.
+  merged.layout = parseLayoutOverride(r.layout);
   // An explicitly saved empty banners array stays empty (the vendor
   // deleted every banner) instead of silently restoring the default.
   if (Array.isArray(r.banners)) {
@@ -633,8 +1474,100 @@ export function parseStoreSettings(raw: unknown): StoreSettings {
     }
     merged.sections = ordered;
   }
+  // M6 (Store Builder V2): header & navigation settings, additive
+  // only. Invalid values fall back to the defaults above — never
+  // reset, never throw. A saved navMenu keeps only rows with a
+  // non-empty label and a safe href (http(s)://, /… or #…), capped
+  // at 10 links; an empty/invalid menu parses to [] = auto menu.
+  merged.headerLayout =
+    r.headerLayout === "centered" || r.headerLayout === "compact"
+      ? r.headerLayout
+      : "classic";
+  merged.logoPosition = r.logoPosition === "center" ? "center" : "left";
+  merged.searchVisible =
+    typeof r.searchVisible === "boolean" ? r.searchVisible : base.searchVisible;
+  merged.stickyHeader =
+    typeof r.stickyHeader === "boolean" ? r.stickyHeader : base.stickyHeader;
+  merged.accountLinkVisible =
+    typeof r.accountLinkVisible === "boolean"
+      ? r.accountLinkVisible
+      : base.accountLinkVisible;
+  merged.navMenu = Array.isArray(r.navMenu)
+    ? (r.navMenu as unknown[])
+        .slice(0, 10)
+        .map((item) => {
+          const it = (item ?? {}) as Record<string, unknown>;
+          return {
+            label: typeof it.label === "string" ? it.label.trim() : "",
+            href: typeof it.href === "string" ? it.href.trim() : "",
+          };
+        })
+        .filter((item) => item.label !== "" && isSafeNavHref(item.href))
+    : [];
   if (merged.gridCols !== 2 && merged.gridCols !== 3) merged.gridCols = 2;
+  // M7 (Store Builder V2): product display settings, additive only.
+  // imageRatio: only a saved, valid explicit choice is kept. Absent
+  // or invalid = no explicit choice — the layout family's card ratio
+  // applies at render time (see resolveCardImageClass), never a reset.
+  merged.imageRatio =
+    r.imageRatio === "1:1" || r.imageRatio === "4:3" || r.imageRatio === "16:9"
+      ? r.imageRatio
+      : undefined;
+  // productsPerPage: only 12 / 24 / 48 paginate; anything else
+  // (including a missing value) means show-all, the current behaviour.
+  merged.productsPerPage =
+    r.productsPerPage === 12 || r.productsPerPage === 24 || r.productsPerPage === 48
+      ? r.productsPerPage
+      : 0;
   return merged;
+}
+
+/** M6: a nav-menu href is only rendered as a real link when it is a
+ * safe URL — absolute http(s)://, site-relative /… or an anchor #….
+ * Anything else (including javascript:) renders as plain text. */
+export function isSafeNavHref(href: string): boolean {
+  const h = (href ?? "").trim();
+  return (
+    h.startsWith("http://") || h.startsWith("https://") || h.startsWith("/") || h.startsWith("#")
+  );
+}
+
+/** M6: resolve the header variant a store actually renders.
+ * "classic" means "follow the template family" (row for
+ * marketplace, centred for editorial/boutique/showcase, compact for
+ * dense-catalog); "centered"/"compact" override the family. The
+ * family is never replaced — the seller's choice only refines it. */
+export function resolveHeaderVariant(
+  headerLayout: HeaderLayout,
+  familyHeader: StoreLayoutHeader
+): StoreLayoutHeader {
+  if (headerLayout === "centered") return "centered";
+  if (headerLayout === "compact") return "compact";
+  return familyHeader;
+}
+
+/** M6: resolve the navigation menu a store actually shows. A saved
+ * custom menu (non-empty after filtering) wins as-is; an empty menu
+ * becomes the auto menu: Home, All Products, then the store's top
+ * categories (max 5, in dashboard order). Never returns an empty
+ * list while the store has a slug. */
+export function resolveNavMenuItems(
+  navMenu: NavMenuItem[],
+  storeSlug: string,
+  categories: { name: string; slug: string }[]
+): NavMenuItem[] {
+  const custom = (navMenu ?? []).filter(
+    (item) => item.label.trim() !== "" && isSafeNavHref(item.href)
+  );
+  if (custom.length > 0) return custom;
+  const items: NavMenuItem[] = [
+    { label: "Home", href: `/${storeSlug}` },
+    { label: "All Products", href: `/${storeSlug}#products` },
+  ];
+  for (const c of (categories ?? []).slice(0, 5)) {
+    items.push({ label: c.name, href: `/${storeSlug}?category=${c.slug}` });
+  }
+  return items;
 }
 
 /* ------------------------------------------------------------------ */
