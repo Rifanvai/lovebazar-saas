@@ -693,9 +693,17 @@ function escapeHtml(value: string | number | null | undefined): string {
  * (migration 0009): adds qtyDelta to stock_quantity (negative deltas
  * are guarded so stock never goes below 0) and, when a real variant is
  * given, adjusts that variant's stock too. Returns true when applied,
- * false when it cannot apply (e.g. insufficient stock). Throws on RPC
- * errors (e.g. the function is missing) so the caller can surface the
- * real message instead of silently continuing.
+ * false when it cannot apply (e.g. insufficient stock). Throws a real
+ * Error carrying the server's message on failures (e.g. not logged
+ * in, product not yours, database error) so the caller can surface
+ * the real reason instead of a generic "database error".
+ *
+ * The RPC runs through POST /api/orders/adjust-stock, NOT through
+ * supabase.rpc from this browser client: adjust_stock is granted
+ * ONLY to service_role (migrations 0009 + 0023), so a direct browser
+ * call was refused by PostgREST and every cancel/return stock-restore
+ * failed. The route verifies the session token + product ownership
+ * and runs the RPC with the service-role client.
  */
 async function adjustStock(
   productId: string,
@@ -703,15 +711,44 @@ async function adjustStock(
   variant: string
 ): Promise<boolean> {
   const supabase = getDashboardSupabase();
-  const { data, error } = await supabase.rpc("adjust_stock", {
-    p_product_id: productId,
-    p_qty_delta: qtyDelta,
-    // "Standard" is only the fallback for legacy rows with no variant
-    // stored — there is no such variant to adjust, so pass NULL.
-    p_variant: variant && variant !== "Standard" ? variant : null,
+  const { data: sess } = await supabase.auth.getSession();
+  const token = sess?.session?.access_token ?? "";
+  const res = await fetch("/api/orders/adjust-stock", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      product_id: productId,
+      qty_delta: qtyDelta,
+      // "Standard" is only the fallback for legacy rows with no variant
+      // stored — there is no such variant to adjust, so pass NULL.
+      variant: variant && variant !== "Standard" ? variant : null,
+    }),
   });
-  if (error) throw error;
-  return data === true;
+  let json: { ok?: unknown; error?: unknown; code?: unknown } = {};
+  try {
+    json = (await res.json()) as {
+      ok?: unknown;
+      error?: unknown;
+      code?: unknown;
+    };
+  } catch {
+    // A non-JSON error page (e.g. a platform 500) still has a status
+    // to report below.
+  }
+  // The RPC ran but could not apply (e.g. insufficient stock): a soft
+  // "cannot apply", not a crash — the caller keeps the old status.
+  if (json.code === "not_applied") return false;
+  if (!res.ok || json.ok !== true) {
+    throw new Error(
+      typeof json.error === "string" && json.error
+        ? json.error
+        : `Stock adjustment failed (${res.status}).`
+    );
+  }
+  return true;
 }
 
 /* ------------------------------------------------------------------ */
