@@ -23,16 +23,28 @@
  *   (#order-form). There is no cart and no Buy Now button.
  */
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   Banknote,
   Check,
+  Clock,
   ShieldCheck,
   Star,
   Truck,
   Undo2,
 } from "lucide-react";
 import { sanitizeHtml } from "@/app/dashboard/_lib/sanitize";
+/** M5 (Product System §3E): variant reads go through the shared
+ * helpers — the comparison section renders the new combo shape.
+ * (Aliased: this file already has a local hasRealVariants(p).)
+ * M7 (§5D): variantAxesOf generalises the comparison table to all
+ * axes (was Size/Color-only). */
+import {
+  hasRealVariants as checkRealVariants,
+  normalizeVariantCombo,
+  variantAxesOf,
+  type VariantCombo,
+} from "./variants";
 import {
   FONT_OPTIONS,
   LP_SECTION_DEFINITIONS,
@@ -151,22 +163,20 @@ function savingsPct(p: ProductRow): number {
 
 /**
  * Real variants, with the same rule as the public product page: a
- * single { size: "Standard", color: "Black" } variant is the
- * dashboard's "no variants" placeholder — that means "no variants",
- * not a real choice.
+ * single { options: { Size: "Standard", Color: "Black" } } combo is
+ * the dashboard's "no variants" placeholder — that means "no
+ * variants", not a real choice. (M5 §3E: combos are normalised to
+ * the new shape here, so legacy { size, color } rows render exactly
+ * like new { options } rows.)
  */
 function realVariants(p: ProductRow): ProductRow["variants"] {
-  const variants = (p.variants ?? []).filter(
-    (v) => v && (v.size || v.color),
-  );
-  if (
-    variants.length === 1 &&
-    variants[0].size === "Standard" &&
-    variants[0].color === "Black"
-  ) {
-    return [];
-  }
-  return variants;
+  const combos = (p.variants ?? [])
+    .map((v) => normalizeVariantCombo(v))
+    .filter(
+      (v): v is VariantCombo =>
+        v !== null && Object.keys(v.options).length > 0
+    );
+  return checkRealVariants(combos) ? combos : [];
 }
 
 function hasRealVariants(p: ProductRow): boolean {
@@ -260,8 +270,20 @@ export function lpSectionHasContent(
     case "gallery":
       return images.length > 0;
     case "introduction":
-      return product.description.trim() !== "";
+      // M8 (§5F): description OR features OR usage instructions.
+      return (
+        product.description.trim() !== "" ||
+        (product.features ?? []).filter(Boolean).length > 0 ||
+        (product.usage_instructions ?? "").trim() !== ""
+      );
     case "features":
+      // M8 (§5F): the product's own features list wins; bullet
+      // benefits are the fallback (products saved before M2 have
+      // features only in bullet_benefits).
+      return (
+        (product.features ?? []).filter(Boolean).length > 0 ||
+        benefits.length > 0
+      );
     case "benefits":
       return benefits.length > 0;
     case "specifications":
@@ -307,6 +329,10 @@ export type LpSectionsProps = {
   vendor: { store_name: string; store_slug: string; phone?: string | null };
   reviews?: LpReview[];
   related?: ProductRow[];
+  /** M8 (§5B): category / subcategory names for the hero overview
+   * (the page resolves them; ProductRow only carries the id). */
+  categoryName?: string | null;
+  subcategoryName?: string | null;
   mode: "live" | "preview";
   /** The live purchase block (variant picker + COD form area),
    * rendered by the public page. Empty in preview mode. */
@@ -326,11 +352,24 @@ export default function LpSections({
   vendor,
   reviews = [],
   related = [],
+  categoryName = null,
+  subcategoryName = null,
   mode,
   purchaseSlot,
   onOrderNow,
 }: LpSectionsProps) {
   const [galleryIdx, setGalleryIdx] = useState(0);
+  /* M7 (§5A): fullscreen gallery preview — null = closed, otherwise
+   * the index into `images`. Esc / backdrop / ✕ close. */
+  const [galleryZoom, setGalleryZoom] = useState<number | null>(null);
+  useEffect(() => {
+    if (galleryZoom === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setGalleryZoom(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [galleryZoom]);
 
   /* ---- Template design (validated, with fallbacks) ---- */
   const primary = validHex(template.primaryColor) ?? BRAND_FALLBACK;
@@ -345,12 +384,21 @@ export default function LpSections({
 
   const images = (product.images ?? []).filter(Boolean);
   const benefits = (product.bullet_benefits ?? []).filter(Boolean);
+  /* M8 (§5F): the product's own features list (migration 0023). */
+  const features = (product.features ?? []).filter(Boolean);
   const discount = hasDiscount(product);
   const savePct = savingsPct(product);
   const unitPrice = effectivePrice(product);
   const inStock = product.stock_quantity > 0;
+  /* M8 (§5B): the product's own low-stock threshold wins when the
+   * seller set a positive one; otherwise the platform default. */
+  const lowStockAt =
+    typeof product.low_stock_threshold === "number" &&
+    product.low_stock_threshold > 0
+      ? product.low_stock_threshold
+      : LOW_STOCK_AT;
   const isLowStock =
-    product.stock_quantity > 0 && product.stock_quantity <= LOW_STOCK_AT;
+    product.stock_quantity > 0 && product.stock_quantity <= lowStockAt;
   const stockPct = Math.max(
     4,
     Math.min(100, Math.round((product.stock_quantity / STOCK_BAR_MAX) * 100)),
@@ -358,11 +406,19 @@ export default function LpSections({
   const variants = realVariants(product);
   const videoEmbed = toVideoEmbed(product.video_url);
   const safeReviews = reviews.slice(0, 12);
+  /* M8 (§5J): average + breakdown from ALL approved reviews, not
+   * just the 12 shown — the list below stays capped, the numbers
+   * stay honest. */
   const avgRating =
-    safeReviews.length > 0
-      ? safeReviews.reduce((s, r) => s + (Number(r.rating) || 0), 0) /
-        safeReviews.length
+    reviews.length > 0
+      ? reviews.reduce((s, r) => s + (Number(r.rating) || 0), 0) /
+        reviews.length
       : 0;
+  const ratingBreakdown = [0, 0, 0, 0, 0];
+  for (const r of reviews) {
+    const n = Math.round(Number(r.rating) || 0);
+    if (n >= 1 && n <= 5) ratingBreakdown[n - 1] += 1;
+  }
 
   /* ---- Small shared pieces ---- */
 
@@ -387,27 +443,37 @@ export default function LpSections({
 
   function PriceLine({ large = false }: { large?: boolean }) {
     return (
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span
-          className={`${large ? "text-3xl" : "text-2xl"} font-extrabold`}
-          style={{ color: primary }}
-        >
-          {fmt(unitPrice)}
-        </span>
-        {discount && (
-          <>
-            <span
-              className={`${large ? "text-lg" : "text-base"} text-gray-400 line-through`}
-            >
-              {fmt(product.regular_price)}
-            </span>
-            <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
-              Save {fmt(product.regular_price - (product.offer_price as number))} (
-              {savePct}%)
-            </span>
-          </>
+      <>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span
+            className={`${large ? "text-3xl" : "text-2xl"} font-extrabold`}
+            style={{ color: primary }}
+          >
+            {fmt(unitPrice)}
+          </span>
+          {discount && (
+            <>
+              <span
+                className={`${large ? "text-lg" : "text-base"} text-gray-400 line-through`}
+              >
+                {fmt(product.regular_price)}
+              </span>
+              <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
+                Save {fmt(product.regular_price - (product.offer_price as number))} (
+                {savePct}%)
+              </span>
+            </>
+          )}
+        </div>
+        {/* M7 (§5C): the seller's offer note, verbatim, under the price
+            — hidden when empty. (The % above is always computed from
+            regular vs the price actually paid, never stored.) */}
+        {product.offer_info?.trim() && (
+          <p className="mt-2 inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">
+            {product.offer_info.trim()}
+          </p>
         )}
-      </div>
+      </>
     );
   }
 
@@ -611,6 +677,27 @@ export default function LpSections({
             >
               {product.title}
             </h1>
+            {/* M8 (§5B): short description + brand + category in LP
+                mode — the same overview the non-LP page shows. Each
+                line renders only when filled. */}
+            {product.short_description?.trim() && (
+              <p className="mt-2 text-[15px] leading-relaxed text-gray-600">
+                {product.short_description.trim()}
+              </p>
+            )}
+            {(product.brand?.trim() || categoryName || subcategoryName) && (
+              <p className="mt-2 text-sm text-gray-600">
+                {[
+                  product.brand?.trim()
+                    ? `Brand: ${product.brand.trim()}`
+                    : "",
+                  categoryName ?? "",
+                  subcategoryName ?? "",
+                ]
+                  .filter(Boolean)
+                  .join("  ·  ")}
+              </p>
+            )}
             <PriceLine large />
             <div className="mt-4">
               <OrderNowButton large />
@@ -622,16 +709,33 @@ export default function LpSections({
       case "gallery": {
         if (!hasContent) return previewEmpty("No product images yet — add images in the editor.");
         const selected = images[Math.min(galleryIdx, images.length - 1)];
+        /* M7 (§5A): alt text per image, index-aligned (M3); fall back
+         * to the product title. */
+        const altFor = (i: number) =>
+          product.image_alt_texts?.[i]?.trim() ||
+          (images.length > 1 ? `${product.title} ${i + 1}` : product.title);
+        const zoomSrc =
+          galleryZoom === null
+            ? ""
+            : images[Math.min(galleryZoom, images.length - 1)] ?? "";
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={selected}
-              alt={product.title}
-              className="aspect-square w-full object-cover"
-              style={{ borderRadius: radius }}
-            />
+            {/* M7 (§5A): tap the main image for a fullscreen preview. */}
+            <button
+              type="button"
+              onClick={() => setGalleryZoom(galleryIdx)}
+              aria-label="View image fullscreen"
+              className="block aspect-square w-full cursor-zoom-in"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={selected}
+                alt={altFor(Math.min(galleryIdx, images.length - 1))}
+                className="aspect-square w-full object-cover"
+                style={{ borderRadius: radius }}
+              />
+            </button>
             {images.length > 1 && (
               <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
                 {images.map((src, i) => (
@@ -648,11 +752,79 @@ export default function LpSections({
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={src}
-                      alt={`${product.title} ${i + 1}`}
+                      alt={altFor(i)}
                       className="h-full w-full object-cover"
                     />
                   </button>
                 ))}
+              </div>
+            )}
+            {/* M7 (§5A): fullscreen preview — prev/next to browse,
+                Esc / backdrop / ✕ to close. Mobile-friendly: full-screen
+                dark overlay, big touch targets, image fits viewport. */}
+            {galleryZoom !== null && (
+              <div
+                className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4"
+                onClick={() => setGalleryZoom(null)}
+                role="dialog"
+                aria-modal="true"
+                aria-label="Product image fullscreen preview"
+              >
+                <button
+                  type="button"
+                  aria-label="Close preview"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setGalleryZoom(null);
+                  }}
+                  className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-xl font-bold text-gray-800 shadow"
+                >
+                  ✕
+                </button>
+                {images.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Previous image"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGalleryZoom((i) =>
+                          i === null
+                            ? 0
+                            : (i - 1 + images.length) % images.length
+                        );
+                      }}
+                      className="absolute left-2 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-2xl font-bold text-gray-800 shadow sm:left-4"
+                    >
+                      ‹
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Next image"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setGalleryZoom((i) =>
+                          i === null ? 0 : (i + 1) % images.length
+                        );
+                      }}
+                      className="absolute right-2 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-2xl font-bold text-gray-800 shadow sm:right-4"
+                    >
+                      ›
+                    </button>
+                  </>
+                )}
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={zoomSrc}
+                  alt={altFor(Math.min(galleryZoom, images.length - 1))}
+                  className="max-h-[85vh] max-w-full object-contain"
+                  onClick={(e) => e.stopPropagation()}
+                />
+                {images.length > 1 && (
+                  <span className="absolute bottom-4 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
+                    {Math.min(galleryZoom + 1, images.length)} / {images.length}
+                  </span>
+                )}
               </div>
             )}
           </>,
@@ -674,9 +846,43 @@ export default function LpSections({
                 style={{ borderRadius: radius }}
               />
             )}
-            <p className="whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-              {product.description}
-            </p>
+            {product.description.trim() !== "" && (
+              <p className="whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                {product.description}
+              </p>
+            )}
+            {/* M8 (§5F): seller features + usage instructions, each
+                its own block, shown only when filled. Benefits stay
+                in the features/benefits sections (bullet_benefits)
+                and are NOT repeated here. */}
+            {features.length > 0 && (
+              <>
+                <h3
+                  className="mt-4 text-base font-extrabold"
+                  style={{ fontFamily: headingFont }}
+                >
+                  Product Features
+                </h3>
+                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
+                  {features.map((f, i) => (
+                    <li key={i}>{f}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {product.usage_instructions && product.usage_instructions.trim() !== "" && (
+              <>
+                <h3
+                  className="mt-4 text-base font-extrabold"
+                  style={{ fontFamily: headingFont }}
+                >
+                  Usage Instructions
+                </h3>
+                <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                  {product.usage_instructions.trim()}
+                </p>
+              </>
+            )}
           </>,
         );
       }
@@ -684,11 +890,14 @@ export default function LpSections({
       case "features": {
         if (!hasContent)
           return previewEmpty("No key features yet — add bullet benefits in the editor.");
+        /* M8 (§5F): the product's own features list wins; bullet
+           benefits are the fallback for products saved before M2. */
+        const list = features.length > 0 ? features : benefits;
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
             <ul className="list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
-              {benefits.map((b, i) => (
+              {list.map((b, i) => (
                 <li key={i}>{b}</li>
               ))}
             </ul>
@@ -753,8 +962,16 @@ export default function LpSections({
                     `spec-${i}`,
                   ),
                 )}
-                {product.warranty?.trim() !== "" &&
+                {product.warranty && product.warranty.trim() !== "" &&
                   row("Warranty", product.warranty.trim(), "warranty")}
+                {/* M8 (§5G/§5I): warranty duration + details — only
+                    when the seller filled them. Weight / package
+                    dimensions are delivery fields and are NOT
+                    duplicated into specifications. */}
+                {product.warranty_duration && product.warranty_duration.trim() !== "" &&
+                  row("Warranty Duration", product.warranty_duration.trim(), "warranty-duration")}
+                {product.warranty_details && product.warranty_details.trim() !== "" &&
+                  row("Warranty Details", product.warranty_details.trim(), "warranty-details")}
               </tbody>
             </table>
           </>,
@@ -806,6 +1023,13 @@ export default function LpSections({
       case "comparison": {
         if (!hasContent)
           return previewEmpty("No variants yet — add product variants in the editor to compare them.");
+        /* M7 (§5D): one column per variant axis, in canonical order —
+           the old Size/Color-only columns hid Material/Model axes.
+           Each row shows that variant's OWN price when the seller set
+           a positive one, else the product price — the old "All
+           variants are [base price]" line was wrong for priced
+           variants, so it is removed, not reworded. */
+        const cmpAxes = variantAxesOf(variants);
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
@@ -813,8 +1037,11 @@ export default function LpSections({
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-gray-200 text-left text-gray-500">
-                    <th className="py-2 pr-2">Size</th>
-                    <th className="py-2 pr-2">Color</th>
+                    {cmpAxes.map((a) => (
+                      <th key={a} className="py-2 pr-2">
+                        {a}
+                      </th>
+                    ))}
                     <th className="py-2 pr-2">Stock</th>
                     <th className="py-2">Price</th>
                   </tr>
@@ -822,20 +1049,26 @@ export default function LpSections({
                 <tbody>
                   {variants.slice(0, limit).map((v, i) => (
                     <tr key={i} className="border-b border-gray-100">
-                      <td className="py-2 pr-2 text-gray-800">{v.size || "—"}</td>
-                      <td className="py-2 pr-2 text-gray-800">{v.color || "—"}</td>
+                      {cmpAxes.map((a) => (
+                        <td key={a} className="py-2 pr-2 text-gray-800">
+                          {v.options[a] || "—"}
+                        </td>
+                      ))}
                       <td className="py-2 pr-2 text-gray-800">
                         {v.stock > 0 ? `${v.stock} in stock` : "Out of stock"}
                       </td>
-                      <td className="py-2 text-gray-800">{fmt(unitPrice)}</td>
+                      <td className="py-2 text-gray-800">
+                        {fmt(
+                          typeof v.price === "number" && v.price > 0
+                            ? v.price
+                            : unitPrice
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            <p className="mt-2 text-xs text-gray-500">
-              All variants are {fmt(unitPrice)} — the product&apos;s price.
-            </p>
           </>,
         );
       }
@@ -935,9 +1168,38 @@ export default function LpSections({
           <>
             <SectionHeader item={item} config={config} />
             <p className="text-sm font-bold text-gray-800">
-              {avgRating.toFixed(1)} out of 5 ({safeReviews.length}{" "}
-              {safeReviews.length === 1 ? "review" : "reviews"})
+              {avgRating.toFixed(1)} out of 5 ({reviews.length}{" "}
+              {reviews.length === 1 ? "review" : "reviews"})
             </p>
+            {/* M8 (§5J): star breakdown from all approved reviews.
+                No "Verified Purchase" label here either — the
+                reviews table has no order link (see the product
+                page's reviews section). */}
+            <div className="mt-3 space-y-1.5" aria-label="Rating breakdown">
+              {[5, 4, 3, 2, 1].map((stars) => {
+                const count = ratingBreakdown[stars - 1];
+                const pct =
+                  reviews.length > 0
+                    ? Math.round((count / reviews.length) * 100)
+                    : 0;
+                return (
+                  <div key={stars} className="flex items-center gap-2 text-xs">
+                    <span className="w-7 shrink-0 font-bold text-gray-700">
+                      {stars} ★
+                    </span>
+                    <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-200">
+                      <div
+                        className="h-full rounded-full bg-amber-500"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-6 shrink-0 text-right font-bold text-gray-500">
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
             <ul className="mt-3 space-y-3">
               {shown.map((r, i) => (
                 <li
@@ -977,11 +1239,20 @@ export default function LpSections({
           },
           {
             q: "What is the return policy?",
-            a: `You can return the product within ${RETURN_POLICY_DAYS} days of delivery.`,
+            a: product.return_period?.trim()
+              ? `You can return the product within ${product.return_period.trim()}.`
+              : `You can return the product within ${RETURN_POLICY_DAYS} days of delivery.`,
           },
         ];
-        if (product.warranty?.trim() !== "") {
-          qa.push({ q: "Is there a warranty?", a: product.warranty.trim() });
+        /* M8 (§5I): warranty answer covers duration + details too —
+           only when the seller filled at least one warranty field. */
+        const warrantyBits = [
+          product.warranty?.trim(),
+          product.warranty_duration?.trim(),
+          product.warranty_details?.trim(),
+        ].filter(Boolean);
+        if (warrantyBits.length > 0) {
+          qa.push({ q: "Is there a warranty?", a: warrantyBits.join(" — ") });
         }
         return wrap(
           <>
@@ -1038,6 +1309,20 @@ export default function LpSections({
                     </span>
                   </li>
                 )}
+              {/* M8 (§5H): processing time + delivery conditions —
+                  only when the seller filled them. */}
+              {product.processing_time && product.processing_time.trim() !== "" && (
+                <li className="flex items-start gap-2.5">
+                  <Clock size={18} className="mt-0.5 shrink-0" style={{ color: primary }} />
+                  <span>Processing time — {product.processing_time.trim()}</span>
+                </li>
+              )}
+              {product.delivery_info && product.delivery_info.trim() !== "" && (
+                <li className="flex items-start gap-2.5">
+                  <Truck size={18} className="mt-0.5 shrink-0" style={{ color: primary }} />
+                  <span className="whitespace-pre-line">{product.delivery_info.trim()}</span>
+                </li>
+              )}
               <li className="flex items-start gap-2.5">
                 <Banknote size={18} className="mt-0.5 shrink-0" style={{ color: primary }} />
                 <span>Cash on Delivery — pay when you receive the product.</span>
@@ -1051,13 +1336,44 @@ export default function LpSections({
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
-            <p className="text-[15px] leading-relaxed text-gray-700">
-              {RETURN_POLICY_DAYS}-day easy return — return the product within{" "}
-              {RETURN_POLICY_DAYS} days of delivery.
+            {/* M8 (§5I): the seller's own policies, line by line —
+                each only when filled. Return Period falls back to the
+                platform default and is labelled as such, never as
+                the seller's own policy. */}
+            {product.return_policy && product.return_policy.trim() !== "" && (
+              <p className="whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                {product.return_policy.trim()}
+              </p>
+            )}
+            <p className="mt-2 text-[15px] leading-relaxed text-gray-700">
+              Return period:{" "}
+              {product.return_period?.trim() ||
+                `${RETURN_POLICY_DAYS} days (platform default)`}
+              .
             </p>
-            {product.warranty?.trim() !== "" && (
+            {product.refund_policy && product.refund_policy.trim() !== "" && (
+              <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                Refund policy: {product.refund_policy.trim()}
+              </p>
+            )}
+            {product.replacement_policy && product.replacement_policy.trim() !== "" && (
+              <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                Replacement policy: {product.replacement_policy.trim()}
+              </p>
+            )}
+            {product.warranty && product.warranty.trim() !== "" && (
               <p className="mt-2 text-[15px] leading-relaxed text-gray-700">
                 Warranty: {product.warranty.trim()}
+              </p>
+            )}
+            {product.warranty_duration && product.warranty_duration.trim() !== "" && (
+              <p className="mt-2 text-[15px] leading-relaxed text-gray-700">
+                Warranty duration: {product.warranty_duration.trim()}
+              </p>
+            )}
+            {product.warranty_details && product.warranty_details.trim() !== "" && (
+              <p className="mt-2 text-[15px] leading-relaxed text-gray-700">
+                Warranty details: {product.warranty_details.trim()}
               </p>
             )}
           </>,

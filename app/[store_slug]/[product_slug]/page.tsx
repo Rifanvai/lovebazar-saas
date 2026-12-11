@@ -27,6 +27,19 @@ import { isDhakaDistrict, isValidAddressSelection } from "@/lib/bd-address";
 /* M6: per-order quantity ceiling — same constant the create route
    enforces server-side (lib/constants.ts). */
 import { MAX_ORDER_QUANTITY } from "@/lib/constants";
+/** M5 (Product System §3E): variant reads go through the shared
+ * helpers — stored combos are normalised to the new shape here,
+ * so legacy { size, color } rows and new { options } rows read
+ * identically. */
+import {
+  hasRealVariants as checkRealVariants,
+  matchVariantCombo,
+  normalizeVariantCombo,
+  variantAxesOf,
+  variantStringOf,
+  variantValuesOf,
+  type VariantCombo,
+} from "@/lib/variants";
 import {
   LOW_STOCK_AT,
   RETURN_POLICY_DAYS,
@@ -73,7 +86,12 @@ type Vendor = {
   is_published: boolean;
 };
 
-type ProductVariant = { size: string; color: string; stock: number };
+/** M5 (Product System §3E): ONE variant type — the VariantCombo
+ * alias from lib/variants.ts. A combo is `{ options: { [axis]:
+ * value }, stock, price?, sku?, image? }`; legacy `{ size, color,
+ * stock }` rows are normalised to this shape on read (see the
+ * variants memo below). */
+type ProductVariant = VariantCombo;
 
 type ProductSpecification = { key: string; value: string };
 
@@ -82,6 +100,11 @@ type Product = {
   vendor_id: string;
   title: string;
   slug: string;
+  /** Category this product belongs to (migration 0007 — live, so
+   * required here and selected in PRODUCT_COLUMNS). May point at a
+   * CHILD categories row (a subcategory); the page resolves the
+   * parent's name as Category and the child's as Subcategory. */
+  category_id: string | null;
   /** Seller's stock-keeping code (migration 0010). Shown only when filled. */
   sku: string | null;
   /** Seller-entered specification rows (migration 0010). Shown only when
@@ -89,6 +112,37 @@ type Product = {
   specifications: ProductSpecification[] | null;
   /** Seller-entered warranty text (migration 0010). Shown only when filled. */
   warranty: string | null;
+  /** M7 (Product System §3A/§3C/§3G/§3H/§3I, migration 0023):
+   * seller-entered fields. All OPTIONAL on the type with tolerant
+   * reads (?? "" / ?? [] / ?? null at use sites) — the page keeps
+   * working when 0023 has not run yet: the main product query never
+   * selects these columns (selecting a column that does not exist
+   * fails the whole select), they arrive via a separate best-effort
+   * query in the load effect that fails silently pre-0023. */
+  brand?: string | null;
+  short_description?: string | null;
+  product_type?: string | null;
+  tags?: string[] | null;
+  features?: string[] | null;
+  usage_instructions?: string | null;
+  weight_kg?: number | null;
+  package_length_cm?: number | null;
+  package_width_cm?: number | null;
+  package_height_cm?: number | null;
+  processing_time?: string | null;
+  delivery_info?: string | null;
+  return_policy?: string | null;
+  return_period?: string | null;
+  refund_policy?: string | null;
+  replacement_policy?: string | null;
+  warranty_duration?: string | null;
+  warranty_details?: string | null;
+  seo_title?: string | null;
+  meta_description?: string | null;
+  seo_keywords?: string | null;
+  image_alt_texts?: string[] | null;
+  low_stock_threshold?: number | null;
+  offer_info?: string | null;
   regular_price: number;
   offer_price: number | null;
   stock_quantity: number;
@@ -100,10 +154,11 @@ type Product = {
   delivery_inside_dhaka: number;
   delivery_outside_dhaka: number;
   free_delivery_above: number | null;
-  /** Real variants as stored by the dashboard (size/color/stock each).
-   *  The dashboard stores a single { size: "Standard", color: "Black" }
-   *  variant when the vendor entered no variants — that means "no
-   *  variants", not a real choice. */
+  /** Real variants as stored by the dashboard — combos
+   * { options, stock, price?, sku?, image? } (lib/variants.ts).
+   * The dashboard stores a single { options: { Size: "Standard",
+   * Color: "Black" } } combo when the vendor entered no variants —
+   * that means "no variants", not a real choice. */
   variants: ProductVariant[] | null;
   is_active: boolean;
   /** M2 (Universal Storefront): real creation time, selected by
@@ -120,9 +175,20 @@ const BRAND = "#F85606";
 const STOCK_BAR_MAX = 50;
 
 /** Explicit product columns (never buying_cost) — shared by the main
- * product load and the related-products load below. */
+ * product load and the related-products load below. category_id is
+ * included: it exists since migration 0007. The 0023 columns are NOT
+ * here (see PRODUCT_0023_COLUMNS below) — the main select must keep
+ * working until Md runs 0023. */
 const PRODUCT_COLUMNS =
-  "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active, created_at";
+  "id, vendor_id, title, slug, category_id, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active, created_at";
+
+/** M7: the migration-0023 columns, selected ONLY by the separate
+ * best-effort query in the load effect — never by the main product
+ * select above. Selecting a column that does not exist yet fails the
+ * whole select, so until 0023 runs this query errors and the new
+ * fields simply stay empty (every use site hides them). */
+const PRODUCT_0023_COLUMNS =
+  "brand, short_description, product_type, tags, features, usage_instructions, weight_kg, package_length_cm, package_width_cm, package_height_cm, processing_time, delivery_info, return_policy, return_period, refund_policy, replacement_policy, warranty_duration, warranty_details, seo_title, meta_description, seo_keywords, image_alt_texts, low_stock_threshold, offer_info";
 
 /** Adapt the page's Product row to the shared landing-page renderer
  * (ProductRow). buying_cost is never fetched, so it is 0 here — the
@@ -152,12 +218,42 @@ function toLpProductRow(p: Product): ProductRow {
     pinned: false,
     allow_resellers: false,
     wholesale_price: null,
-    variants: (p.variants ?? []).map((v) => ({
-      size: v.size,
-      color: v.color,
-      stock: v.stock,
-    })),
+    /* M5 (§3E): combos are normalised to the new shape here, so a
+     * legacy { size, color } row and a new { options } row feed the
+     * renderer identically. */
+    variants: (p.variants ?? [])
+      .map((v) => normalizeVariantCombo(v))
+      .filter((v): v is VariantCombo => v !== null),
     is_active: p.is_active,
+    category_id: p.category_id ?? null,
+    /* M7: 0023 fields, passed through with tolerant defaults — a
+     * related-products row (PRODUCT_COLUMNS, no 0023 columns) or a
+     * pre-0023 product simply carries the empty values, and the
+     * renderer hides them. */
+    brand: p.brand ?? "",
+    short_description: p.short_description ?? "",
+    product_type: p.product_type ?? "",
+    tags: p.tags ?? [],
+    features: p.features ?? [],
+    usage_instructions: p.usage_instructions ?? "",
+    weight_kg: p.weight_kg ?? null,
+    package_length_cm: p.package_length_cm ?? null,
+    package_width_cm: p.package_width_cm ?? null,
+    package_height_cm: p.package_height_cm ?? null,
+    processing_time: p.processing_time ?? "",
+    delivery_info: p.delivery_info ?? "",
+    return_policy: p.return_policy ?? "",
+    return_period: p.return_period ?? "",
+    refund_policy: p.refund_policy ?? "",
+    replacement_policy: p.replacement_policy ?? "",
+    warranty_duration: p.warranty_duration ?? "",
+    warranty_details: p.warranty_details ?? "",
+    seo_title: p.seo_title ?? "",
+    meta_description: p.meta_description ?? "",
+    seo_keywords: p.seo_keywords ?? "",
+    image_alt_texts: p.image_alt_texts ?? [],
+    low_stock_threshold: p.low_stock_threshold ?? null,
+    offer_info: p.offer_info ?? "",
     /* M2: real value now — the public query selects created_at
        (replaces the Dashboard upgrade's created_at: "" stub). No
        live consumer reads it today (the LP renderer never sorts by
@@ -352,9 +448,19 @@ export default function ProductLandingPage() {
   const lpMode = lp !== null;
 
   const [selectedImage, setSelectedImage] = useState(0);
+  /* M7 (§5A): fullscreen gallery preview — null = closed, otherwise
+   * the index into the zoom image list (the selected variant's image
+   * first when one is set, then the product images). */
+  const [zoomIdx, setZoomIdx] = useState<number | null>(null);
   const [qty, setQty] = useState(1);
-  const [size, setSize] = useState("");
-  const [color, setColor] = useState("");
+  /* M7 (§5D): one selected value per variant axis, generalised from
+   * the old size/color-only state. {} = nothing chosen yet. */
+  const [selection, setSelection] = useState<Record<string, string>>({});
+  /* M7 (§5B): category / subcategory names for the overview block.
+   * Resolved from the product's category_id (child row + parent row);
+   * null = none / could not be resolved — never blocks the page. */
+  const [categoryName, setCategoryName] = useState<string | null>(null);
+  const [subcategoryName, setSubcategoryName] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
@@ -541,10 +647,11 @@ export default function ProductLandingPage() {
 
   /* ---- Load vendor + product ---- */
   useEffect(() => {
-    // A different product must not inherit the previous one's variant
-    // or landing page.
-    setSize("");
-    setColor("");
+    // A different product must not inherit the previous one's variant,
+    // category or landing page.
+    setSelection({});
+    setCategoryName(null);
+    setSubcategoryName(null);
     setLp(null);
     setRelatedProducts([]);
     if (!storeSlug || !productSlug) {
@@ -599,6 +706,10 @@ export default function ProductLandingPage() {
          * migration 0013 has not run yet, RLS, network) means "no
          * landing page" — the page renders exactly as today, never
          * an error, never a crash. */
+        /* M8 (§5L): related products are fetched below (after the
+         * category is resolved) for BOTH modes — the old LP-only
+         * fetch is gone: the non-LP page had no related section at
+         * all, and the LP fetch ignored category entirely. */
         let lpRow: LpPage | null = null;
         let relatedRows: Product[] = [];
         try {
@@ -613,8 +724,102 @@ export default function ProductLandingPage() {
         } catch {
           /* No landing page — render as today. */
         }
-        if (lpRow) {
+        /* ---- M7 (§5B): category / subcategory names ----
+         * The stored category_id may be a CHILD categories row (M2
+         * contract): fetch it (vendor-scoped, anon-readable since
+         * migration 0007) and, when it has a parent_id, fetch the
+         * parent too — parent name = Category, child name =
+         * Subcategory; no parent = the row itself is the Category.
+         * Best-effort: any failure leaves both names null and the
+         * overview simply shows no category — never blocks the page. */
+        let catName: string | null = null;
+        let subName: string | null = null;
+        /* M8 (§5L): the parent id of a CHILD category row — the
+         * related-products family below relates by the parent too. */
+        let catParentId: string | null = null;
+        const catId = (p as Product).category_id;
+        if (catId) {
           try {
+            /* The page's anon client is untyped (bare createClient
+               resolves to a `never` schema), so the rows are cast —
+               the columns are enforced by migration 0007 / 0023. */
+            type CategoryRow = {
+              id: string;
+              name: string;
+              parent_id: string | null;
+            };
+            const { data: catData } = await sb
+              .from("categories")
+              .select("id, name, parent_id")
+              .eq("vendor_id", vendorRow.id)
+              .eq("id", catId)
+              .maybeSingle();
+            const catRow = catData as CategoryRow | null;
+            if (catRow) {
+              if (catRow.parent_id) {
+                catParentId = catRow.parent_id;
+                const { data: parentData } = await sb
+                  .from("categories")
+                  .select("id, name")
+                  .eq("vendor_id", vendorRow.id)
+                  .eq("id", catRow.parent_id)
+                  .maybeSingle();
+                const parentRow = parentData as CategoryRow | null;
+                if (parentRow) {
+                  catName = parentRow.name;
+                  subName = catRow.name;
+                } else {
+                  catName = catRow.name;
+                }
+              } else {
+                catName = catRow.name;
+              }
+            }
+          } catch {
+            /* Category unreadable — the overview shows none. */
+          }
+        }
+        /* ---- M8 (§5L): related products — same store, same
+         * category family, real published products only. A product
+         * whose category_id is a CHILD row relates by its parent
+         * category too (siblings), and a parent-category product
+         * relates by its children. When the product has no category
+         * — or the family yields nothing — the fallback is the
+         * store's newest products (the previous LP-only behaviour),
+         * so the LP related section never goes empty for a reason
+         * the seller cannot see. Unpublished products never appear
+         * (is_active = true). Any failure leaves the list empty and
+         * the page renders without it. */
+        try {
+          const family = new Set<string>();
+          if (catId) {
+            family.add(catId);
+            if (catParentId) family.add(catParentId);
+            type FamilyRow = { id: string; parent_id: string | null };
+            const { data: catList } = await sb
+              .from("categories")
+              .select("id, parent_id")
+              .eq("vendor_id", vendorRow.id);
+            const rows = (catList ?? []) as FamilyRow[];
+            for (const r of rows) {
+              if (r.parent_id === catId) family.add(r.id);
+              if (catParentId && r.parent_id === catParentId)
+                family.add(r.id);
+            }
+          }
+          if (family.size > 0) {
+            const { data: famData, error: famErr } = await sb
+              .from("products")
+              .select(PRODUCT_COLUMNS)
+              .eq("vendor_id", vendorRow.id)
+              .eq("is_active", true)
+              .neq("id", (p as Product).id)
+              .in("category_id", [...family])
+              .order("created_at", { ascending: false })
+              .limit(8);
+            if (!famErr && famData) relatedRows = famData as Product[];
+          }
+          if (relatedRows.length === 0) {
             const { data: relData, error: relErr } = await sb
               .from("products")
               .select(PRODUCT_COLUMNS)
@@ -624,38 +829,51 @@ export default function ProductLandingPage() {
               .order("created_at", { ascending: false })
               .limit(8);
             if (!relErr && relData) relatedRows = relData as Product[];
-          } catch {
-            /* Related products are optional — the landing page
-             * renders without them. */
           }
+        } catch {
+          /* Related products are optional — the page renders
+           * without them. */
+        }
+        /* ---- M7: new 0023 columns, best-effort ----
+         * Separate query on purpose (see PRODUCT_0023_COLUMNS): the
+         * main product select above must keep working when 0023 has
+         * not run yet. Pre-0023 this query errors and the new fields
+         * simply stay empty. */
+        let extraFields: Partial<Product> = {};
+        try {
+          const { data: extraRow, error: extraErr } = await sb
+            .from("products")
+            .select(PRODUCT_0023_COLUMNS)
+            .eq("id", (p as Product).id)
+            .single();
+          if (!extraErr && extraRow) {
+            extraFields = extraRow as Partial<Product>;
+          }
+        } catch {
+          /* 0023 not run yet — new fields stay empty. */
         }
         if (!cancelled) {
           setVendor(vendorRow);
-          setProduct(p as Product);
+          setProduct({ ...(p as Product), ...extraFields });
+          setCategoryName(catName);
+          setSubcategoryName(subName);
           setLp(lpRow);
           setRelatedProducts(relatedRows);
-          // Real variants only: auto-select the first in-stock size/color
-          // pair so the variant is recorded with the order. A single
-          // { size: "Standard", color: "Black" } variant means the vendor
-          // entered no variants — no picker, no selection.
-          const vs = (((p as Product).variants ?? []) as ProductVariant[]).filter(
-            (v) => v && (v.size || v.color)
-          );
-          const real =
-            vs.length > 1 ||
-            (vs.length === 1 && !(vs[0].size === "Standard" && vs[0].color === "Black"));
-          if (real) {
-            const firstSize = [...new Set(vs.map((v) => v.size).filter(Boolean))].find(
-              (s) => vs.some((v) => v.size === s && Number(v.stock) > 0)
+          // Real variants only: auto-select the FIRST in-stock
+          // combination (all axes) so the variant is recorded with
+          // the order. A single { options: { Size: "Standard",
+          // Color: "Black" } } combo means the vendor entered no
+          // variants — no picker, no selection. (M7 §5D: generalised
+          // from the old Size/Color-only auto-select.)
+          const vs = ((p as Product).variants ?? [])
+            .map((v) => normalizeVariantCombo(v))
+            .filter(
+              (v): v is VariantCombo =>
+                v !== null && Object.keys(v.options).length > 0
             );
-            if (firstSize) {
-              setSize(firstSize);
-              const firstColor = [...new Set(vs.map((v) => v.color).filter(Boolean))].find(
-                (c) =>
-                  (vs.find((v) => v.size === firstSize && v.color === c)?.stock ?? 0) > 0
-              );
-              if (firstColor) setColor(firstColor);
-            }
+          if (checkRealVariants(vs)) {
+            const firstInStock = vs.find((v) => v.stock > 0);
+            if (firstInStock) setSelection({ ...firstInStock.options });
           }
           setLoading(false);
         }
@@ -1034,22 +1252,27 @@ export default function ProductLandingPage() {
     setQty(next);
   }
 
-  /* Variant pickers: tapping the selected option clears it. The quantity
-   * is clamped to the newly selected combination's stock. */
-  function clampQtyToVariant(s: string, c: string) {
-    if (!s || !c) return;
-    const stock = variantFor(s, c)?.stock ?? 0;
-    if (stock > 0) setQty((q) => Math.min(q, Math.max(1, stock)));
+  /* M7 (§5D): one picker per axis. Tapping the selected option clears
+   * that axis. The quantity is clamped to the newly matched
+   * combination's stock. */
+  function optionDisabled(axis: string, value: string): boolean {
+    if (!hasRealVariants) return false;
+    return !variants.some((v) => {
+      if (v.options[axis] !== value || v.stock <= 0) return false;
+      return Object.entries(selection).every(
+        ([a, val]) => a === axis || v.options[a] === val
+      );
+    });
   }
-  function pickSize(next: string) {
-    const s = size === next ? "" : next;
-    setSize(s);
-    clampQtyToVariant(s, color);
-  }
-  function pickColor(next: string) {
-    const c = color === next ? "" : next;
-    setColor(c);
-    clampQtyToVariant(size, c);
+  function pickOption(axis: string, value: string) {
+    const next = { ...selection };
+    if (next[axis] === value) delete next[axis];
+    else next[axis] = value;
+    setSelection(next);
+    const matched = matchVariantCombo(variants, next);
+    if (matched && matched.stock > 0) {
+      setQty((q) => Math.min(q, Math.max(1, matched.stock)));
+    }
   }
 
   /* ---- Review form: POSTs to /api/reviews (stored as 'pending') ---- */
@@ -1108,59 +1331,128 @@ export default function ProductLandingPage() {
         approvedReviews.length
       : 0;
 
+  /* M8 (§5J): star breakdown from the REAL approved reviews —
+   * counts per star (index 0 = 1 star … 4 = 5 stars). Never
+   * invented: all zeros when there are no reviews. */
+  const ratingBreakdown = useMemo(() => {
+    const counts = [0, 0, 0, 0, 0];
+    for (const r of approvedReviews) {
+      const n = Math.round(Number(r.rating) || 0);
+      if (n >= 1 && n <= 5) counts[n - 1] += 1;
+    }
+    return counts;
+  }, [approvedReviews]);
+
   /* ---- Derived values ---- */
   const images = useMemo(() => (product?.images ?? []).filter(Boolean), [product]);
   const video = useMemo(() => toVideoEmbed(product?.video_url), [product]);
-  const unitPrice = product ? (product.offer_price ?? product.regular_price) : 0;
-  const hasDiscount =
-    !!product && product.offer_price != null && product.offer_price < product.regular_price;
-  const savings =
-    hasDiscount && product ? product.regular_price - (product.offer_price as number) : 0;
-  const savingsPct =
-    hasDiscount && product ? Math.round((savings / product.regular_price) * 100) : 0;
-  const inStock = (product?.stock_quantity ?? 0) > 0;
 
-  /* ---- Real variants (size/color/stock as stored by the dashboard) ----
+  /* ---- Real variants (combos as stored by the dashboard) ----
    * Only the product's own options are offered — never hardcoded sizes
-   * or colours. A single { size: "Standard", color: "Black" } variant
-   * is the dashboard's "no variants" placeholder: no picker at all. */
+   * or colours. A single { options: { Size: "Standard",
+   * Color: "Black" } } combo is the dashboard's "no variants"
+   * placeholder: no picker at all. (M5 §3E: every stored combo is
+   * normalised to the new shape here, so legacy { size, color }
+   * rows read exactly like new { options } rows. M7 §5D: the pickers
+   * below are generalised to ALL axes via variantAxesOf.) */
   const variants = useMemo(
-    () => (product?.variants ?? []).filter((v) => v && (v.size || v.color)),
+    () =>
+      (product?.variants ?? [])
+        .map((v) => normalizeVariantCombo(v))
+        .filter(
+          (v): v is VariantCombo =>
+            v !== null && Object.keys(v.options).length > 0
+        ),
     [product]
   );
-  const hasRealVariants =
-    variants.length > 1 ||
-    (variants.length === 1 &&
-      !(variants[0].size === "Standard" && variants[0].color === "Black"));
-  const sizes = useMemo(
-    () => [...new Set(variants.map((v) => v.size).filter(Boolean))],
-    [variants]
+  const hasRealVariants = useMemo(() => checkRealVariants(variants), [variants]);
+  /* M7 (§5D): one picker per axis, in canonical order (Size, Color,
+   * Material, Model, then A–Z). */
+  const axes = useMemo(() => variantAxesOf(variants), [variants]);
+  const allAxesSelected = axes.every((a) => Boolean(selection[a]?.trim()));
+  /* Exact-set match: a partial selection matches nothing, so the
+   * price/SKU/stock below fall back to the product's own values
+   * until every axis is chosen. */
+  const selectedVariant = useMemo(
+    () =>
+      hasRealVariants && Object.keys(selection).length > 0
+        ? matchVariantCombo(variants, selection)
+        : undefined,
+    [hasRealVariants, variants, selection]
   );
-  const colors = useMemo(
-    () => [...new Set(variants.map((v) => v.color).filter(Boolean))],
-    [variants]
-  );
-  const variantFor = (s: string, c: string) =>
-    variants.find((v) => v.size === s && v.color === c);
-  /* An option is disabled when no in-stock variant exists for it (given
-   * the other axis, when one is already chosen). */
-  const sizeDisabled = (s: string) => {
-    if (!hasRealVariants) return false;
-    if (color) return (variantFor(s, color)?.stock ?? 0) <= 0;
-    return !variants.some((v) => v.size === s && v.stock > 0);
-  };
-  const colorDisabled = (c: string) => {
-    if (!hasRealVariants) return false;
-    if (size) return (variantFor(size, c)?.stock ?? 0) <= 0;
-    return !variants.some((v) => v.color === c && v.stock > 0);
-  };
-  const selectedVariant = size && color ? variantFor(size, color) : undefined;
   const variantOutOfStock =
-    hasRealVariants && size !== "" && color !== "" && (selectedVariant?.stock ?? 0) <= 0;
+    hasRealVariants && allAxesSelected && (selectedVariant?.stock ?? 0) <= 0;
   /* With real variants the order must carry one: a missing or
    * out-of-stock combination cannot be ordered. */
   const variantInvalid =
-    hasRealVariants && (!size || !color || variantOutOfStock);
+    hasRealVariants && (!allAxesSelected || variantOutOfStock);
+  /* M7 (§5C/§5D): the selected variant's own price, when the seller
+   * set a positive one, IS the unit price; otherwise the product's
+   * offer_price ?? regular_price. Subtotal and every order-form total
+   * already derive from unitPrice, so they follow automatically. */
+  const basePrice = product ? (product.offer_price ?? product.regular_price) : 0;
+  const unitPrice =
+    selectedVariant != null &&
+    typeof selectedVariant.price === "number" &&
+    selectedVariant.price > 0
+      ? selectedVariant.price
+      : basePrice;
+  /* Discount badge / savings are computed against the price actually
+   * paid (unitPrice), never a stale offer price. hasOffer
+   * (offer_price < regular_price) still gates the "ends tonight"
+   * countdown — a cheaper variant alone is not a time-limited offer. */
+  const hasDiscount = !!product && unitPrice < product.regular_price;
+  const hasOffer =
+    !!product && product.offer_price != null && product.offer_price < product.regular_price;
+  const savings =
+    hasDiscount && product ? product.regular_price - unitPrice : 0;
+  const savingsPct =
+    hasDiscount && product ? Math.round((savings / product.regular_price) * 100) : 0;
+  const inStock = (product?.stock_quantity ?? 0) > 0;
+  /* M7 (§5D): the SKU actually being bought — the variant's own SKU
+   * when the seller set one, else the product SKU. */
+  const displaySku =
+    selectedVariant?.sku?.trim() || product?.sku?.trim() || "";
+  /* M7 (§5D): the image actually being bought — the variant's own
+   * image when set, else the selected gallery image. */
+  const displayedImage =
+    selectedVariant?.image?.trim() ||
+    images[Math.min(selectedImage, images.length - 1)];
+  /* M7 (§5A): fullscreen zoom browses the variant image (when one is
+   * selected) followed by the product images. */
+  const zoomImages = useMemo(() => {
+    const list = [...images];
+    const vImg = selectedVariant?.image?.trim();
+    if (vImg && !list.includes(vImg)) list.unshift(vImg);
+    return list;
+  }, [images, selectedVariant]);
+  const zoomSrc =
+    zoomIdx === null
+      ? ""
+      : zoomImages[Math.min(zoomIdx, zoomImages.length - 1)] ?? "";
+  const zoomAlt =
+    zoomSrc === ""
+      ? product?.title ?? ""
+      : (() => {
+          const i = images.indexOf(zoomSrc);
+          return i >= 0
+            ? product?.image_alt_texts?.[i]?.trim() || product?.title || ""
+            : product?.title || "";
+        })();
+  /* M7 (§5B): honest availability line for the overview — variant
+   * stock when a variant is chosen, product stock otherwise. */
+  let availabilityText = "Out of stock";
+  if (inStock && product) {
+    if (hasRealVariants) {
+      availabilityText = !allAxesSelected
+        ? "Select a variant to see availability"
+        : selectedVariant && selectedVariant.stock > 0
+          ? `In stock — ${selectedVariant.stock} available`
+          : "Out of stock";
+    } else {
+      availabilityText = `In stock — ${product.stock_quantity} available`;
+    }
+  }
   /* M6: the stepper can never offer more than the server's per-order
      ceiling (MAX_ORDER_QUANTITY) — the + button clamps to whichever
      is smaller, variant stock / total stock / the ceiling. */
@@ -1170,8 +1462,17 @@ export default function ProductLandingPage() {
       : Math.max(1, product?.stock_quantity ?? 1),
     MAX_ORDER_QUANTITY
   );
+  /* M8 (§5B): the product's own low-stock threshold wins when the
+   * seller set a positive one; otherwise the platform default
+   * LOW_STOCK_AT. Drives both the "Only X left" line and the stock
+   * bar below. */
+  const lowStockAt =
+    product?.low_stock_threshold != null &&
+    product.low_stock_threshold > 0
+      ? product.low_stock_threshold
+      : LOW_STOCK_AT;
   const isLowStock =
-    !!product && product.stock_quantity > 0 && product.stock_quantity <= LOW_STOCK_AT;
+    !!product && product.stock_quantity > 0 && product.stock_quantity <= lowStockAt;
   const stockPct = product
     ? Math.max(4, Math.min(100, Math.round((product.stock_quantity / STOCK_BAR_MAX) * 100)))
     : 0;
@@ -1232,6 +1533,33 @@ export default function ProductLandingPage() {
     }
     touchStartX.current = null;
   };
+
+  /* ---- M7 (§5A): fullscreen gallery preview ----
+   * Opens on the image currently displayed (the variant image when
+   * one is selected, else the selected thumbnail). Prev/next browse
+   * the zoom list; closing syncs the gallery to the image last
+   * viewed, when it is a product image. Esc / backdrop / ✕ close. */
+  const openZoom = () => {
+    setZoomIdx(selectedVariant?.image?.trim() ? 0 : selectedImage);
+  };
+  const closeZoom = () => {
+    if (zoomIdx !== null && zoomImages.length > 0) {
+      const src = zoomImages[Math.min(zoomIdx, zoomImages.length - 1)];
+      const i = images.indexOf(src);
+      if (i >= 0) setSelectedImage(i);
+    }
+    setZoomIdx(null);
+  };
+  useEffect(() => {
+    if (zoomIdx === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeZoom();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // closeZoom reads only the current zoom state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zoomIdx]);
 
   /* ---- Submit order ---- */
   async function handleSubmit(e: React.FormEvent) {
@@ -1330,24 +1658,22 @@ export default function ProductLandingPage() {
       el?.focus({ preventScroll: true });
       return;
     }
-    if (hasRealVariants && (!size || !color)) {
-      setSubmitError("Please choose a size and color before ordering.");
+    if (hasRealVariants && !allAxesSelected) {
+      setSubmitError("Please choose a variant before ordering.");
       return;
     }
     if (variantOutOfStock) {
-      setSubmitError("This size and color combination is out of stock — please choose another.");
+      setSubmitError("This variant combination is out of stock — please choose another.");
       return;
     }
 
     setSubmitting(true);
     setSubmitError("");
     try {
-      const variant = [
-        size ? `Size: ${size}` : "",
-        color ? `Color: ${color}` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
+      /* M7 (§5D): canonical variant string, axes in canonical order
+         (Size, Color, Material, Model, then A–Z) — the same string
+         the create route parses generically. */
+      const variant = variantStringOf(selection);
       /* LP mode only: the customer started checkout (no-op without
        * a published landing page). Fires after validation passed,
        * right before the order POST. */
@@ -1825,54 +2151,37 @@ export default function ProductLandingPage() {
                     </div>
                   </div>
 
-                  {/* Size / Color — the product's REAL variants only, with
-                      out-of-stock options disabled. No picker at all when
-                      the product has no variants. */}
+                  {/* M7 (§5D): one picker per variant axis, from the
+                      product's REAL variants only, with out-of-stock
+                      options disabled. No picker at all when the
+                      product has no variants. */}
                   {hasRealVariants && (
                     <div className="mt-4 space-y-4">
-                      <div>
-                        <label className="text-sm font-bold text-gray-800">Size</label>
-                        <div className="mt-1.5 flex flex-wrap gap-2">
-                          {sizes.map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              disabled={sizeDisabled(s)}
-                              onClick={() => pickSize(s)}
-                              className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
-                                size === s
-                                  ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                                  : "border-gray-300 text-gray-700"
-                              }`}
-                            >
-                              {s}
-                            </button>
-                          ))}
+                      {axes.map((axis) => (
+                        <div key={axis}>
+                          <label className="text-sm font-bold text-gray-800">{axis}</label>
+                          <div className="mt-1.5 flex flex-wrap gap-2">
+                            {variantValuesOf(variants, axis).map((value) => (
+                              <button
+                                key={value}
+                                type="button"
+                                disabled={optionDisabled(axis, value)}
+                                onClick={() => pickOption(axis, value)}
+                                className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                  selection[axis] === value
+                                    ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                                    : "border-gray-300 text-gray-700"
+                                }`}
+                              >
+                                {value}
+                              </button>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                      <div>
-                        <label className="text-sm font-bold text-gray-800">Color</label>
-                        <div className="mt-1.5 flex flex-wrap gap-2">
-                          {colors.map((c) => (
-                            <button
-                              key={c}
-                              type="button"
-                              disabled={colorDisabled(c)}
-                              onClick={() => pickColor(c)}
-                              className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
-                                color === c
-                                  ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                                  : "border-gray-300 text-gray-700"
-                              }`}
-                            >
-                              {c}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                      ))}
                       {variantOutOfStock && (
                         <p className="text-xs font-semibold text-red-600">
-                          This size and color combination is out of stock — please choose another.
+                          This variant combination is out of stock — please choose another.
                         </p>
                       )}
                     </div>
@@ -2324,16 +2633,14 @@ export default function ProductLandingPage() {
                     <p className="text-sm font-bold leading-snug text-gray-900">
                       {product.title}
                     </p>
-                    {product.sku && product.sku.trim() !== "" && (
+                    {displaySku !== "" && (
                       <p className="mt-0.5 text-xs text-gray-500">
-                        SKU: {product.sku.trim()}
+                        SKU: {displaySku}
                       </p>
                     )}
-                    {(size || color) && (
+                    {variantStringOf(selection) !== "" && (
                       <p className="mt-0.5 text-xs text-gray-500">
-                        {[size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""]
-                          .filter(Boolean)
-                          .join(", ")}
+                        {variantStringOf(selection)}
                       </p>
                     )}
                     <p className="mt-0.5 text-xs text-gray-500">
@@ -2526,6 +2833,8 @@ export default function ProductLandingPage() {
             }}
             reviews={approvedReviews}
             related={lpRelated}
+            categoryName={categoryName}
+            subcategoryName={subcategoryName}
             purchaseSlot={purchaseSlot}
             onOrderNow={scrollToForm}
           />
@@ -2539,11 +2848,27 @@ export default function ProductLandingPage() {
                 onTouchStart={onTouchStart}
                 onTouchEnd={onTouchEnd}
               >
-                <img
-                  src={images[Math.min(selectedImage, images.length - 1)]}
-                  alt={product.title}
-                  className="h-full w-full object-cover"
-                />
+                {/* M7 (§5A): tap the main image for a fullscreen
+                    preview. The displayed image is the selected
+                    variant's own image when the seller set one, else
+                    the selected gallery image. */}
+                <button
+                  type="button"
+                  onClick={openZoom}
+                  aria-label="View image fullscreen"
+                  className="block h-full w-full cursor-zoom-in"
+                >
+                  <img
+                    src={displayedImage}
+                    alt={
+                      selectedVariant?.image?.trim()
+                        ? product.title
+                        : product.image_alt_texts?.[selectedImage]?.trim() ||
+                          product.title
+                    }
+                    className="h-full w-full object-cover"
+                  />
+                </button>
                 {images.length > 1 && (
                   <>
                     <button
@@ -2587,11 +2912,84 @@ export default function ProductLandingPage() {
                     >
                       <img
                         src={src}
-                        alt={`${product.title} ${i + 1}`}
+                        alt={
+                          product.image_alt_texts?.[i]?.trim() ||
+                          `${product.title} ${i + 1}`
+                        }
                         className="h-full w-full object-cover"
                       />
                     </button>
                   ))}
+                </div>
+              )}
+              {/* M7 (§5A): fullscreen preview — the selected image large,
+                  prev/next to browse, Esc / backdrop / ✕ to close.
+                  Mobile-friendly: full-screen dark overlay, big touch
+                  targets, the image fits the viewport. */}
+              {zoomIdx !== null && (
+                <div
+                  className="fixed inset-0 z-[70] flex items-center justify-center bg-black/90 p-4"
+                  onClick={closeZoom}
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Product image fullscreen preview"
+                >
+                  <button
+                    type="button"
+                    aria-label="Close preview"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeZoom();
+                    }}
+                    className="absolute right-4 top-4 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-white/90 text-xl font-bold text-gray-800 shadow"
+                  >
+                    ✕
+                  </button>
+                  {zoomImages.length > 1 && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label="Previous image"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setZoomIdx((i) =>
+                            i === null
+                              ? 0
+                              : (i - 1 + zoomImages.length) % zoomImages.length
+                          );
+                        }}
+                        className="absolute left-2 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-2xl font-bold text-gray-800 shadow sm:left-4"
+                      >
+                        ‹
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Next image"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setZoomIdx((i) =>
+                            i === null ? 0 : (i + 1) % zoomImages.length
+                          );
+                        }}
+                        className="absolute right-2 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-2xl font-bold text-gray-800 shadow sm:right-4"
+                      >
+                        ›
+                      </button>
+                    </>
+                  )}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={zoomSrc}
+                    alt={zoomAlt}
+                    className="max-h-[85vh] max-w-full object-contain"
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                  {zoomImages.length > 1 && (
+                    <span className="absolute bottom-4 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold text-white">
+                      {Math.min((zoomIdx ?? 0) + 1, zoomImages.length)} /{" "}
+                      {zoomImages.length}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -2618,6 +3016,13 @@ export default function ProductLandingPage() {
           <h1 className="mt-4 text-xl font-extrabold leading-snug sm:text-2xl">
             {product.title}
           </h1>
+          {/* M7 (§5B): short description directly under the title —
+              hidden when the seller left it empty. */}
+          {product.short_description?.trim() && (
+            <p className="mt-2 text-[15px] leading-relaxed text-gray-600">
+              {product.short_description.trim()}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <span className="text-2xl font-extrabold" style={{ color: BRAND }}>
               {fmt(unitPrice)}
@@ -2633,12 +3038,69 @@ export default function ProductLandingPage() {
               </>
             )}
           </div>
+          {/* M7 (§5C): seller's offer note, verbatim, under the price —
+              hidden when empty. Never a fake discount: the % above is
+              always computed from regular vs the price actually paid. */}
+          {product.offer_info?.trim() && (
+            <p className="mt-2 inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">
+              {product.offer_info.trim()}
+            </p>
+          )}
           {product.free_delivery_above !== null &&
             product.free_delivery_above !== undefined && (
               <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
                 FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
               </p>
             )}
+          {/* M7 (§5B): overview facts — only rows with real data, plus
+              availability (always real). Brand / Category /
+              Subcategory / SKU / Tags come from the seller's own
+              record; SKU and availability follow the selected variant. */}
+          <dl className="mt-3 space-y-1.5 text-sm">
+            {product.brand?.trim() && (
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0 font-bold text-gray-500">Brand</dt>
+                <dd className="text-gray-800">{product.brand.trim()}</dd>
+              </div>
+            )}
+            {categoryName && (
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0 font-bold text-gray-500">Category</dt>
+                <dd className="text-gray-800">{categoryName}</dd>
+              </div>
+            )}
+            {subcategoryName && (
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0 font-bold text-gray-500">Subcategory</dt>
+                <dd className="text-gray-800">{subcategoryName}</dd>
+              </div>
+            )}
+            {displaySku !== "" && (
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0 font-bold text-gray-500">SKU</dt>
+                <dd className="text-gray-800">{displaySku}</dd>
+              </div>
+            )}
+            {(product.tags ?? []).filter(Boolean).length > 0 && (
+              <div className="flex gap-2">
+                <dt className="w-24 shrink-0 font-bold text-gray-500">Tags</dt>
+                <dd className="flex flex-wrap gap-1.5">
+                  {(product.tags ?? []).filter(Boolean).map((t) => (
+                    <span
+                      key={t}
+                      className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            )}
+            <div className="flex gap-2">
+              <dt className="w-24 shrink-0 font-bold text-gray-500">Availability</dt>
+              <dd className="text-gray-800">{availabilityText}</dd>
+            </div>
+          </dl>
         </section>
         )}
 
@@ -2647,7 +3109,7 @@ export default function ProductLandingPage() {
             showing "Special offer ends in" on a full-price product would
             invent an offer that does not exist. */}
         <section className="mt-4 rounded-2xl border border-orange-100 bg-orange-50 p-4">
-          {hasDiscount && (
+          {hasOffer && (
             <>
               <p className="text-sm font-bold text-orange-800">
                 Special offer ends in:
@@ -2668,7 +3130,7 @@ export default function ProductLandingPage() {
               </div>
             </>
           )}
-          <div className={hasDiscount ? "mt-4" : ""}>
+          <div className={hasOffer ? "mt-4" : ""}>
             <p
               className={`text-sm font-bold ${isLowStock ? "text-red-600" : "text-gray-700"}`}
             >
@@ -2707,12 +3169,46 @@ export default function ProductLandingPage() {
           </section>
         )}
 
-        {!lpMode && product.description && (
+        {/* M8 (§5F): full description + seller features + usage
+            instructions, each its own block, shown only when filled.
+            Benefits live in "Why Buy This Product?" above
+            (bullet_benefits) — they are NOT repeated here. The whole
+            section hides when all three are empty (cannot happen for
+            the description, which the form requires, but coded
+            defensively). */}
+        {!lpMode &&
+          (product.description?.trim() !== "" ||
+            (product.features ?? []).filter(Boolean).length > 0 ||
+            product.usage_instructions && product.usage_instructions.trim() !== "") && (
           <section className="mt-6">
             <h2 className="text-lg font-extrabold">Product Description</h2>
-            <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-              {product.description}
-            </p>
+            {product.description?.trim() !== "" && (
+              <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                {product.description}
+              </p>
+            )}
+            {(product.features ?? []).filter(Boolean).length > 0 && (
+              <>
+                <h3 className="mt-4 text-base font-extrabold text-gray-900">
+                  Product Features
+                </h3>
+                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
+                  {(product.features ?? []).filter(Boolean).map((f, i) => (
+                    <li key={i}>{f}</li>
+                  ))}
+                </ul>
+              </>
+            )}
+            {product.usage_instructions && product.usage_instructions.trim() !== "" && (
+              <>
+                <h3 className="mt-4 text-base font-extrabold text-gray-900">
+                  Usage Instructions
+                </h3>
+                <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+                  {product.usage_instructions.trim()}
+                </p>
+              </>
+            )}
           </section>
         )}
 
@@ -2745,17 +3241,21 @@ export default function ProductLandingPage() {
                 <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
                 <td className="py-2 text-gray-800">{product.title}</td>
               </tr>
-              {product.sku && product.sku.trim() !== "" && (
+              {displaySku !== "" && (
                 <tr className="border-b border-gray-100">
                   <td className="py-2 pr-2 font-bold text-gray-500">SKU</td>
-                  <td className="py-2 text-gray-800">{product.sku.trim()}</td>
+                  <td className="py-2 text-gray-800">{displaySku}</td>
                 </tr>
               )}
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Price</td>
                 <td className="py-2 text-gray-800">
-                  ৳{product.offer_price ?? product.regular_price}
-                  {product.offer_price && <span className="ml-2 text-gray-400 line-through">৳{product.regular_price}</span>}
+                  {fmt(unitPrice)}
+                  {unitPrice < product.regular_price && (
+                    <span className="ml-2 text-gray-400 line-through">
+                      {fmt(product.regular_price)}
+                    </span>
+                  )}
                 </td>
               </tr>
               <tr className="border-b border-gray-100">
@@ -2805,6 +3305,129 @@ export default function ProductLandingPage() {
                   <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
                 </tr>
               )}
+              {/* M8 (§5G/§5I): warranty duration + details — only
+                  when the seller filled them. Weight / package
+                  dimensions are delivery fields (M6) and are NOT
+                  duplicated into specifications. */}
+              {product.warranty_duration && product.warranty_duration.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Duration</td>
+                  <td className="py-2 text-gray-800">{product.warranty_duration.trim()}</td>
+                </tr>
+              )}
+              {product.warranty_details && product.warranty_details.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Details</td>
+                  <td className="py-2 text-gray-800">{product.warranty_details.trim()}</td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </section>
+        )}
+
+        {/* M8 (§5H): delivery information — the real per-product
+            charges, processing time and conditions. Each line shows
+            only when it has a real value; the free-delivery note
+            appears only when the seller set a threshold. The same
+            charges also appear in the Specifications table above
+            (pre-existing); this is the dedicated delivery section
+            the prompt asks for. */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Delivery Information</h2>
+          <ul className="mt-2 space-y-1.5 text-[15px] text-gray-700">
+            <li>
+              <span className="font-bold text-gray-800">Inside Dhaka: </span>
+              {product.delivery_inside_dhaka > 0
+                ? fmt(product.delivery_inside_dhaka)
+                : "Free"}
+            </li>
+            <li>
+              <span className="font-bold text-gray-800">Outside Dhaka: </span>
+              {product.delivery_outside_dhaka > 0
+                ? fmt(product.delivery_outside_dhaka)
+                : "Free"}
+            </li>
+            {product.processing_time && product.processing_time.trim() !== "" && (
+              <li>
+                <span className="font-bold text-gray-800">Processing Time: </span>
+                {product.processing_time.trim()}
+              </li>
+            )}
+            {product.delivery_info && product.delivery_info.trim() !== "" && (
+              <li className="whitespace-pre-line">
+                <span className="font-bold text-gray-800">Delivery Conditions: </span>
+                {product.delivery_info.trim()}
+              </li>
+            )}
+            {product.free_delivery_above !== null &&
+              product.free_delivery_above !== undefined && (
+                <li>
+                  <span className="font-bold text-gray-800">Free Delivery: </span>
+                  FREE on orders of {fmt(Number(product.free_delivery_above))} or more
+                </li>
+              )}
+            <li>Cash on Delivery — pay when you receive the product.</li>
+          </ul>
+        </section>
+        )}
+
+        {/* M8 (§5I): return / refund / warranty — seller-configured
+            lines only. Return Period falls back to the platform
+            default of {RETURN_POLICY_DAYS} days (the form promises
+            this in its hint) and is LABELLED as the platform
+            default — never presented as the seller's own policy.
+            No policy the seller did not configure is ever invented. */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Return, Refund &amp; Warranty</h2>
+          <table className="mt-2 w-full text-sm">
+            <tbody>
+              {product.return_policy && product.return_policy.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Return Policy</td>
+                  <td className="py-2 whitespace-pre-line text-gray-800">{product.return_policy.trim()}</td>
+                </tr>
+              )}
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Return Period</td>
+                <td className="py-2 text-gray-800">
+                  {product.return_period && product.return_period.trim() !== ""
+                    ? product.return_period.trim()
+                    : `${RETURN_POLICY_DAYS} days (platform default)`}
+                </td>
+              </tr>
+              {product.refund_policy && product.refund_policy.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Refund Policy</td>
+                  <td className="py-2 whitespace-pre-line text-gray-800">{product.refund_policy.trim()}</td>
+                </tr>
+              )}
+              {product.replacement_policy && product.replacement_policy.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Replacement Policy</td>
+                  <td className="py-2 whitespace-pre-line text-gray-800">{product.replacement_policy.trim()}</td>
+                </tr>
+              )}
+              {product.warranty && product.warranty.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
+                  <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
+                </tr>
+              )}
+              {product.warranty_duration && product.warranty_duration.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Duration</td>
+                  <td className="py-2 text-gray-800">{product.warranty_duration.trim()}</td>
+                </tr>
+              )}
+              {product.warranty_details && product.warranty_details.trim() !== "" && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Details</td>
+                  <td className="py-2 text-gray-800">{product.warranty_details.trim()}</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </section>
@@ -2829,20 +3452,55 @@ export default function ProductLandingPage() {
           </section>
         )}
 
-        {/* Customer reviews (approved only) + write a review */}
+        {/* Customer reviews (approved only) + write a review.
+            M8 (§5J): rating breakdown is computed from the real
+            approved reviews (ratingBreakdown). NO "Verified Purchase"
+            label: the reviews table (migration 0007) has no order
+            link and no verified flag, and /api/reviews never sees
+            an order — there is no honest way to know a reviewer
+            bought this product, so the label is never shown. NO
+            customer review images: /api/reviews POST accepts no
+            images and the reviews table stores none — only the
+            seller-shared photos above (product.review_images) exist,
+            already labelled as seller photos. */}
         {!lpMode && (
         <section className="mt-6">
           <h2 className="text-lg font-extrabold">Customer Reviews</h2>
           {reviewsLoading ? (
             <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
           ) : approvedReviews.length === 0 ? (
-            <p className="mt-2 text-sm text-gray-600">No customer reviews yet.</p>
+            <p className="mt-2 text-sm text-gray-600">Be the first to review this product.</p>
           ) : (
             <>
               <p className="mt-2 text-sm font-bold text-gray-800">
                 {avgRating.toFixed(1)} ★ ({approvedReviews.length}{" "}
                 {approvedReviews.length === 1 ? "review" : "reviews"})
               </p>
+              <div className="mt-3 space-y-1.5" aria-label="Rating breakdown">
+                {[5, 4, 3, 2, 1].map((stars) => {
+                  const count = ratingBreakdown[stars - 1];
+                  const pct =
+                    approvedReviews.length > 0
+                      ? Math.round((count / approvedReviews.length) * 100)
+                      : 0;
+                  return (
+                    <div key={stars} className="flex items-center gap-2 text-xs">
+                      <span className="w-7 shrink-0 font-bold text-gray-700">
+                        {stars} ★
+                      </span>
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-200">
+                        <div
+                          className="h-full rounded-full bg-amber-500"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                      <span className="w-6 shrink-0 text-right font-bold text-gray-500">
+                        {count}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
               <ul className="mt-3 space-y-3">
                 {approvedReviews.map((r, i) => (
                   <li key={i} className="rounded-xl border border-gray-100 bg-gray-50 p-3.5">
@@ -2878,6 +3536,99 @@ export default function ProductLandingPage() {
         )}
 
         {lpMode && reviewForm}
+
+        {/* M8 (§5K): seller & store information — public facts only:
+            store name, logo and a Visit Store link. No phone, no
+            payment details. NO "Verified Seller" badge: the vendors
+            table has no verified flag (migration 0001) and no
+            verification process exists, so showing one would be a
+            fake claim. */}
+        {!lpMode && (
+        <section className="mt-6">
+          <h2 className="text-lg font-extrabold">Sold By</h2>
+          <div className="mt-3 flex items-center gap-3 rounded-xl border border-gray-100 bg-gray-50 p-3.5">
+            {vendor.logo_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={vendor.logo_url}
+                alt={vendor.store_name}
+                className="h-11 w-11 shrink-0 rounded-full object-cover"
+              />
+            ) : (
+              <div
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-extrabold text-white"
+                style={{ backgroundColor: BRAND }}
+              >
+                {vendor.store_name.charAt(0).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-gray-900">
+                {vendor.store_name}
+              </p>
+              <a
+                href={`/${vendor.store_slug}`}
+                className="text-sm font-bold"
+                style={{ color: BRAND }}
+              >
+                Visit Store →
+              </a>
+            </div>
+          </div>
+        </section>
+        )}
+
+        {/* M8 (§5L): related products — same store, same category
+            family (see the load effect), real published products
+            only. Nothing renders when there are none. */}
+        {!lpMode && relatedProducts.length > 0 && (
+          <section className="mt-6">
+            <h2 className="text-lg font-extrabold">Related Products</h2>
+            <div className="mt-3 grid grid-cols-2 gap-3">
+              {relatedProducts.map((r) => {
+                const rImg = (r.images ?? []).filter(Boolean)[0];
+                const rPrice = r.offer_price ?? r.regular_price;
+                const rDiscount =
+                  r.offer_price !== null && r.offer_price < r.regular_price;
+                return (
+                  <a
+                    key={r.id}
+                    href={`/${vendor.store_slug}/${r.slug}`}
+                    className="flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white"
+                  >
+                    {rImg ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={rImg}
+                        alt={r.title}
+                        loading="lazy"
+                        className="aspect-square w-full object-cover"
+                      />
+                    ) : (
+                      <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-xs text-gray-500">
+                        No image
+                      </span>
+                    )}
+                    <span className="line-clamp-2 px-2.5 pt-2 text-[13px] font-bold leading-snug text-gray-900">
+                      {r.title}
+                    </span>
+                    <span
+                      className="px-2.5 pb-2.5 pt-1 text-sm font-extrabold"
+                      style={{ color: BRAND }}
+                    >
+                      {fmt(rPrice)}
+                      {rDiscount && (
+                        <span className="ml-1.5 text-xs font-normal text-gray-400 line-through">
+                          {fmt(r.regular_price)}
+                        </span>
+                      )}
+                    </span>
+                  </a>
+                );
+              })}
+            </div>
+          </section>
+        )}
 
         {!lpMode && purchaseSlot}
       </main>

@@ -1,17 +1,21 @@
 /**
- * Love Bazar SaaS — Product page SEO layout (Module 6).
+ * Love Bazar SaaS — Product page SEO layout (Module 6, M8).
  *
  * Server component wrapping the client product page
  * (app/[store_slug]/[product_slug]/page.tsx). The page itself is a
  * client component and cannot export generateMetadata, so this layout
  * does it: title / description / canonical / Open Graph / Twitter
- * from the published landing page's SEO fields when one exists, with
- * a product fallback — plus a Product JSON-LD script.
+ * from the PRODUCT's own SEO fields first (M8, migration 0023),
+ * then the published landing page's SEO fields when one exists, then
+ * generated defaults — plus a Product JSON-LD script.
  *
  * Reads are small and explicit-column (never buying_cost) via the anon
- * key. Any miss or error returns minimal generic metadata / children
- * only — this layout never throws and never changes the page's
- * behaviour; it only wraps children.
+ * key. The 0023 columns and the reviews aggregate are separate
+ * best-effort queries: selecting a column that does not exist yet
+ * fails the whole select, so until Md runs 0023 the layout falls
+ * back exactly as before. Any miss or error returns minimal generic
+ * metadata / children only — this layout never throws and never
+ * changes the page's behaviour; it only wraps children.
  */
 
 import type { Metadata } from "next";
@@ -32,6 +36,17 @@ type SeoProduct = {
   stock_quantity: number;
   images: string[] | null;
   description: string | null;
+  /** Seller's SKU (migration 0010, live). */
+  sku: string | null;
+};
+/** M8: product-level SEO fields (migration 0023) — fetched
+ * best-effort, never in the main select (see fetchSeoData). */
+type SeoProductExtra = {
+  brand: string | null;
+  short_description: string | null;
+  seo_title: string | null;
+  meta_description: string | null;
+  seo_keywords: string | null;
 };
 type SeoLp = {
   seo_title: string | null;
@@ -39,7 +54,17 @@ type SeoLp = {
   og_image: string | null;
 };
 
-type SeoData = { vendor: SeoVendor; product: SeoProduct; lp: SeoLp | null };
+type SeoData = {
+  vendor: SeoVendor;
+  product: SeoProduct;
+  extra: SeoProductExtra | null;
+  lp: SeoLp | null;
+  /** Real approved reviews only (anon-readable, migration 0007
+   * reviews_public_read) — null when unreadable or empty, so
+   * aggregateRating is emitted only from real data, never
+   * fabricated. */
+  reviewAgg: { average: number; count: number } | null;
+};
 
 /** Vendor + product + (when it exists) the published primary landing
  * page's SEO fields. Null on any miss/error. */
@@ -64,13 +89,53 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
     const { data: p, error: pErr } = await sb
       .from("products")
       .select(
-        "id, title, regular_price, offer_price, stock_quantity, images, description"
+        "id, title, regular_price, offer_price, stock_quantity, images, description, sku"
       )
       .eq("vendor_id", (v as SeoVendor).id)
       .eq("slug", params.product_slug)
       .eq("is_active", true)
       .single();
     if (pErr || !p) return null;
+
+    /* M8: product-level SEO fields — separate best-effort query so
+     * the layout keeps working until Md runs migration 0023
+     * (selecting a column that does not exist yet fails the whole
+     * select, and the metadata would go blank). */
+    let extra: SeoProductExtra | null = null;
+    try {
+      const { data: extraData, error: extraErr } = await sb
+        .from("products")
+        .select(
+          "brand, short_description, seo_title, meta_description, seo_keywords"
+        )
+        .eq("id", (p as SeoProduct).id)
+        .single();
+      if (!extraErr && extraData) extra = extraData as SeoProductExtra;
+    } catch {
+      /* 0023 not run yet — product SEO stays empty, the LP /
+         generated fallbacks below take over. */
+    }
+
+    /* M8: real approved reviews for aggregateRating — anon can read
+     * approved reviews only (migration 0007 reviews_public_read).
+     * Any failure means "no aggregateRating", never a fabricated
+     * one. Capped at 1000 rows, far past any realistic product. */
+    let reviewAgg: SeoData["reviewAgg"] = null;
+    try {
+      const { data: rData, error: rErr } = await sb
+        .from("reviews")
+        .select("rating")
+        .eq("product_id", (p as SeoProduct).id)
+        .eq("status", "approved")
+        .limit(1000);
+      if (!rErr && rData && rData.length > 0) {
+        const rows = rData as { rating: number }[];
+        const sum = rows.reduce((s, r) => s + (Number(r.rating) || 0), 0);
+        reviewAgg = { average: sum / rows.length, count: rows.length };
+      }
+    } catch {
+      /* Reviews unreadable — no aggregateRating. */
+    }
 
     let lp: SeoLp | null = null;
     try {
@@ -87,14 +152,25 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
          SEO falls back to the product. */
     }
 
-    return { vendor: v as SeoVendor, product: p as SeoProduct, lp };
+    return {
+      vendor: v as SeoVendor,
+      product: p as SeoProduct,
+      extra,
+      lp,
+      reviewAgg,
+    };
   } catch {
     return null;
   }
 }
 
+/* M8 precedence (documented): product SEO fields > landing-page
+ * SEO (where it exists) > generated defaults. The LP fallback is
+ * kept exactly as before — it only lost first place to the
+ * product's own fields. */
 function seoTitle(data: SeoData): string {
   return (
+    data.extra?.seo_title?.trim() ||
     data.lp?.seo_title?.trim() ||
     `${data.product.title} | ${data.vendor.store_name}`
   );
@@ -103,10 +179,24 @@ function seoTitle(data: SeoData): string {
 function seoDescription(data: SeoData): string {
   const fromProduct = (data.product.description ?? "").trim();
   return (
+    data.extra?.meta_description?.trim() ||
     data.lp?.seo_description?.trim() ||
+    data.extra?.short_description?.trim() ||
     (fromProduct ? fromProduct.slice(0, 160) : "") ||
     `${data.product.title} — order now with cash on delivery.`
   );
+}
+
+/** M8: seo_keywords are metadata only — never rendered as visible
+ * customer-facing text anywhere. */
+function seoKeywords(data: SeoData): string[] | undefined {
+  const raw = data.extra?.seo_keywords?.trim();
+  if (!raw) return undefined;
+  const list = raw
+    .split(",")
+    .map((k) => k.trim())
+    .filter(Boolean);
+  return list.length > 0 ? list : undefined;
 }
 
 function seoImage(data: SeoData): string | undefined {
@@ -126,11 +216,13 @@ export async function generateMetadata({
   if (!data) return {};
   const title = seoTitle(data);
   const description = seoDescription(data);
+  const keywords = seoKeywords(data);
   const canonical = `${SITE_URL}/${params.store_slug}/${params.product_slug}`;
   const image = seoImage(data);
   return {
     title,
     description,
+    ...(keywords ? { keywords } : {}),
     alternates: { canonical },
     openGraph: {
       title,
@@ -163,15 +255,26 @@ export default async function ProductLayout({
   let jsonLd: Record<string, unknown> | null = null;
   if (data) {
     const canonical = `${SITE_URL}/${params.store_slug}/${params.product_slug}`;
-    const image = (data.product.images ?? []).filter(Boolean)[0];
-    const description = (data.product.description ?? "").trim();
+    const images = (data.product.images ?? []).filter(Boolean);
+    /* M8: description follows the same precedence as the meta
+     * description (product SEO > LP SEO > short description >
+     * excerpt) — the JSON-LD description must match what search
+     * engines see in the meta tags. */
+    const description = seoDescription(data);
+    /* M8: the product's own brand wins; the store name is the
+     * fallback (it was the only brand before M8). */
+    const brandName = data.extra?.brand?.trim() || data.vendor.store_name;
     jsonLd = {
       "@context": "https://schema.org",
       "@type": "Product",
       name: data.product.title,
-      ...(image ? { image } : {}),
+      url: canonical,
+      ...(images.length > 0 ? { image: images } : {}),
       ...(description ? { description } : {}),
-      brand: { "@type": "Brand", name: data.vendor.store_name },
+      ...(data.product.sku?.trim()
+        ? { sku: data.product.sku.trim() }
+        : {}),
+      brand: { "@type": "Brand", name: brandName },
       offers: {
         "@type": "Offer",
         price: data.product.offer_price ?? data.product.regular_price,
@@ -182,6 +285,18 @@ export default async function ProductLayout({
             : "https://schema.org/OutOfStock",
         url: canonical,
       },
+      /* M8: aggregateRating ONLY when real approved reviews exist
+       * (reviewAgg from fetchSeoData) — real average + count, never
+       * fabricated, never shown for a product with no reviews. */
+      ...(data.reviewAgg
+        ? {
+            aggregateRating: {
+              "@type": "AggregateRating",
+              ratingValue: Number(data.reviewAgg.average.toFixed(1)),
+              reviewCount: data.reviewAgg.count,
+            },
+          }
+        : {}),
     };
   }
   return (

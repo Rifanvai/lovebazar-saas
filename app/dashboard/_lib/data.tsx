@@ -65,6 +65,10 @@ import {
 import { copyText, codAmount, code39Svg, deriveVipPhones, formatBdt, minutesSince, normalizePhone, playChime, productAmount, productRevenue, qrUrl, timeAgo } from "./helpers";
 import { maskPhone } from "../../../lib/utils/mask-phone";
 import { slugify } from "../../../lib/utils/slugify";
+/** M5 (Product System §3E): every stored variant combo is normalised
+ * to the new shape on read AND on write (see mapProductRow /
+ * saveProduct below). */
+import { normalizeVariantCombo } from "../../../lib/variants";
 
 export { formatBdt, maskPhone, qrUrl, codAmount, productAmount, productRevenue, normalizePhone, deriveVipPhones };
 
@@ -105,21 +109,53 @@ export type ProductFormInput = {
   video_url: string | null;
   description: string;
   bullet_benefits: string[];
-  review_images: string[];
   delivery_inside_dhaka: number;
   delivery_outside_dhaka: number;
   free_delivery_above: number | null;
-  open_box_check: boolean;
-  pinned: boolean;
-  allow_resellers: boolean;
-  wholesale_price: number | null;
   variants: ProductVariant[];
   is_active: boolean;
   category_id?: string | null;
   /** Landing Page Settings from the Add Product form (Module 3).
    * Absent for CSV-imported rows — the saveProduct extension below
-   * is a no-op there. */
+   * is a no-op there. M10 (2026-12-11): restored — the form passes
+   * it again after M2 removed it. */
   landingPage?: LpFormSettings;
+  /** M2 (Product System, migration 0023): Basic Info fields the form
+   * edits (Section 1). Optional in the input — saveProduct falls back
+   * to the edited product's stored values, so a caller that does not
+   * pass them (CSV import) never wipes them. */
+  brand?: string;
+  short_description?: string;
+  product_type?: string;
+  tags?: string[];
+  features?: string[];
+  usage_instructions?: string;
+  /** M2 (migration 0023): fields M3–M6 own the form UI for (Images
+   * alt texts, Pricing low-stock threshold, Delivery & Policies,
+   * SEO). Optional here for the same fallback reason — later modules
+   * only have to start passing them. */
+  weight_kg?: number | null;
+  package_length_cm?: number | null;
+  package_width_cm?: number | null;
+  package_height_cm?: number | null;
+  processing_time?: string;
+  delivery_info?: string;
+  return_policy?: string;
+  return_period?: string;
+  refund_policy?: string;
+  replacement_policy?: string;
+  warranty_duration?: string;
+  warranty_details?: string;
+  seo_title?: string;
+  meta_description?: string;
+  seo_keywords?: string;
+  image_alt_texts?: string[];
+  low_stock_threshold?: number | null;
+  /** M4 (migration 0023): short seller-entered offer note (prompt
+   * §3C). Optional in the input — saveProduct falls back to the
+   * edited product's stored value, so a caller that does not pass
+   * it never wipes it. */
+  offer_info?: string;
 };
 
 export type CouponFormInput = {
@@ -324,6 +360,10 @@ export type DashboardContextValue = {
   toggleReseller: (id: string) => Promise<void>;
   recoverLead: (lead: LeadRow) => Promise<void>;
   addCategory: (name: string) => Promise<string | null>;
+  /** M2 (Product System): create a subcategory under a top-level
+   * category. Returns the new row's id so the form can select it at
+   * once, or null on failure (the reason is toasted). */
+  addSubcategory: (name: string, parentId: string) => Promise<string | null>;
   renameCategory: (id: string, newName: string) => Promise<string | null>;
   deleteCategory: (id: string) => Promise<string | null>;
   updateProductStock: (id: string, qty: number) => Promise<void>;
@@ -391,14 +431,19 @@ export function useDashboard(): DashboardContextValue {
 /* ------------------------------------------------------------------ */
 
 function mapProductRow(p: Record<string, unknown>): ProductRow {
+  /* M5 (Product System §3E): variants are stored as combos
+   * { options, stock, price?, sku?, image? } (lib/variants.ts).
+   * Legacy { size, color, stock } rows normalise to the same shape
+   * on read, so every consumer sees one shape. A missing / non-array
+   * variants column means "no variants" — the single placeholder
+   * combo carries the total stock. An empty stored array stays
+   * empty (the form treats it as no variants). */
   const variantsRaw = p.variants;
   const variants: ProductVariant[] = Array.isArray(variantsRaw)
-    ? (variantsRaw as ProductVariant[]).map((v) => ({
-        size: String((v as ProductVariant)?.size ?? "Standard"),
-        color: String((v as ProductVariant)?.color ?? "Black"),
-        stock: Number((v as ProductVariant)?.stock ?? 0),
-      }))
-    : [{ size: "Standard", color: "Black", stock: Number(p.stock_quantity ?? 0) }];
+    ? (variantsRaw as unknown[])
+        .map((v) => normalizeVariantCombo(v))
+        .filter((v): v is ProductVariant => v !== null)
+    : [{ options: { Size: "Standard", Color: "Black" }, stock: Number(p.stock_quantity ?? 0) }];
   /* Optional fields (migration 0010). Tolerant of rows saved before the
    * migration ran — missing columns just read as empty. */
   const specificationsRaw = p.specifications;
@@ -442,6 +487,48 @@ function mapProductRow(p: Record<string, unknown>): ProductRow {
     variants,
     is_active: p.is_active !== false,
     category_id: (p.category_id as string | null) ?? null,
+    /* M2 (Product System, migration 0023). Same tolerance pattern as
+     * 0010 above: missing columns just read as empty until 0023 runs
+     * — never a crash, never a blank product. */
+    brand: typeof p.brand === "string" ? p.brand : "",
+    short_description: typeof p.short_description === "string" ? p.short_description : "",
+    product_type: typeof p.product_type === "string" ? p.product_type : "",
+    tags: Array.isArray(p.tags) ? (p.tags as string[]) : [],
+    features: Array.isArray(p.features) ? (p.features as string[]) : [],
+    usage_instructions: typeof p.usage_instructions === "string" ? p.usage_instructions : "",
+    weight_kg:
+      p.weight_kg === null || p.weight_kg === undefined ? null : Number(p.weight_kg),
+    package_length_cm:
+      p.package_length_cm === null || p.package_length_cm === undefined
+        ? null
+        : Number(p.package_length_cm),
+    package_width_cm:
+      p.package_width_cm === null || p.package_width_cm === undefined
+        ? null
+        : Number(p.package_width_cm),
+    package_height_cm:
+      p.package_height_cm === null || p.package_height_cm === undefined
+        ? null
+        : Number(p.package_height_cm),
+    processing_time: typeof p.processing_time === "string" ? p.processing_time : "",
+    delivery_info: typeof p.delivery_info === "string" ? p.delivery_info : "",
+    return_policy: typeof p.return_policy === "string" ? p.return_policy : "",
+    return_period: typeof p.return_period === "string" ? p.return_period : "",
+    refund_policy: typeof p.refund_policy === "string" ? p.refund_policy : "",
+    replacement_policy: typeof p.replacement_policy === "string" ? p.replacement_policy : "",
+    warranty_duration: typeof p.warranty_duration === "string" ? p.warranty_duration : "",
+    warranty_details: typeof p.warranty_details === "string" ? p.warranty_details : "",
+    seo_title: typeof p.seo_title === "string" ? p.seo_title : "",
+    meta_description: typeof p.meta_description === "string" ? p.meta_description : "",
+    seo_keywords: typeof p.seo_keywords === "string" ? p.seo_keywords : "",
+    image_alt_texts: Array.isArray(p.image_alt_texts) ? (p.image_alt_texts as string[]) : [],
+    low_stock_threshold:
+      p.low_stock_threshold === null || p.low_stock_threshold === undefined
+        ? null
+        : Number(p.low_stock_threshold),
+    /* M4 (Product System §3C, migration 0023): short offer note.
+     * Same tolerance pattern — missing column reads as "". */
+    offer_info: typeof p.offer_info === "string" ? p.offer_info : "",
     /* M2: keep created_at (the query selects "*") for the Dashboard
        "new this month" product count. Missing on legacy rows -> "". */
     created_at: String(p.created_at ?? ""),
@@ -840,6 +927,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
   // retries with the base payload and flips this off.
   const productsExtraSupported = useRef(true);
 
+  /* M2 (Product System, migration 0023): whether the new product-system
+   * columns exist yet. Same pattern as productsExtraSupported — the
+   * save retry chain drops to the extended payload on a column error
+   * and flips this off, so saves keep working until 0023 runs. */
+  const productsSystemSupported = useRef(true);
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -1137,6 +1230,10 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             id: String(c.id),
             name: String(c.name ?? ""),
             slug: String(c.slug ?? ""),
+            /* M2 (Product System, migration 0023): parent_id marks a
+             * subcategory row. Absent (null) until 0023 runs — the
+             * select("*") above already fetches it once it exists. */
+            parent_id: (c.parent_id as string | null) ?? null,
           }))
         );
       }
@@ -2330,26 +2427,61 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (!vendor) return { ok: false, error: "Store not loaded yet." };
       const title = input.title.trim();
       const slug = slugify(input.slug.trim());
-      const variants = input.variants.filter((v) => v.size.trim() || v.color.trim());
+      /* M5 (Product System §3E): normalise every combo to the new
+       * shape on write (legacy { size, color } input becomes
+       * { options: { Size, Color } }); drop anything that is not a
+       * combo at all, and drop option-less combos (no axis value =
+       * not a real variant). An empty list is NOT an error — the
+       * placeholder below stands in for "no variants". */
+      const variants = input.variants
+        .map((v) => normalizeVariantCombo(v))
+        .filter(
+          (v): v is ProductVariant =>
+            v !== null && Object.keys(v.options).length > 0
+        );
       if (!title) return { ok: false, error: "Product title is required." };
       if (!slug) return { ok: false, error: "Product slug is required." };
       if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug))
         return { ok: false, error: "Slug may only use lowercase letters, numbers and hyphens." };
+      /* M2 (Product System §3A): full description and category are
+       * required now, same as the form validates them. */
+      if (!input.description.trim())
+        return { ok: false, error: "Product description is required." };
+      if (!input.category_id)
+        return { ok: false, error: "Choose a product category." };
       if (!Number.isFinite(input.regular_price) || input.regular_price <= 0)
         return { ok: false, error: "Enter a valid regular price greater than 0." };
+      /* M4 (Product System §3C/§3D): a sale price must be LOWER than
+       * the regular price (equal is not a sale); a set low-stock
+       * threshold must be a whole number >= 0. Mirrors
+       * validateProductInput in the products page. */
       if (
         input.offer_price !== null &&
-        (!Number.isFinite(input.offer_price) || input.offer_price <= 0 || input.offer_price > input.regular_price)
+        (!Number.isFinite(input.offer_price) || input.offer_price <= 0 || input.offer_price >= input.regular_price)
       )
-        return { ok: false, error: "Offer price must be greater than 0 and not more than the regular price." };
+        return { ok: false, error: "Sale price must be greater than 0 and lower than the regular price." };
+      if (
+        input.low_stock_threshold !== null &&
+        input.low_stock_threshold !== undefined &&
+        (!Number.isInteger(input.low_stock_threshold) || input.low_stock_threshold < 0)
+      )
+        return { ok: false, error: "Low stock alert must be 0 or more." };
       if (!Number.isInteger(input.stock_quantity) || input.stock_quantity < 0)
         return { ok: false, error: "Stock quantity must be 0 or more." };
+      /* M5 (Product System §3E): every combo needs a whole-number
+       * stock >= 0 and a price >= 0 when set. Defence in depth —
+       * the form validates the same rules before calling save. */
+      for (const v of variants) {
+        if (!Number.isInteger(v.stock) || v.stock < 0)
+          return { ok: false, error: "Variant stock must be a whole number of 0 or more." };
+        if (
+          v.price !== null &&
+          v.price !== undefined &&
+          (!Number.isFinite(v.price) || v.price < 0)
+        )
+          return { ok: false, error: "Variant prices must be 0 or more." };
+      }
       if (input.images.length === 0) return { ok: false, error: "Add at least one product image URL." };
-      if (
-        input.allow_resellers &&
-        (input.wholesale_price === null || !Number.isFinite(input.wholesale_price) || input.wholesale_price <= 0)
-      )
-        return { ok: false, error: "Enter a valid reseller wholesale price." };
 
       const editingProduct = editingId ? products.find((p) => p.id === editingId) ?? null : null;
       /* Optional fields: keep only specification rows that actually say
@@ -2357,6 +2489,38 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       const cleanSpecs = input.specifications
         .map((s) => ({ key: s.key.trim(), value: s.value.trim() }))
         .filter((s) => s.key !== "" || s.value !== "");
+      /* M2 (Product System, migration 0023): resolve every new field —
+       * the caller's value wins, then the edited product's stored
+       * value, then the empty default. A caller that does not edit a
+       * field (CSV import, or a form section M3–M6 have not built yet)
+       * can never wipe it. An explicit empty value still clears the
+       * field (?? only falls back on undefined/null). */
+      const sys = {
+        brand: input.brand?.trim() ?? editingProduct?.brand ?? "",
+        short_description: input.short_description?.trim() ?? editingProduct?.short_description ?? "",
+        product_type: input.product_type?.trim() ?? editingProduct?.product_type ?? "",
+        tags: input.tags ?? editingProduct?.tags ?? [],
+        features: input.features ?? editingProduct?.features ?? [],
+        usage_instructions: input.usage_instructions?.trim() ?? editingProduct?.usage_instructions ?? "",
+        weight_kg: input.weight_kg ?? editingProduct?.weight_kg ?? null,
+        package_length_cm: input.package_length_cm ?? editingProduct?.package_length_cm ?? null,
+        package_width_cm: input.package_width_cm ?? editingProduct?.package_width_cm ?? null,
+        package_height_cm: input.package_height_cm ?? editingProduct?.package_height_cm ?? null,
+        processing_time: input.processing_time?.trim() ?? editingProduct?.processing_time ?? "",
+        delivery_info: input.delivery_info?.trim() ?? editingProduct?.delivery_info ?? "",
+        return_policy: input.return_policy?.trim() ?? editingProduct?.return_policy ?? "",
+        return_period: input.return_period?.trim() ?? editingProduct?.return_period ?? "",
+        refund_policy: input.refund_policy?.trim() ?? editingProduct?.refund_policy ?? "",
+        replacement_policy: input.replacement_policy?.trim() ?? editingProduct?.replacement_policy ?? "",
+        warranty_duration: input.warranty_duration?.trim() ?? editingProduct?.warranty_duration ?? "",
+        warranty_details: input.warranty_details?.trim() ?? editingProduct?.warranty_details ?? "",
+        seo_title: input.seo_title?.trim() ?? editingProduct?.seo_title ?? "",
+        meta_description: input.meta_description?.trim() ?? editingProduct?.meta_description ?? "",
+        seo_keywords: input.seo_keywords?.trim() ?? editingProduct?.seo_keywords ?? "",
+        image_alt_texts: input.image_alt_texts ?? editingProduct?.image_alt_texts ?? [],
+        low_stock_threshold: input.low_stock_threshold ?? editingProduct?.low_stock_threshold ?? null,
+        offer_info: input.offer_info?.trim() ?? editingProduct?.offer_info ?? "",
+      };
       const row: ProductRow = {
         id: editingProduct?.id ?? `p-${Date.now()}`,
         title,
@@ -2372,17 +2536,27 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         video_url: input.video_url,
         description: input.description,
         bullet_benefits: input.bullet_benefits,
-        review_images: input.review_images,
+        /* M2: the form no longer edits review images (removed per Md's
+         * direction) — the stored images are preserved on edit. */
+        review_images: editingProduct?.review_images ?? [],
         delivery_inside_dhaka: input.delivery_inside_dhaka,
         delivery_outside_dhaka: input.delivery_outside_dhaka,
         free_delivery_above: input.free_delivery_above,
-        open_box_check: input.open_box_check,
-        pinned: input.pinned,
-        allow_resellers: input.allow_resellers,
-        wholesale_price: input.wholesale_price,
-        variants: variants.length ? variants : [{ size: "Standard", color: "Black", stock: input.stock_quantity }],
+        /* M2: the form no longer edits these (removed per Md's
+         * direction) — the stored values are preserved on edit and
+         * the DB column defaults apply to new products (open_box
+         * true, pinned false, resellers false, wholesale null).
+         * They are NOT written to the DB payload any more. */
+        open_box_check: editingProduct?.open_box_check ?? true,
+        pinned: editingProduct?.pinned ?? false,
+        allow_resellers: editingProduct?.allow_resellers ?? false,
+        wholesale_price: editingProduct?.wholesale_price ?? null,
+        variants: variants.length
+          ? variants
+          : [{ options: { Size: "Standard", Color: "Black" }, stock: input.stock_quantity }],
         is_active: input.is_active,
         category_id: input.category_id ?? editingProduct?.category_id ?? null,
+        ...sys,
         /* M2: keep the original created_at on edit; a brand-new product
            was created right now. */
         created_at: editingProduct?.created_at ?? new Date().toISOString(),
@@ -2400,7 +2574,9 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           video_url: input.video_url,
           description: input.description,
           bullet_benefits: input.bullet_benefits,
-          review_images: input.review_images,
+          /* M2: review images are no longer edited by the form — the
+           * stored images are preserved on edit (new product: none). */
+          review_images: editingProduct?.review_images ?? [],
           delivery_inside_dhaka: input.delivery_inside_dhaka,
           delivery_outside_dhaka: input.delivery_outside_dhaka,
           is_active: input.is_active,
@@ -2416,13 +2592,20 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           specifications: cleanSpecs,
           warranty: input.warranty.trim() || null,
           variants: row.variants,
-          wholesale_price: input.wholesale_price,
-          open_box_check: input.open_box_check,
-          pinned: input.pinned,
-          allow_resellers: input.allow_resellers,
+          /* M2: wholesale_price / open_box_check / pinned /
+           * allow_resellers are NO LONGER written (removed per Md's
+           * direction). The columns stay in the DB; stored values
+           * are preserved because the payload simply omits them. */
           free_delivery_above: input.free_delivery_above,
           category_id: row.category_id,
         };
+        /* M2 (Product System, migration 0023): the system payload adds
+         * the new product-system columns. Same tolerance pattern as
+         * 0010 above: the retry chain below drops one tier on a
+         * "column does not exist" error, so the save still succeeds
+         * when 0023 has not run yet — the new fields just do not
+         * persist. */
+        const system = { ...extended, ...sys };
         const isRealRow =
           editingProduct && !editingProduct.id.startsWith("demo-") && !editingProduct.id.startsWith("p-");
         const attempt = async (payload: Record<string, unknown>) => {
@@ -2433,9 +2616,22 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           const { data, error } = await supabase.from("products").insert(payload).select("id").single();
           return { error, newId: (data as { id?: string } | null)?.id ?? null };
         };
-        let res = productsExtraSupported.current
-          ? await attempt(extended)
-          : await attempt(base);
+        /* Three-tier retry: system (0023) -> extended (0007/0010) ->
+         * base (0001). A "column does not exist" error drops one tier
+         * and retries; the ref remembers the highest working tier so
+         * later saves start there. Any other error is thrown as-is. */
+        let res: { error: { message?: string } | null; newId: string | null };
+        if (productsSystemSupported.current && productsExtraSupported.current) {
+          res = await attempt(system);
+          if (res.error && /column/i.test(res.error.message ?? "")) {
+            productsSystemSupported.current = false;
+            res = await attempt(extended);
+          }
+        } else if (productsExtraSupported.current) {
+          res = await attempt(extended);
+        } else {
+          res = await attempt(base);
+        }
         if (res.error && /column/i.test(res.error.message ?? "")) {
           // Extended columns (migration 0007) not present yet — retry base.
           productsExtraSupported.current = false;
@@ -2451,11 +2647,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         editingProduct ? prev.map((p) => (p.id === editingProduct.id ? row : p)) : [row, ...prev]
       );
       showToast(editingProduct ? "Product updated! (0 credits)" : "Product published! (0 credits)");
-      // Landing Page Settings (Module 3): when the form has Enable ON +
-      // Auto Generate, make sure the product has a primary landing
-      // page. A landing-page failure must NOT fail the product save —
-      // the product is already saved; say so honestly instead.
-      // CSV rows never carry landingPage, so this is a no-op there.
+      /* M10 (2026-12-11): Landing Page Settings restored per Md's
+       * confirmed decision — when the form has Enable ON + Auto
+       * Generate, make sure the product has a primary landing page.
+       * A landing-page failure must NOT fail the product save — the
+       * product is already saved; say so honestly instead. CSV rows
+       * never carry landingPage, so this is a no-op there. */
       if (input.landingPage?.enabled && input.landingPage.autoGenerate) {
         try {
           const lp = await ensurePrimaryLpForProduct(row.id, input.landingPage);
@@ -2819,7 +3016,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           created_at: new Date().toISOString(),
           allow_resellers: false,
           wholesale_price: null,
-          variants: [{ size: "Standard", color: "Black", stock }],
+          variants: [{ options: { Size: "Standard", Color: "Black" }, stock }],
           is_active: true,
         });
       }
@@ -3123,6 +3320,90 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
       showToast(`Category "${clean}" added.`);
       return null;
+    },
+    [categories, showToast, tablesReady.categories, vendor]
+  );
+
+  /**
+   * M2 (Product System): create a SUBCATEGORY — a categories row whose
+   * parent_id points at an existing top-level category (migration
+   * 0023). Same pattern as addCategory (slug uniqueness across the
+   * vendor's categories, optimistic insert, temp id replaced by the
+   * real DB id, revert on error). Only ONE level of nesting: the
+   * parent must itself be top-level. Returns the new row's id so the
+   * product form can select it at once, or null on failure (the
+   * reason is toasted). When 0023 has not run yet the insert fails
+   * on the missing parent_id column and the seller is told to run the
+   * migration — a subcategory is never silently saved as a top-level
+   * category. The Categories management page is untouched — it only
+   * ever creates top-level categories (parent_id null).
+   */
+  const addSubcategory = useCallback(
+    async (name: string, parentId: string): Promise<string | null> => {
+      if (!vendor) {
+        showToast("Store not loaded yet.");
+        return null;
+      }
+      const clean = name.trim();
+      if (!clean) {
+        showToast("Enter a subcategory name.");
+        return null;
+      }
+      const parent = categories.find((c) => c.id === parentId);
+      if (!parent || parent.parent_id) {
+        showToast("Choose a top-level category first.");
+        return null;
+      }
+      const slug = slugify(clean);
+      if (!slug) {
+        showToast("Use English letters for the subcategory name.");
+        return null;
+      }
+      if (categories.some((c) => c.slug === slug)) {
+        showToast(`Category "${clean}" already exists.`);
+        return null;
+      }
+      const tempId = `cat-${Date.now()}`;
+      const row: CategoryRow = { id: tempId, name: clean, slug, parent_id: parentId };
+      setCategories((prev) => [row, ...prev]);
+      if (tablesReady.categories) {
+        try {
+          const supabase = getDashboardSupabase();
+          const { data, error } = await supabase
+            .from("categories")
+            .insert({
+              vendor_id: vendor.id,
+              name: clean,
+              slug,
+              parent_id: parentId,
+            })
+            .select("id")
+            .single();
+          if (error) throw error;
+          const realId = String((data as { id?: string } | null)?.id ?? "");
+          if (realId) {
+            setCategories((prev) =>
+              prev.map((c) => (c.id === tempId ? { ...c, id: realId } : c))
+            );
+            showToast(`Subcategory "${clean}" added under "${parent.name}".`);
+            return realId;
+          }
+          showToast(`Subcategory "${clean}" added under "${parent.name}".`);
+          return tempId;
+        } catch (err) {
+          // Remove the optimistic row — it was never saved.
+          setCategories((prev) => prev.filter((c) => c.id !== tempId));
+          const msg = err instanceof Error ? err.message : "database error";
+          showToast(
+            /column/i.test(msg)
+              ? `Subcategories need migration 0023 — run it in Supabase SQL Editor, then try again.`
+              : `Subcategory "${clean}" could not be saved: ${msg}`
+          );
+          return null;
+        }
+      }
+      showToast(`Subcategory "${clean}" added under "${parent.name}".`);
+      return tempId;
     },
     [categories, showToast, tablesReady.categories, vendor]
   );
@@ -3705,6 +3986,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     toggleReseller,
     recoverLead,
     addCategory,
+    addSubcategory,
     renameCategory,
     deleteCategory,
     updateProductStock,

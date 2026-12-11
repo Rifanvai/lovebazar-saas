@@ -78,6 +78,18 @@ import { isValidDistrict } from "@bangladeshi/bangladesh-address";
 /* M6: per-order quantity ceiling — one shared constant, imported by
    the product-page stepper too (lib/constants.ts). */
 import { MAX_ORDER_QUANTITY } from "@/lib/constants";
+/* M7 (Product System §5D): variant validation + pricing go through
+   the ONE shared implementation in lib/variants.ts (M0 decision 2)
+   — the same helpers the seller form and the product page use, so a
+   variant string the page builds is parsed the same way here. The
+   import path is the same @/lib/... alias the route already uses
+   for bd-address and constants. */
+import {
+  hasRealVariants as checkRealVariants,
+  matchVariantCombo,
+  normalizeVariantCombo,
+  type VariantCombo,
+} from "@/lib/variants";
 
 const PHONE_RE = /^01[3-9]\d{8}$/;
 /* M6: same rules as the product-page client. */
@@ -183,9 +195,10 @@ export async function POST(req: NextRequest) {
     typeof body.coupon_code === "string" ? body.coupon_code.trim() : "";
   const rawResellerCode =
     typeof body.reseller_code === "string" ? body.reseller_code.trim() : "";
-  // `variant` (Size/Color) is optional: the storefront sends e.g.
-  // "Size: M, Color: Red". It is stored on the order and passed to
-  // adjust_stock so the matching variants[] entry stays in sync.
+  // `variant` is optional: the storefront sends the canonical string
+  // e.g. "Size: M, Color: Red, Material: Cotton" (variantStringOf).
+  // It is stored on the order and passed to adjust_stock so the
+  // matching variants[] entry stays in sync.
   const variant =
     typeof body.variant === "string" && body.variant.trim()
       ? body.variant.trim()
@@ -372,56 +385,64 @@ export async function POST(req: NextRequest) {
     return badRequest("Product does not belong to this vendor.");
   }
 
-  /* M6: server-side variant validation. products.variants is jsonb:
-     an array of { size, color, stock } (migration 0007). The
-     dashboard stores a single { size: "Standard", color: "Black" }
+  /* M7 (Product System §5D): server-side variant validation, generic
+     over ALL option axes. products.variants is jsonb: combos
+     { options: { [axis]: value }, stock, price?, sku?, image? }
+     (new shape) or legacy { size, color, stock } (migration 0007) —
+     both normalised by lib/variants.ts (ONE implementation, shared
+     with the form and the product page; M0 decision 2). The dashboard
+     stores a single { options: { Size: "Standard", Color: "Black" } }
      entry when the vendor entered no variants — that is the "no
      variants" placeholder, not a real choice (same rule as the
-     product page). When the product HAS real variants the order
-     must name a real one with enough stock: adjust_stock only
-     best-effort-matches the variant string, so without this check
-     a missing/mistyped variant would silently spend total stock.
+     product page). When the product HAS real variants the order must
+     name a real combination with enough stock: the client sends the
+     canonical string "Size: M, Color: Red, Material: Cotton"
+     (variantStringOf), parsed here generically — every "Key: Value"
+     pair, split on its FIRST ":" — and matched exact-set with
+     matchVariantCombo, so a missing / mistyped / partial variant
+     fails with a clear 400 instead of silently spending total stock.
      When the product has NO real variants, null/empty variant is
-     accepted exactly as today. */
+     accepted exactly as today. Until migration 0023 runs, the old
+     adjust_stock() only adjusts the Size/Color breakdown (total
+     stock stays correct); the validation + pricing below are already
+     generic. */
   const rawVariants = product.variants as unknown;
-  const variantList: { size?: unknown; color?: unknown; stock?: unknown }[] =
-    Array.isArray(rawVariants) ? (rawVariants as typeof variantList) : [];
-  const realVariants = variantList.filter(
-    (v) => v && typeof v === "object" && (v.size || v.color)
-  );
-  const hasRealVariants =
-    realVariants.length > 1 ||
-    (realVariants.length === 1 &&
-      !(
-        realVariants[0].size === "Standard" &&
-        realVariants[0].color === "Black"
-      ));
-  if (hasRealVariants) {
-    // Client sends "Size: M, Color: Red" — same shape adjust_stock
-    // parses (migration 0009).
-    const vSize = variant
-      ? (variant.match(/Size:\s*([^,]+)/)?.[1] ?? "").trim()
-      : "";
-    const vColor = variant
-      ? (variant.match(/Color:\s*(.+)$/)?.[1] ?? "").trim()
-      : "";
-    if (!vSize || !vColor) {
-      return badRequest("Please choose a size and color for this product.");
-    }
-    const matchedVariant = realVariants.find(
-      (v) => v.size === vSize && v.color === vColor
+  const combos: VariantCombo[] = (
+    Array.isArray(rawVariants) ? (rawVariants as unknown[]) : []
+  )
+    .map((v) => normalizeVariantCombo(v))
+    .filter(
+      (v): v is VariantCombo =>
+        v !== null && Object.keys(v.options).length > 0
     );
+  const hasRealVariants = checkRealVariants(combos);
+  /* The combo the customer ordered, if any — used for the unit price
+     below (a variant price, when the seller set one, is the price). */
+  let matchedVariant: VariantCombo | undefined;
+  if (hasRealVariants) {
+    const selection: Record<string, string> = {};
+    if (variant) {
+      for (const pair of variant.split(", ")) {
+        const colon = pair.indexOf(":");
+        if (colon > 0) {
+          selection[pair.slice(0, colon).trim()] = pair
+            .slice(colon + 1)
+            .trim();
+        }
+      }
+    }
+    if (Object.keys(selection).length === 0) {
+      return badRequest("Please choose a variant for this product.");
+    }
+    matchedVariant = matchVariantCombo(combos, selection);
     if (!matchedVariant) {
       return badRequest(
-        "The selected size and color are not available for this product."
+        "The selected variant is not available for this product."
       );
     }
-    if (
-      typeof matchedVariant.stock !== "number" ||
-      matchedVariant.stock < quantity
-    ) {
+    if (matchedVariant.stock < quantity) {
       return badRequest(
-        "Not enough stock available for the selected size and color."
+        "Not enough stock available for the selected variant."
       );
     }
   }
@@ -486,8 +507,17 @@ export async function POST(req: NextRequest) {
     return badRequest("Not enough stock available for this product.");
   }
 
-  /* ---- Compute the subtotal on the server (never trust client totals) ---- */
-  const unitPrice = product.offer_price ?? product.regular_price;
+  /* ---- Compute the subtotal on the server (never trust client totals) ----
+     M7 (§5D): a selected variant's own price, when the seller set a
+     positive one, is the unit price; otherwise the product's
+     offer_price ?? regular_price. For every product in existence
+     today (no variant prices stored) the totals are byte-identical. */
+  const unitPrice =
+    matchedVariant != null &&
+    typeof matchedVariant.price === "number" &&
+    matchedVariant.price > 0
+      ? matchedVariant.price
+      : (product.offer_price ?? product.regular_price);
   const subtotal = round2(unitPrice * quantity);
 
   /* ---- Optional coupon: same rules as GET /api/coupons/validate ---- */

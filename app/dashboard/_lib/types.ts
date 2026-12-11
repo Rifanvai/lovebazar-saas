@@ -13,6 +13,15 @@
  *   When a vendor has no real data, pages show an honest empty state.
  */
 
+/** M5 (Product System §3E): the variant combo shape lives in ONE
+ * place — lib/variants.ts — and ProductVariant (below) is its alias,
+ * so the form, the data layer, the product page and the order route
+ * can never drift into three different shapes again. A combo is
+ * `{ options: { [axis]: value }, stock, price?, sku?, image? }`.
+ * Legacy `{ size, color, stock }` rows are normalised on read
+ * (normalizeVariantCombo), never stored that way again. */
+import type { VariantCombo } from "../../../lib/variants";
+
 export const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app";
 
@@ -124,7 +133,12 @@ export type Vendor = {
   is_published?: boolean | null;
 };
 
-export type ProductVariant = { size: string; color: string; stock: number };
+/** M5 (Product System §3E): ONE variant type — the VariantCombo
+ * alias from lib/variants.ts (see the import at the top of this
+ * file). A combo is `{ options: { [axis]: value }, stock, price?,
+ * sku?, image? }`; the old `{ size, color, stock }` shape is legacy
+ * and is normalised to this shape on read. */
+export type ProductVariant = VariantCombo;
 
 /** One seller-entered specification row (label + value), stored as a
  *  JSONB array in products.specifications (migration 0010). */
@@ -162,9 +176,56 @@ export type ProductRow = {
   variants: ProductVariant[];
   is_active: boolean;
   category_id?: string | null;
-  /** M2 (Dashboard upgrade, KPI Card 3): when the product was created —
-     the products query selects "*" so this comes from the DB; used only
-     to count "new this month" on the Dashboard overview. */
+  /** M2 (Product System, migration 0023): seller-entered Basic Info
+   * fields (prompt §3A). Tolerant reads in mapProductRow — "" / []
+   * until 0023 runs; the form edits these in Section 1. Optional on
+   * the type (not just defaulted) so the product-page fallback row
+   * and the demo row — files M2 must not touch — still compile; the
+   * provider always fills them via mapProductRow, so a loaded row
+   * always carries values. M7 may make them required when it updates
+   * the page fallback. */
+  brand?: string;
+  short_description?: string;
+  product_type?: string;
+  tags?: string[];
+  features?: string[];
+  usage_instructions?: string;
+  /** M2 (migration 0023): Delivery & Shipping measurements. Null =
+   * not set. M6 owns the form UI; saveProduct preserves the stored
+   * values on edit until then. */
+  weight_kg?: number | null;
+  package_length_cm?: number | null;
+  package_width_cm?: number | null;
+  package_height_cm?: number | null;
+  processing_time?: string;
+  delivery_info?: string;
+  /** M2 (migration 0023): per-product Return / Refund / Replacement /
+   * Warranty policy fields. M6 owns the form UI. */
+  return_policy?: string;
+  return_period?: string;
+  refund_policy?: string;
+  replacement_policy?: string;
+  warranty_duration?: string;
+  warranty_details?: string;
+  /** M2 (migration 0023): product-level SEO fields. M6 owns the form
+   * UI; the slug input stays in Basic Information until M6 moves it
+   * here. */
+  seo_title?: string;
+  meta_description?: string;
+  seo_keywords?: string;
+  /** M2 (migration 0023): alt texts, index-aligned with images
+   * (same position = alt text for that image). M3 owns the form UI. */
+  image_alt_texts?: string[];
+  /** M2 (migration 0023): per-product low-stock threshold. Null =
+   * use the platform default LOW_STOCK_AT. M4 owns the form UI. */
+  low_stock_threshold?: number | null;
+  /** M4 (migration 0023): short seller-entered offer note (prompt
+   * §3C), e.g. "Buy 2 Get 1 Free". M7 displays it on the product
+   * page under the price; the discount % is always computed from
+   * regular/offer, never stored. */
+  offer_info?: string;
+  /** M2: keep created_at (the query selects "*") for the Dashboard
+     "new this month" product count. Missing on legacy rows -> "". */
   created_at: string;
 };
 
@@ -285,6 +346,11 @@ export type CategoryRow = {
   id: string;
   name: string;
   slug: string;
+  /** M2 (Product System, migration 0023): the parent category's id
+   * for a SUBCATEGORY row; null = top-level category. Absent (null)
+   * until 0023 runs — the categories query selects "*" so the column
+   * arrives automatically once it exists. */
+  parent_id?: string | null;
 };
 
 export type ChatMsg = { from: "me" | "customer" | "system"; text: string; at: string };

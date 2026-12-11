@@ -21,6 +21,10 @@ import { getDashboardSupabase } from "./data";
 
 export const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+/** M3 (Product System §3B): images wider than this are downscaled
+ * before upload. */
+export const MAX_IMAGE_WIDTH = 1600;
+const IMAGE_JPEG_QUALITY = 0.85;
 
 export type MediaKind = "image" | "video";
 
@@ -45,6 +49,52 @@ function isVideoFile(file: File): boolean {
 }
 
 /**
+ * M3 (Product System §3B): downscale an image wider than
+ * MAX_IMAGE_WIDTH before upload (max width 1600, JPEG quality 0.85;
+ * PNG/WebP keep their format where the browser supports it). Images
+ * already at or under the limit are returned untouched. Any failure
+ * (unreadable file, no canvas support) returns the ORIGINAL file —
+ * compression must never block an upload.
+ */
+export async function compressImageFile(file: File): Promise<File> {
+  if (!file.type.startsWith("image/")) return file;
+  const outputType =
+    file.type === "image/png"
+      ? "image/png"
+      : file.type === "image/webp"
+        ? "image/webp"
+        : file.type === "image/jpeg"
+          ? "image/jpeg"
+          : null;
+  if (!outputType) return file;
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+  try {
+    if (bitmap.width <= MAX_IMAGE_WIDTH) return file;
+    const scale = MAX_IMAGE_WIDTH / bitmap.width;
+    const canvas = document.createElement("canvas");
+    canvas.width = MAX_IMAGE_WIDTH;
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return file;
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, outputType, IMAGE_JPEG_QUALITY),
+    );
+    if (!blob) return file;
+    return new File([blob], file.name, { type: blob.type });
+  } catch {
+    return file;
+  } finally {
+    bitmap.close();
+  }
+}
+
+/**
  * Validate + upload one file. Returns the public storage URL.
  * Throws an Error with a plain-words message on any failure.
  */
@@ -60,20 +110,29 @@ export async function uploadMediaFile(
   if (kind === "video" && !isVideoFile(file)) {
     throw new Error("Please choose a video file (MP4 or WebM).");
   }
+  /* M3 (§3B): compress images BEFORE the size check, so a wide photo
+   * that shrinks under 5 MB uploads instead of failing — and a photo
+   * still over 5 MB after compression is rejected with the same limit
+   * message as before. Compression never throws (it falls back to the
+   * original file), and videos are never compressed. */
+  let toUpload = file;
+  if (kind === "image") {
+    toUpload = await compressImageFile(file);
+  }
   const maxBytes = kind === "image" ? IMAGE_MAX_BYTES : VIDEO_MAX_BYTES;
   const maxLabel = kind === "image" ? "5 MB" : "50 MB";
-  if (file.size > maxBytes) {
+  if (toUpload.size > maxBytes) {
     throw new Error(
       `${kind === "image" ? "Image" : "Video"} must be under ${maxLabel}.`,
     );
   }
   const supabase = getDashboardSupabase();
-  const sanitized = file.name.replace(/[^a-zA-Z0-9.\-_]/g, "-") || "file";
+  const sanitized = toUpload.name.replace(/[^a-zA-Z0-9.\-_]/g, "-") || "file";
   const subfolder = kind === "video" ? "videos" : folder;
   const path = subfolder
     ? `${vendorId}/${subfolder}/${Date.now()}-${sanitized}`
     : `${vendorId}/${Date.now()}-${sanitized}`;
-  const { error } = await supabase.storage.from("product-images").upload(path, file);
+  const { error } = await supabase.storage.from("product-images").upload(path, toUpload);
   if (error) throw error;
   const { data } = supabase.storage.from("product-images").getPublicUrl(path);
   return data.publicUrl;

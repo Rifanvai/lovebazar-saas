@@ -28,12 +28,21 @@ import { BtnPrimary, Card, EmptyState, PageHeader, StatCard } from "../_lib/ui";
 import { formatBdt } from "../_lib/helpers";
 import { FALLBACK_IMG, LOW_STOCK_AT, type ProductRow } from "../_lib/types";
 import { cn } from "../../../lib/utils/cn";
+/** M5 (Product System §3E): variant lines render the new combo
+ * shape via the shared helpers. */
+import {
+  hasRealVariants,
+  variantStringOf,
+} from "../../../lib/variants";
 
 type Filter = "all" | "low" | "out";
 
-function stockStatus(qty: number): "in" | "low" | "out" {
+/** M4 (Product System §3D): a product's low-stock level is its own
+ * low_stock_threshold when set, else the platform default
+ * LOW_STOCK_AT. 0 is "Out of Stock", never low stock. */
+function stockStatus(qty: number, lowAt: number = LOW_STOCK_AT): "in" | "low" | "out" {
   if (qty === 0) return "out";
-  if (qty <= LOW_STOCK_AT) return "low";
+  if (qty <= lowAt) return "low";
   return "in";
 }
 
@@ -45,8 +54,8 @@ function displayStock(p: ProductRow): number {
   return p.stock_quantity;
 }
 
-function StockPill({ qty }: { qty: number }) {
-  const s = stockStatus(qty);
+function StockPill({ qty, lowAt = LOW_STOCK_AT }: { qty: number; lowAt?: number }) {
+  const s = stockStatus(qty, lowAt);
   if (s === "out")
     return (
       <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-red-50 px-2.5 py-1 text-[11px] font-extrabold text-red-600">
@@ -161,11 +170,13 @@ function ProductThumb({ product }: { product: ProductRow }) {
           Product ID {product.id.slice(0, 8).toUpperCase()}
           {!product.is_active && <span className="text-gray-500"> · Hidden</span>}
         </p>
-        {product.variants.length > 1 && (
+        {/* M5 (§3E): real variants only — the placeholder combo
+            never shows. One line per combo, canonical form. */}
+        {hasRealVariants(product.variants) && (
           <ul className="mt-1 space-y-0.5">
             {product.variants.map((v, i) => (
               <li key={i} className="text-[11px] font-semibold text-gray-500">
-                {v.size} • {v.color}: {v.stock} unit{v.stock === 1 ? "" : "s"}
+                {variantStringOf(v.options)}: {v.stock} unit{v.stock === 1 ? "" : "s"}
               </li>
             ))}
           </ul>
@@ -185,7 +196,10 @@ export default function InventoryPage() {
   );
   const outOfStock = useMemo(() => d.products.filter((p) => p.stock_quantity === 0), [d.products]);
   const lowStock = useMemo(
-    () => d.products.filter((p) => p.stock_quantity > 0 && p.stock_quantity <= LOW_STOCK_AT),
+    () =>
+      d.products.filter(
+        (p) => p.stock_quantity > 0 && p.stock_quantity <= (p.low_stock_threshold ?? LOW_STOCK_AT)
+      ),
     [d.products]
   );
 
@@ -232,7 +246,7 @@ export default function InventoryPage() {
           iconColor="#D97706"
           label="Low Stock Items"
           value={lowStock.length}
-          sub={`1 to ${LOW_STOCK_AT} units — restock soon`}
+          sub="At or below each product's low-stock alert level — restock soon"
         />
         <StatCard
           icon={<PackageX size={16} />}
@@ -259,8 +273,10 @@ export default function InventoryPage() {
         />
       ) : (
         <>
-          {/* Low-stock alerts — 1–5 units only, same as the Low Stock
-              stat/tab above. Out-of-stock (0) products are separate. */}
+          {/* M4 (§3D): low-stock alerts — at or below each
+              product's own threshold (platform default
+              LOW_STOCK_AT when unset). Out-of-stock (0) products
+              are separate. */}
           {lowStock.length > 0 && (
             <Card className="p-4 sm:p-5">
               <div className="flex items-start gap-3">
@@ -361,7 +377,7 @@ export default function InventoryPage() {
                       <StockControl product={p} />
                     </td>
                     <td className="px-3 py-3">
-                      <StockPill qty={displayStock(p)} />
+                      <StockPill qty={displayStock(p)} lowAt={p.low_stock_threshold ?? LOW_STOCK_AT} />
                     </td>
                   </tr>
                 ))}
@@ -370,7 +386,7 @@ export default function InventoryPage() {
             {visible.length === 0 && (
               <p className="px-5 py-8 text-center text-[13px] leading-relaxed text-gray-500">
                 {filter === "low"
-                  ? "No products are running low — every product has more than 5 units."
+                  ? "No products are running low — every product is above its low-stock alert level."
                   : "No products are out of stock right now."}
               </p>
             )}
@@ -387,7 +403,7 @@ export default function InventoryPage() {
                       {formatBdt(p.offer_price ?? p.regular_price)}
                     </p>
                     <div className="mt-1.5">
-                      <StockPill qty={displayStock(p)} />
+                      <StockPill qty={displayStock(p)} lowAt={p.low_stock_threshold ?? LOW_STOCK_AT} />
                     </div>
                   </div>
                   <StockControl product={p} />
@@ -398,7 +414,7 @@ export default function InventoryPage() {
               <Card className="p-6 text-center">
                 <p className="text-[13px] leading-relaxed text-gray-500">
                   {filter === "low"
-                    ? "No products are running low — every product has more than 5 units."
+                    ? "No products are running low — every product is above its low-stock alert level."
                     : "No products are out of stock right now."}
                 </p>
               </Card>
