@@ -18,7 +18,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
+import { Check, ShieldCheck } from "lucide-react";
 import LpSections from "@/lib/lp-sections";
+import BangladeshAddressSelects, {
+  type BdAddressValue,
+} from "./BangladeshAddressSelects";
+import { isDhakaDistrict, isValidAddressSelection } from "@/lib/bd-address";
+/* M6: per-order quantity ceiling — same constant the create route
+   enforces server-side (lib/constants.ts). */
+import { MAX_ORDER_QUANTITY } from "@/lib/constants";
 import {
   LOW_STOCK_AT,
   RETURN_POLICY_DAYS,
@@ -106,6 +114,8 @@ type Product = {
 type DeliveryZone = "inside_dhaka" | "outside_dhaka";
 
 const PHONE_RE = /^01[3-9]\d{8}$/;
+/** Email is optional — validated only when filled (M3, prompt §4). */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRAND = "#F85606";
 const STOCK_BAR_MAX = 50;
 
@@ -349,16 +359,108 @@ export default function ProductLandingPage() {
   const [phone, setPhone] = useState("");
   const [phoneError, setPhoneError] = useState("");
   const [nameError, setNameError] = useState("");
+  /* M3: Email Address (Optional) — prompt §4. Sent as customer_email
+     only when filled; there is no customer_email column yet (M8 adds
+     it in migration 0020, M6 accepts it server-side). */
+  const [email, setEmail] = useState("");
+  const [emailError, setEmailError] = useState("");
   const [address, setAddress] = useState("");
   const [addressError, setAddressError] = useState("");
-  /* Optional delivery details (migration 0011) — ALL four are
-   * optional: the order still succeeds with them empty. */
+  /* Optional delivery details (migration 0011) — alt phone and
+   * delivery instructions are optional. District + upazila below are
+   * REQUIRED since M3: they come from the cascading selects. */
   const [altPhone, setAltPhone] = useState("");
   const [altPhoneError, setAltPhoneError] = useState("");
   const [district, setDistrict] = useState("");
   const [upazila, setUpazila] = useState("");
   const [deliveryInstructions, setDeliveryInstructions] = useState("");
   const [zone, setZone] = useState<DeliveryZone>("inside_dhaka");
+  /* ---- Payment method (M5 checkout build) ----
+   * COD is always available. bKash/Nagad are offered ONLY when the
+   * seller saved a number for that method: the page fetches the
+   * narrow GET /api/store-payment?vendor_id=… route (service-role,
+   * returns only this vendor's numbers + account type + instructions
+   * — payment_details is hidden from public_stores, so this page
+   * cannot know otherwise). A method with no saved number stays
+   * disabled with the honest "Not available for this store" text.
+   * If the API fails, every card stays disabled except COD and no
+   * number is shown — fail closed. Numbers are NEVER hardcoded or
+   * invented here; only what the API returned is ever displayed.
+   * payment_method / trx_id are sent in the order POST (M6 reads
+   * them server-side); until then the create route ignores unknown
+   * body keys, so submit cannot break. */
+  type PaymentMethod = "COD" | "bKash" | "Nagad";
+  type StorePayment = {
+    bkash: string | null;
+    nagad: string | null;
+    bkash_account_type: string | null;
+    nagad_account_type: string | null;
+    bkash_instructions: string | null;
+    nagad_instructions: string | null;
+  };
+  const [storePayment, setStorePayment] = useState<StorePayment | null>(null);
+  /* A card is selectable only when that method's number exists
+   * (non-null, non-empty) in the API response. */
+  const PAYMENT_METHODS_AVAILABLE: Record<"bKash" | "Nagad", boolean> = {
+    bKash: Boolean(storePayment?.bkash?.trim()),
+    Nagad: Boolean(storePayment?.nagad?.trim()),
+  };
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
+  const [trxId, setTrxId] = useState("");
+  const [trxIdError, setTrxIdError] = useState("");
+  const [numberCopied, setNumberCopied] = useState(false);
+  /* TrxID rule (M5): 8–15 alphanumeric characters. bKash and Nagad
+   * TrxIDs are 10 chars in practice, but the range covers both
+   * networks (and older/shorter formats) without false rejects;
+   * spaces and punctuation are never valid in a TrxID. */
+  const TRX_ID_RE = /^[A-Za-z0-9]{8,15}$/;
+  /* Switching method clears the TrxID error but KEEPS any typed
+   * TrxID value — never wipe what the customer already typed. */
+  const selectPaymentMethod = (m: PaymentMethod) => {
+    setPaymentMethod(m);
+    setTrxIdError("");
+    setNumberCopied(false);
+  };
+  const copySellerNumber = async (num: string) => {
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(num);
+      } else {
+        /* Fallback for older browsers without the Clipboard API. */
+        const ta = document.createElement("textarea");
+        ta.value = num;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setNumberCopied(true);
+      window.setTimeout(() => setNumberCopied(false), 2000);
+    } catch {
+      /* Copy failing must never block the order — the number stays
+       * visible so the customer can type it manually. */
+      setNumberCopied(false);
+    }
+  };
+  /* ---- Bangladesh address (M1 cascading selects) ----
+   * district/upazila below stay the POST source of truth; the M1
+   * component writes into them (2018 spellings). Division is UI-only
+   * — there is no division column, so it is never sent. */
+  const [bdAddress, setBdAddress] = useState<BdAddressValue>({
+    division: "",
+    district: "",
+    upazila: "",
+  });
+  /* M3: per-select inline errors for the REQUIRED address selects
+     (prompt §5). Passed into BangladeshAddressSelects; each select
+     shows its own message under itself. */
+  const [addressErrors, setAddressErrors] = useState<{
+    division?: string;
+    district?: string;
+    upazila?: string;
+  }>({});
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [placed, setPlaced] = useState(false);
@@ -370,6 +472,19 @@ export default function ProductLandingPage() {
   const [placedOrderId, setPlacedOrderId] = useState<string | null>(null);
   /* The variant that was actually ordered (shown in the confirmation). */
   const [placedVariant, setPlacedVariant] = useState("");
+  /* M6: confirmation payment state, from the API response (never
+     guessed client-side). payment_status is "unpaid" for COD and
+     "pending_verification" for bKash/Nagad; delivery_zone is the
+     server-derived zone (M4). */
+  const [placedPaymentMethod, setPlacedPaymentMethod] =
+    useState<PaymentMethod>("COD");
+  const [placedPaymentStatus, setPlacedPaymentStatus] = useState("");
+  const [placedDeliveryZone, setPlacedDeliveryZone] = useState("");
+  /* M6: idempotency key (D9) — one UUID per submission attempt,
+     kept in a ref. A retry after a network failure reuses the SAME
+     key, so the server returns the original order instead of
+     creating a second one. Cleared only on success. */
+  const idempotencyKeyRef = useRef<string | null>(null);
 
   /* ---- Coupon (validated by GET /api/coupons/validate; API is authoritative) ---- */
   const [couponCode, setCouponCode] = useState("");
@@ -561,6 +676,43 @@ export default function ProductLandingPage() {
     if (!vendor) return;
     if (vendor.fb_pixel_id) initFacebookPixel(vendor.fb_pixel_id);
     if (vendor.tiktok_pixel_id) initTikTokPixel(vendor.tiktok_pixel_id);
+  }, [vendor]);
+
+  /* ---- M5: seller payment numbers (bKash/Nagad gating) ----
+   * Fetched once the vendor is known. Any failure (network, 404 for
+   * an unpublished store, server error) leaves storePayment null —
+   * the bKash/Nagad cards stay disabled and no number is shown.
+   * COD never depends on this fetch. */
+  useEffect(() => {
+    if (!vendor) return;
+    let cancelled = false;
+    setStorePayment(null);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/store-payment?vendor_id=${encodeURIComponent(vendor.id)}`
+        );
+        const data = await res.json().catch(() => null);
+        if (cancelled || !res.ok || !data) return;
+        setStorePayment({
+          bkash: typeof data.bkash === "string" ? data.bkash : null,
+          nagad: typeof data.nagad === "string" ? data.nagad : null,
+          bkash_account_type:
+            typeof data.bkash_account_type === "string" ? data.bkash_account_type : null,
+          nagad_account_type:
+            typeof data.nagad_account_type === "string" ? data.nagad_account_type : null,
+          bkash_instructions:
+            typeof data.bkash_instructions === "string" ? data.bkash_instructions : null,
+          nagad_instructions:
+            typeof data.nagad_instructions === "string" ? data.nagad_instructions : null,
+        });
+      } catch {
+        /* Fail closed: cards stay disabled, no number shown. */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, [vendor]);
 
   /* ---- Link-visit analytics: count this customer visit once per browser
@@ -1009,9 +1161,15 @@ export default function ProductLandingPage() {
    * out-of-stock combination cannot be ordered. */
   const variantInvalid =
     hasRealVariants && (!size || !color || variantOutOfStock);
-  const maxQty = selectedVariant
-    ? Math.max(1, selectedVariant.stock)
-    : Math.max(1, product?.stock_quantity ?? 1);
+  /* M6: the stepper can never offer more than the server's per-order
+     ceiling (MAX_ORDER_QUANTITY) — the + button clamps to whichever
+     is smaller, variant stock / total stock / the ceiling. */
+  const maxQty = Math.min(
+    selectedVariant
+      ? Math.max(1, selectedVariant.stock)
+      : Math.max(1, product?.stock_quantity ?? 1),
+    MAX_ORDER_QUANTITY
+  );
   const isLowStock =
     !!product && product.stock_quantity > 0 && product.stock_quantity <= LOW_STOCK_AT;
   const stockPct = product
@@ -1035,6 +1193,10 @@ export default function ProductLandingPage() {
     subtotal - discount >= Number(product.free_delivery_above);
   const deliveryCharge = isFreeDelivery ? 0 : baseDeliveryCharge;
   const grandTotal = subtotal - discount + deliveryCharge;
+  /* M4: once a district is chosen the zone is derived from it, so the
+     shipping cards below are display-only until the district is
+     cleared (e.g. by picking another division). */
+  const zoneLocked = bdAddress.district !== "";
   const contact = vendor ? vendor.whatsapp_number || vendor.phone : null;
   const telLink = toTelLink(contact);
 
@@ -1075,33 +1237,99 @@ export default function ProductLandingPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!vendor || !product || submitting || !inStock) return;
+    /* ---- Inline validation (M3): every failing field gets a clear
+       inline error and blocks submit. Nothing here clears any field —
+       all inputs are controlled state and keep their values on any
+       failed validation or failed POST. ---- */
     let ok = true;
+    let firstInvalidId = "";
+    const markInvalid = (id: string) => {
+      if (!firstInvalidId) firstInvalidId = id;
+      ok = false;
+    };
     if (name.trim().length < 2) {
       setNameError("Please enter your full name.");
-      ok = false;
+      markInvalid("cust-name");
     } else {
       setNameError("");
     }
     if (!PHONE_RE.test(phone.trim())) {
-      setPhoneError("Enter a valid 11-digit Bangladesh mobile number (01XXXXXXXXX).");
-      ok = false;
+      setPhoneError("Enter a valid Bangladeshi mobile number (01XXXXXXXXX).");
+      markInvalid("cust-phone");
     } else {
       setPhoneError("");
     }
+    /* Email is optional — validated only when filled. */
+    if (email.trim() && !EMAIL_RE.test(email.trim())) {
+      setEmailError("Enter a valid email address, or leave it empty.");
+      markInvalid("cust-email");
+    } else {
+      setEmailError("");
+    }
+    /* Delivery address selects are REQUIRED (prompt §5): every level
+       must be chosen and the division → district → upazila chain must
+       be a real one in the dataset. */
+    const nextAddressErrors: {
+      division?: string;
+      district?: string;
+      upazila?: string;
+    } = {};
+    if (!bdAddress.division) {
+      nextAddressErrors.division = "Please select a division.";
+      markInvalid("bd-address-division");
+    } else if (!bdAddress.district) {
+      nextAddressErrors.district = "Please select a district.";
+      markInvalid("bd-address-district");
+    } else if (!bdAddress.upazila) {
+      nextAddressErrors.upazila = "Please select an upazila / thana.";
+      markInvalid("bd-address-upazila");
+    } else if (
+      !isValidAddressSelection(
+        bdAddress.division,
+        bdAddress.district,
+        bdAddress.upazila,
+      )
+    ) {
+      nextAddressErrors.upazila =
+        "This upazila / thana does not belong to the selected district. Please choose again.";
+      markInvalid("bd-address-upazila");
+    }
+    setAddressErrors(nextAddressErrors);
     if (address.trim().length < 5) {
       setAddressError("Please enter your full delivery address.");
-      ok = false;
+      markInvalid("cust-address");
     } else {
       setAddressError("");
     }
     /* Alternative phone is optional — validated only when filled. */
     if (altPhone.trim() && !PHONE_RE.test(altPhone.trim())) {
-      setAltPhoneError("Enter a valid 11-digit Bangladesh mobile number (01XXXXXXXXX), or leave it empty.");
-      ok = false;
+      setAltPhoneError("Enter a valid Bangladeshi mobile number (01XXXXXXXXX), or leave it empty.");
+      markInvalid("cust-alt-phone");
     } else {
       setAltPhoneError("");
     }
-    if (!ok) return;
+    /* M5: TrxID is REQUIRED for bKash/Nagad — trimmed, 8–15
+       alphanumeric characters. COD shows no TrxID field, so nothing
+       is checked for COD. */
+    if (paymentMethod !== "COD") {
+      if (!TRX_ID_RE.test(trxId.trim())) {
+        setTrxIdError(
+          "Enter a valid TrxID (8–15 letters or numbers) from your payment."
+        );
+        markInvalid("cust-trxid");
+      } else {
+        setTrxIdError("");
+      }
+    } else {
+      setTrxIdError("");
+    }
+    if (!ok) {
+      /* Focus the first invalid field so the customer sees what to fix. */
+      const el = document.getElementById(firstInvalidId);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      el?.focus({ preventScroll: true });
+      return;
+    }
     if (hasRealVariants && (!size || !color)) {
       setSubmitError("Please choose a size and color before ordering.");
       return;
@@ -1124,6 +1352,25 @@ export default function ProductLandingPage() {
        * a published landing page). Fires after validation passed,
        * right before the order POST. */
       sendLpEvent("checkout_initiated");
+      /* M6: idempotency key (D9) — generated once per attempt and
+         kept in the ref until success, so a retry after a network
+         failure sends the SAME key and the server returns the
+         original order instead of creating a second one. A fresh
+         attempt (after a validation error, before any POST) gets a
+         fresh key because the ref is still empty. */
+      if (!idempotencyKeyRef.current) {
+        idempotencyKeyRef.current =
+          typeof crypto !== "undefined" &&
+          typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : /* Older browsers without crypto.randomUUID: build a
+               v4-shaped UUID from Math.random so the server's UUID
+               check still passes. */
+              "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+                const r = (Math.random() * 16) | 0;
+                return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
+              });
+      }
       const res = await fetch("/api/orders/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1133,8 +1380,26 @@ export default function ProductLandingPage() {
           quantity: qty,
           customer_name: name.trim(),
           customer_phone: phone.trim(),
+          /* M3: sent only when filled (JSON.stringify drops the
+             undefined, so the key is omitted when empty). The API
+             ignores unknown keys today (see route.ts OrderBody), so
+             this cannot break submit before M6 accepts it and M8
+             adds the customer_email column in migration 0020. */
+          customer_email: email.trim() || undefined,
           customer_address: address.trim(),
           alt_phone: altPhone.trim() || undefined,
+          /* M5: payment method + TrxID. The create route ignores
+             unknown body keys today, so this cannot break submit
+             before M6 reads them server-side. trx_id is sent only
+             for bKash/Nagad (trimmed); COD sends no trx_id. There
+             is no sender-number field — the seller verifies by
+             TrxID alone. */
+          payment_method: paymentMethod,
+          trx_id: paymentMethod !== "COD" ? trxId.trim() || undefined : undefined,
+          /* M6: idempotency key (D9) — the server returns the
+             original order (HTTP 200) when this key was already
+             used for the same vendor/product/phone. */
+          idempotency_key: idempotencyKeyRef.current,
           district: district.trim() || undefined,
           upazila: upazila.trim() || undefined,
           delivery_instructions: deliveryInstructions.trim() || undefined,
@@ -1162,6 +1427,21 @@ export default function ProductLandingPage() {
       setPlacedOrderId(typeof data.order_id === "string" ? data.order_id : null);
       setPlacedVariant(variant);
       setOrderNumber(data.order_number as number);
+      /* M6: confirmation payment state from the API (D8/D10) — the
+         screen reads these, never the pre-submit form values. The
+         key is cleared so the NEXT order gets a fresh one. */
+      setPlacedPaymentMethod(
+        data.payment_method === "bKash" || data.payment_method === "Nagad"
+          ? data.payment_method
+          : "COD"
+      );
+      setPlacedPaymentStatus(
+        typeof data.payment_status === "string" ? data.payment_status : ""
+      );
+      setPlacedDeliveryZone(
+        typeof data.delivery_zone === "string" ? data.delivery_zone : ""
+      );
+      idempotencyKeyRef.current = null;
       setPlaced(true);
       trackPurchase(Number(data.total_amount ?? grandTotal), vendor);
     } catch {
@@ -1251,7 +1531,7 @@ export default function ProductLandingPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
               </svg>
             </div>
-            <h1 className="text-2xl font-extrabold text-gray-900">Order Confirmed!</h1>
+            <h1 className="text-2xl font-extrabold text-gray-900">Order Placed</h1>
             <p className="mt-2 text-sm text-gray-600">
               Thank you! Your order has been placed successfully.
             </p>
@@ -1259,10 +1539,28 @@ export default function ProductLandingPage() {
               Order ID
             </p>
             <p className="text-2xl font-extrabold" style={{ color: BRAND }}>
-              #{orderNumber}
+              LB-{orderNumber}
             </p>
+            {/* M6 (D10): method-aware total label — COD is paid on
+                delivery, bKash/Nagad was already sent by the
+                customer. */}
             <p className="mt-3 text-sm text-gray-700">
-              Total (Cash on Delivery): <span className="font-bold">{fmt(placedTotal)}</span>
+              {placedPaymentMethod === "COD"
+                ? "Total to pay on delivery"
+                : `Total (${placedPaymentMethod})`}
+              : <span className="font-bold">{fmt(placedTotal)}</span>
+            </p>
+            {/* M6 (D10): explicit payment-status line, from the API's
+                payment_status (COD → unpaid, bKash/Nagad → pending
+                verification). Never claims "Paid" — the seller
+                verifies the TrxID first. */}
+            <p className="mt-2 text-sm text-gray-700">
+              Payment:{" "}
+              <span className="font-bold">
+                {placedPaymentStatus === "pending_verification"
+                  ? "Pending Verification — we will verify your TrxID"
+                  : "Unpaid — pay when your order arrives"}
+              </span>
             </p>
             {placedVariant && (
               <p className="mt-2 text-sm text-gray-700">
@@ -1280,7 +1578,16 @@ export default function ProductLandingPage() {
                   </div>
                 )}
                 <div className="flex justify-between py-0.5">
-                  <span className="text-gray-600">Delivery Charge</span>
+                  {/* M6: zone label from the server-derived delivery_zone
+                      (M4) — the charge shown is the one the API priced. */}
+                  <span className="text-gray-600">
+                    Delivery Charge
+                    {placedDeliveryZone === "inside_dhaka"
+                      ? " (Inside Dhaka)"
+                      : placedDeliveryZone === "outside_dhaka"
+                        ? " (Outside Dhaka)"
+                        : ""}
+                  </span>
                   <span className="font-semibold">
                     {placedDelivery === 0 ? "FREE" : fmt(placedDelivery)}
                   </span>
@@ -1449,392 +1756,715 @@ export default function ProductLandingPage() {
    * section in LP mode. Same JSX, same handlers, no logic change.
    * In non-LP mode it renders at its original position below. */
   const purchaseSlot = (
-        <section id="order-form" className="mt-8 scroll-mt-20 rounded-2xl border border-gray-200 p-4 shadow-sm sm:p-5">
-          <h2 className="text-lg font-extrabold">Order Now — Cash on Delivery</h2>
-          <p className="mt-1 text-sm text-gray-600">
-            Fill in your details below. No login needed. Pay when you receive the product.
-          </p>
-
-          <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
-            {/* Quantity */}
-            <div>
-              <label className="text-sm font-bold text-gray-800">Quantity</label>
-              <div className="mt-1.5 flex items-center gap-3">
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  onClick={() => changeQty(Math.max(1, qty - 1))}
-                  disabled={qty <= 1}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
-                >
-                  −
-                </button>
-                <span className="w-8 text-center text-lg font-extrabold">{qty}</span>
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() => changeQty(Math.min(maxQty, qty + 1))}
-                  disabled={qty >= maxQty || !inStock}
-                  className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
-                >
-                  +
-                </button>
-                <span className="text-xs text-gray-500">
-                  {inStock ? `${product.stock_quantity} in stock` : "Out of stock"}
-                </span>
-              </div>
-            </div>
-
-            {/* Size / Color — the product's REAL variants only, with
-                out-of-stock options disabled. No picker at all when the
-                product has no variants. */}
-            {hasRealVariants && (
-              <>
-                <div>
-                  <label className="text-sm font-bold text-gray-800">Size</label>
-                  <div className="mt-1.5 flex flex-wrap gap-2">
-                    {sizes.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        disabled={sizeDisabled(s)}
-                        onClick={() => pickSize(s)}
-                        className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
-                          size === s
-                            ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                            : "border-gray-300 text-gray-700"
-                        }`}
-                      >
-                        {s}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div>
-                  <label className="text-sm font-bold text-gray-800">Color</label>
-                  <div className="mt-1.5 flex flex-wrap gap-2">
-                    {colors.map((c) => (
-                      <button
-                        key={c}
-                        type="button"
-                        disabled={colorDisabled(c)}
-                        onClick={() => pickColor(c)}
-                        className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
-                          color === c
-                            ? "border-[#F85606] bg-orange-50 text-[#F85606]"
-                            : "border-gray-300 text-gray-700"
-                        }`}
-                      >
-                        {c}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                {variantOutOfStock && (
-                  <p className="text-xs font-semibold text-red-600">
-                    This size and color combination is out of stock — please choose another.
-                  </p>
-                )}
-              </>
-            )}
-
-            {/* Name */}
-            <div>
-              <label htmlFor="cust-name" className="text-sm font-bold text-gray-800">
-                Full Name
-              </label>
-              <input
-                id="cust-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Your full name"
-                autoComplete="name"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-              {nameError && <p className="mt-1 text-xs font-semibold text-red-600">{nameError}</p>}
-            </div>
-
-            {/* Phone */}
-            <div>
-              <label htmlFor="cust-phone" className="text-sm font-bold text-gray-800">
-                Mobile Number
-              </label>
-              <input
-                id="cust-phone"
-                type="tel"
-                inputMode="numeric"
-                value={phone}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/[^\d]/g, "").slice(0, 11);
-                  setPhone(v);
-                  if (phoneError && PHONE_RE.test(v)) setPhoneError("");
-                }}
-                placeholder="01XXXXXXXXX"
-                autoComplete="tel"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-              {phoneError ? (
-                <p className="mt-1 text-xs font-semibold text-red-600">{phoneError}</p>
-              ) : (
-                <p className="mt-1 text-xs text-gray-500">
-                  11-digit Bangladesh number starting with 01.
-                </p>
-              )}
-            </div>
-
-            {/* Address */}
-            <div>
-              <label htmlFor="cust-address" className="text-sm font-bold text-gray-800">
-                Full Delivery Address
-              </label>
-              <textarea
-                id="cust-address"
-                value={address}
-                onChange={(e) => setAddress(e.target.value)}
-                placeholder="House, road, area, thana, district"
-                rows={3}
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-              {addressError && (
-                <p className="mt-1 text-xs font-semibold text-red-600">{addressError}</p>
-              )}
-            </div>
-
-            {/* Alternative Phone (optional) */}
-            <div>
-              <label htmlFor="cust-alt-phone" className="text-sm font-bold text-gray-800">
-                Alternative Phone <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <input
-                id="cust-alt-phone"
-                type="tel"
-                inputMode="numeric"
-                value={altPhone}
-                onChange={(e) => {
-                  const v = e.target.value.replace(/[^\d]/g, "").slice(0, 11);
-                  setAltPhone(v);
-                  if (altPhoneError && PHONE_RE.test(v)) setAltPhoneError("");
-                }}
-                placeholder="01XXXXXXXXX"
-                autoComplete="tel"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-              {altPhoneError ? (
-                <p className="mt-1 text-xs font-semibold text-red-600">{altPhoneError}</p>
-              ) : (
-                <p className="mt-1 text-xs text-gray-500">
-                  Another number where the courier can reach you.
-                </p>
-              )}
-            </div>
-
-            {/* District (optional) */}
-            <div>
-              <label htmlFor="cust-district" className="text-sm font-bold text-gray-800">
-                District <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <input
-                id="cust-district"
-                type="text"
-                value={district}
-                onChange={(e) => setDistrict(e.target.value)}
-                placeholder="e.g. Dhaka"
-                autoComplete="address-level1"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-            </div>
-
-            {/* Upazila / Thana (optional) */}
-            <div>
-              <label htmlFor="cust-upazila" className="text-sm font-bold text-gray-800">
-                Upazila / Thana <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <input
-                id="cust-upazila"
-                type="text"
-                value={upazila}
-                onChange={(e) => setUpazila(e.target.value)}
-                placeholder="e.g. Savar"
-                autoComplete="address-level2"
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-            </div>
-
-            {/* Delivery Instructions (optional) */}
-            <div>
-              <label htmlFor="cust-delivery-instructions" className="text-sm font-bold text-gray-800">
-                Delivery Instructions <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <textarea
-                id="cust-delivery-instructions"
-                value={deliveryInstructions}
-                onChange={(e) => setDeliveryInstructions(e.target.value)}
-                placeholder="e.g. Call before delivery, leave with the guard"
-                rows={2}
-                className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
-              />
-            </div>
-
-            {/* Delivery zone */}
-            <fieldset>
-              <legend className="text-sm font-bold text-gray-800">Delivery Zone</legend>
-              <div className="mt-1.5 grid grid-cols-2 gap-2">
-                {(
-                  [
-                    { id: "inside_dhaka" as DeliveryZone, label: "Inside Dhaka", charge: product.delivery_inside_dhaka },
-                    { id: "outside_dhaka" as DeliveryZone, label: "Outside Dhaka", charge: product.delivery_outside_dhaka },
-                  ] as const
-                ).map((z) => (
-                  <button
-                    key={z.id}
-                    type="button"
-                    onClick={() => setZone(z.id)}
-                    className={`rounded-xl border-2 px-3 py-2.5 text-left ${
-                      zone === z.id
-                        ? "border-[#F85606] bg-orange-50"
-                        : "border-gray-200 bg-white"
-                    }`}
-                  >
-                    <span className="block text-sm font-bold">{z.label}</span>
-                    <span className="block text-xs text-gray-600">
-                      {isFreeDelivery ? (
-                        <span className="font-bold text-green-700">FREE delivery</span>
-                      ) : (
-                        <>Delivery {fmt(z.charge)}</>
-                      )}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </fieldset>
-
-            {/* Payment method */}
-            <div>
-              <p className="text-sm font-bold text-gray-800">Payment Method</p>
-              <div className="mt-1.5 flex items-center gap-2 rounded-xl border-2 border-[#F85606] bg-orange-50 px-3.5 py-3">
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#F85606] text-white">
-                  <svg className="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3}>
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
-                  </svg>
-                </span>
-                <span className="text-sm font-bold">Cash on Delivery (COD)</span>
-                <span className="ml-auto rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
-                  Selected
-                </span>
-              </div>
-            </div>
-
-            {/* Coupon code */}
-            <div>
-              <label htmlFor="coupon-code" className="text-sm font-bold text-gray-800">
-                Coupon Code <span className="font-normal text-gray-500">(optional)</span>
-              </label>
-              <div className="mt-1.5 flex gap-2">
-                <input
-                  id="coupon-code"
-                  type="text"
-                  value={couponCode}
-                  onChange={(e) => {
-                    setCouponCode(e.target.value.toUpperCase());
-                    /* A changed code invalidates the previously applied discount. */
-                    if (couponDiscount !== null) clearCoupon();
-                  }}
-                  placeholder="Enter coupon code"
-                  autoComplete="off"
-                  className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] uppercase outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+        <section id="order-form" className="mt-8 scroll-mt-20">
+          {/* Minimal checkout header: store identity + secure badge. */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-4 py-3 shadow-sm sm:px-5">
+            <div className="flex min-w-0 items-center gap-2.5">
+              {vendor.logo_url ? (
+                <img
+                  src={vendor.logo_url}
+                  alt={vendor.store_name}
+                  className="h-10 w-10 shrink-0 rounded-full object-cover"
                 />
-                <button
-                  type="button"
-                  onClick={applyCoupon}
-                  disabled={couponApplying || !couponCode.trim()}
-                  className="shrink-0 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+              ) : (
+                <div
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base font-extrabold text-white"
                   style={{ backgroundColor: BRAND }}
                 >
-                  {couponApplying ? "Checking..." : "Apply"}
-                </button>
-              </div>
-              {couponDiscount !== null && appliedCouponCode && (
-                <p className="mt-1.5 flex items-center justify-between text-xs font-semibold text-green-700">
-                  <span>
-                    Coupon {appliedCouponCode} applied — you save {fmt(couponDiscount)}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      clearCoupon();
-                      setCouponCode("");
-                    }}
-                    className="font-bold text-gray-500 underline"
-                  >
-                    Remove
-                  </button>
-                </p>
-              )}
-              {couponError && (
-                <p className="mt-1 text-xs font-semibold text-red-600">{couponError}</p>
-              )}
-            </div>
-
-            {/* Live totals */}
-            <div className="rounded-xl bg-gray-50 p-3.5 text-sm">
-              <div className="flex justify-between py-0.5">
-                <span className="text-gray-600">
-                  Subtotal ({qty} × {fmt(unitPrice)})
-                </span>
-                <span className="font-semibold">{fmt(subtotal)}</span>
-              </div>
-              {discount > 0 && (
-                <div className="flex justify-between py-0.5">
-                  <span className="text-gray-600">Coupon Discount</span>
-                  <span className="font-semibold text-green-700">−{fmt(discount)}</span>
+                  {vendor.store_name.charAt(0).toUpperCase()}
                 </div>
               )}
-              <div className="flex justify-between py-0.5">
-                <span className="text-gray-600">
-                  Delivery Charge ({zone === "inside_dhaka" ? "Inside Dhaka" : "Outside Dhaka"})
-                  {isFreeDelivery && (
-                    <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
-                      FREE delivery
-                    </span>
-                  )}
-                </span>
-                <span className="font-semibold">
-                  {isFreeDelivery ? "৳0" : fmt(deliveryCharge)}
-                </span>
+              <div className="min-w-0">
+                <p className="truncate text-sm font-bold text-gray-900">
+                  {vendor.store_name}
+                </p>
+                <h2 className="text-lg font-extrabold leading-tight text-gray-900">
+                  Checkout
+                </h2>
               </div>
-              <div className="mt-1.5 flex justify-between border-t border-gray-200 pt-2 text-base">
-                <span className="font-bold">Grand Total</span>
-                <span className="font-extrabold" style={{ color: BRAND }}>
-                  {fmt(grandTotal)}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-gray-500">
-                Estimated total — the final amount is confirmed when your order is placed.
-              </p>
             </div>
+            <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-green-50 px-2.5 py-1.5 text-xs font-bold text-green-700">
+              <ShieldCheck size={15} strokeWidth={2.5} />
+              Secure Checkout
+            </span>
+          </div>
 
-            {submitError && (
-              <p className="rounded-lg bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600">
-                {submitError}
-              </p>
-            )}
+          <form onSubmit={handleSubmit} noValidate>
+            <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
+              {/* ---------------- LEFT: form sections ---------------- */}
+              <div className="min-w-0 space-y-5">
+                {/* Quantity + variants (untitled — product selection, kept
+                    exactly as before: stepper clamped to stock, real
+                    variants only). */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+                  <div>
+                    <label className="text-sm font-bold text-gray-800">Quantity</label>
+                    <div className="mt-1.5 flex items-center gap-3">
+                      <button
+                        type="button"
+                        aria-label="Decrease quantity"
+                        onClick={() => changeQty(Math.max(1, qty - 1))}
+                        disabled={qty <= 1}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                      >
+                        −
+                      </button>
+                      <span className="w-8 text-center text-lg font-extrabold">{qty}</span>
+                      <button
+                        type="button"
+                        aria-label="Increase quantity"
+                        onClick={() => changeQty(Math.min(maxQty, qty + 1))}
+                        disabled={qty >= maxQty || !inStock}
+                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                      >
+                        +
+                      </button>
+                      <span className="text-xs text-gray-500">
+                        {inStock ? `${product.stock_quantity} in stock` : "Out of stock"}
+                      </span>
+                    </div>
+                  </div>
 
-            <button
-              type="submit"
-              disabled={submitting || !inStock || variantInvalid}
-              className="w-full rounded-xl py-4 text-lg font-extrabold text-white shadow-lg disabled:opacity-60"
-              style={{ backgroundColor: BRAND }}
-            >
-              {submitting
-                ? "Placing your order..."
-                : !inStock
-                  ? "Out of Stock"
-                  : `Confirm Order — ${fmt(grandTotal)}`}
-            </button>
-            <p className="text-center text-xs text-gray-500">
-              Cash on Delivery — pay when you receive the product.
-            </p>
+                  {/* Size / Color — the product's REAL variants only, with
+                      out-of-stock options disabled. No picker at all when
+                      the product has no variants. */}
+                  {hasRealVariants && (
+                    <div className="mt-4 space-y-4">
+                      <div>
+                        <label className="text-sm font-bold text-gray-800">Size</label>
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {sizes.map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              disabled={sizeDisabled(s)}
+                              onClick={() => pickSize(s)}
+                              className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                size === s
+                                  ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                                  : "border-gray-300 text-gray-700"
+                              }`}
+                            >
+                              {s}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-sm font-bold text-gray-800">Color</label>
+                        <div className="mt-1.5 flex flex-wrap gap-2">
+                          {colors.map((c) => (
+                            <button
+                              key={c}
+                              type="button"
+                              disabled={colorDisabled(c)}
+                              onClick={() => pickColor(c)}
+                              className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                color === c
+                                  ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                                  : "border-gray-300 text-gray-700"
+                              }`}
+                            >
+                              {c}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      {variantOutOfStock && (
+                        <p className="text-xs font-semibold text-red-600">
+                          This size and color combination is out of stock — please choose another.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Contact Information */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Contact Information
+                  </h3>
+                  <div className="mt-4 space-y-4">
+                    <div>
+                      <label htmlFor="cust-name" className="text-sm font-bold text-gray-800">
+                        Full Name
+                      </label>
+                      <input
+                        id="cust-name"
+                        type="text"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Your full name"
+                        autoComplete="name"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                      {nameError && <p className="mt-1 text-xs font-semibold text-red-600">{nameError}</p>}
+                    </div>
+
+                    <div>
+                      <label htmlFor="cust-phone" className="text-sm font-bold text-gray-800">
+                        Mobile Number
+                      </label>
+                      <input
+                        id="cust-phone"
+                        type="tel"
+                        inputMode="numeric"
+                        value={phone}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/[^\d]/g, "").slice(0, 11);
+                          setPhone(v);
+                          if (phoneError && PHONE_RE.test(v)) setPhoneError("");
+                        }}
+                        placeholder="01XXXXXXXXX"
+                        autoComplete="tel"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                      {phoneError ? (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{phoneError}</p>
+                      ) : (
+                        <p className="mt-1 text-xs text-gray-500">
+                          11-digit Bangladesh number starting with 01.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Email Address (Optional) — prompt §4. Validated
+                        only when filled (M3). */}
+                    <div>
+                      <label htmlFor="cust-email" className="text-sm font-bold text-gray-800">
+                        Email Address <span className="font-normal text-gray-500">(optional)</span>
+                      </label>
+                      <input
+                        id="cust-email"
+                        type="email"
+                        value={email}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setEmail(v);
+                          if (emailError && (!v.trim() || EMAIL_RE.test(v.trim()))) setEmailError("");
+                        }}
+                        placeholder="you@example.com"
+                        autoComplete="email"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                      {emailError ? (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{emailError}</p>
+                      ) : (
+                        <p className="mt-1 text-xs text-gray-500">
+                          Optional — only used for order updates.
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label htmlFor="cust-alt-phone" className="text-sm font-bold text-gray-800">
+                        Alternative Phone <span className="font-normal text-gray-500">(optional)</span>
+                      </label>
+                      <input
+                        id="cust-alt-phone"
+                        type="tel"
+                        inputMode="numeric"
+                        value={altPhone}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/[^\d]/g, "").slice(0, 11);
+                          setAltPhone(v);
+                          if (altPhoneError && PHONE_RE.test(v)) setAltPhoneError("");
+                        }}
+                        placeholder="01XXXXXXXXX"
+                        autoComplete="tel"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                      {altPhoneError ? (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{altPhoneError}</p>
+                      ) : (
+                        <p className="mt-1 text-xs text-gray-500">
+                          Another number where the courier can reach you.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Delivery Address */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Delivery Address
+                  </h3>
+                  <div className="mt-4 space-y-4">
+                    {/* Cascading Division / District / Upazila selects (M1).
+                        District + upazila are stored into the order POST;
+                        division is UI-only (no column exists). REQUIRED
+                        since M3 (prompt §5): `required` + per-select
+                        `errors` are wired in, and the M1 reset behaviour
+                        (Division change clears District + Upazila,
+                        District change clears Upazila) is kept as-is. */}
+                    <BangladeshAddressSelects
+                      value={bdAddress}
+                      required
+                      errors={addressErrors}
+                      onChange={(next) => {
+                        setBdAddress(next);
+                        setDistrict(next.district);
+                        setUpazila(next.upazila);
+                        /* M4: derive the delivery zone from the district —
+                           Dhaka district -> Inside Dhaka, any other
+                           district -> Outside Dhaka. Only derive when a
+                           district was actually chosen: an empty district
+                           means the division just changed and cleared it,
+                           so the zone keeps its current (manual) value.
+                           The totals box recomputes from `zone`
+                           automatically — no extra wiring needed. */
+                        if (next.district && next.district !== bdAddress.district) {
+                          setZone(
+                            isDhakaDistrict(next.district)
+                              ? "inside_dhaka"
+                              : "outside_dhaka"
+                          );
+                        }
+                        /* Clear the error(s) for the level(s) that just
+                           changed, matching the M1 reset behaviour. */
+                        setAddressErrors((prev) => {
+                          const nextErrs = { ...prev };
+                          if (next.division !== bdAddress.division) {
+                            delete nextErrs.division;
+                            delete nextErrs.district;
+                            delete nextErrs.upazila;
+                          } else if (next.district !== bdAddress.district) {
+                            delete nextErrs.district;
+                            delete nextErrs.upazila;
+                          } else {
+                            delete nextErrs.upazila;
+                          }
+                          return nextErrs;
+                        });
+                      }}
+                    />
+
+                    <div>
+                      <label htmlFor="cust-address" className="text-sm font-bold text-gray-800">
+                        Full Delivery Address
+                      </label>
+                      <textarea
+                        id="cust-address"
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        placeholder="House, road, area, thana, district"
+                        rows={3}
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                      {addressError && (
+                        <p className="mt-1 text-xs font-semibold text-red-600">{addressError}</p>
+                      )}
+                    </div>
+
+                    <div>
+                      <label htmlFor="cust-delivery-instructions" className="text-sm font-bold text-gray-800">
+                        Delivery Instructions <span className="font-normal text-gray-500">(optional)</span>
+                      </label>
+                      <textarea
+                        id="cust-delivery-instructions"
+                        value={deliveryInstructions}
+                        onChange={(e) => setDeliveryInstructions(e.target.value)}
+                        placeholder="e.g. Call before delivery, leave with the guard"
+                        rows={2}
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Shipping Method */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Shipping Method
+                  </h3>
+                  <div className="mt-4 grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { id: "inside_dhaka" as DeliveryZone, label: "Inside Dhaka", charge: product.delivery_inside_dhaka },
+                        { id: "outside_dhaka" as DeliveryZone, label: "Outside Dhaka", charge: product.delivery_outside_dhaka },
+                      ] as const
+                    ).map((z) => (
+                      <button
+                        key={z.id}
+                        type="button"
+                        /* M4: once a district is chosen the zone is
+                           derived from it, so manual tapping is disabled
+                           and the selected card always shows the derived
+                           zone. Before any district is chosen the cards
+                           work as before (tap to select). */
+                        disabled={zoneLocked}
+                        aria-pressed={zone === z.id}
+                        onClick={() => setZone(z.id)}
+                        className={`relative rounded-xl border-2 px-3 py-2.5 text-left ${
+                          zone === z.id
+                            ? "border-[#F85606] bg-orange-50"
+                            : "border-gray-200 bg-white"
+                        } ${zoneLocked ? "cursor-not-allowed opacity-70" : ""}`}
+                      >
+                        {zone === z.id && (
+                          <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#F85606] text-white">
+                            <Check size={12} strokeWidth={3.5} />
+                          </span>
+                        )}
+                        <span className="block pr-6 text-sm font-bold text-gray-900">{z.label}</span>
+                        <span className="block text-xs text-gray-600">
+                          {isFreeDelivery ? (
+                            <span className="font-bold text-green-700">FREE delivery</span>
+                          ) : (
+                            <>Delivery {fmt(z.charge)}</>
+                          )}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  {/* M4: honest note while the zone is district-derived. */}
+                  {zoneLocked && (
+                    <p className="mt-2 text-xs text-gray-500">
+                      Delivery zone is set from your district.
+                    </p>
+                  )}
+                </div>
+
+                {/* Payment Method */}
+                <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Payment Method
+                  </h3>
+                  <div className="mt-4 space-y-2" role="radiogroup" aria-label="Payment method">
+                    {/* Cash on Delivery — always available, selected by default. */}
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={paymentMethod === "COD"}
+                      onClick={() => selectPaymentMethod("COD")}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3.5 py-3 text-left ${
+                        paymentMethod === "COD"
+                          ? "border-[#F85606] bg-orange-50"
+                          : "border-gray-200 bg-white"
+                      }`}
+                    >
+                      <span
+                        className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                          paymentMethod === "COD" ? "bg-[#F85606] text-white" : "border-2 border-gray-300 text-transparent"
+                        }`}
+                      >
+                        <Check size={12} strokeWidth={3.5} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-sm font-bold text-gray-900">
+                          Cash on Delivery
+                        </span>
+                        <span className="block text-xs text-gray-600">
+                          Pay when you receive the product.
+                        </span>
+                      </span>
+                      <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
+                        Recommended
+                      </span>
+                    </button>
+
+                    {/* bKash / Nagad (M5): a card is selectable only when
+                        the seller saved a number for that method
+                        (GET /api/store-payment). No number saved means
+                        the method is not offered — never shown with an
+                        invented number. */}
+                    {(
+                      [
+                        { id: "bKash" as "bKash" | "Nagad", label: "bKash" },
+                        { id: "Nagad" as "bKash" | "Nagad", label: "Nagad" },
+                      ] as const
+                    ).map((m) => {
+                      const available = PAYMENT_METHODS_AVAILABLE[m.id];
+                      const selected = paymentMethod === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          disabled={!available}
+                          onClick={() => selectPaymentMethod(m.id)}
+                          className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-60 ${
+                            selected
+                              ? "border-[#F85606] bg-orange-50"
+                              : "border-gray-200 bg-white"
+                          }`}
+                        >
+                          <span
+                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
+                              selected ? "bg-[#F85606] text-white" : "border-2 border-gray-300 text-transparent"
+                            }`}
+                          >
+                            <Check size={12} strokeWidth={3.5} />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-bold text-gray-900">
+                              {m.label}
+                            </span>
+                            <span className="block text-xs text-gray-600">
+                              {available
+                                ? "Pay to the seller's number — TrxID required."
+                                : "Not available for this store"}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* TrxID — shown for bKash/Nagad only (M5). The seller
+                      number, account type and instructions come ONLY
+                      from GET /api/store-payment — never hardcoded. */}
+                  {paymentMethod !== "COD" &&
+                    (() => {
+                      const sellerNumber =
+                        paymentMethod === "bKash"
+                          ? storePayment?.bkash
+                          : storePayment?.nagad;
+                      const accountType =
+                        paymentMethod === "bKash"
+                          ? storePayment?.bkash_account_type
+                          : storePayment?.nagad_account_type;
+                      const instructions =
+                        paymentMethod === "bKash"
+                          ? storePayment?.bkash_instructions
+                          : storePayment?.nagad_instructions;
+                      return (
+                    <div className="mt-3 space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-3.5">
+                      {sellerNumber ? (
+                        <div className="rounded-lg border border-gray-200 bg-white px-3 py-2.5">
+                          <p className="text-xs font-bold text-gray-500">
+                            Send payment to this {paymentMethod} number
+                            {accountType ? ` (${accountType})` : ""}
+                          </p>
+                          <div className="mt-1.5 flex items-center justify-between gap-2">
+                            <span className="text-base font-extrabold tracking-wide text-gray-900">
+                              {sellerNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void copySellerNumber(sellerNumber)}
+                              className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
+                            >
+                              {numberCopied ? "Copied" : "Copy Number"}
+                            </button>
+                          </div>
+                          {instructions && (
+                            <p className="mt-1.5 text-xs leading-relaxed text-gray-600">
+                              {instructions}
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-dashed border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-500">
+                          Seller&apos;s {paymentMethod} number is not available.
+                        </div>
+                      )}
+                      <div>
+                        <label htmlFor="cust-trxid" className="text-sm font-bold text-gray-800">
+                          Transaction ID (TrxID)
+                        </label>
+                        <input
+                          id="cust-trxid"
+                          type="text"
+                          value={trxId}
+                          onChange={(e) => {
+                            setTrxId(e.target.value.trim());
+                            if (trxIdError) setTrxIdError("");
+                          }}
+                          placeholder="Enter the TrxID from your payment"
+                          autoComplete="off"
+                          aria-invalid={Boolean(trxIdError)}
+                          className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-[15px] outline-none focus:ring-2 focus:ring-orange-100 ${
+                            trxIdError
+                              ? "border-red-500 focus:border-red-500"
+                              : "border-gray-300 focus:border-[#F85606]"
+                          }`}
+                        />
+                        {trxIdError ? (
+                          <p className="mt-1 text-xs font-semibold text-red-600">{trxIdError}</p>
+                        ) : (
+                          <p className="mt-1 text-xs text-gray-500">
+                            Enter the transaction ID after sending the payment.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                      );
+                    })()}
+                </div>
+              </div>
+
+              {/* ---------------- RIGHT: sticky Order Summary ---------------- */}
+              <aside className="min-w-0 self-start rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-20">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-base font-extrabold text-gray-900">
+                    Order Summary
+                  </h3>
+                  <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-700">
+                    1 product
+                  </span>
+                </div>
+
+                {/* Item row */}
+                <div className="mt-4 flex gap-3 border-b border-gray-100 pb-4">
+                  {images.length > 0 ? (
+                    <img
+                      src={images[0]}
+                      alt={product.title}
+                      className="h-16 w-16 shrink-0 rounded-lg border border-gray-100 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-xs text-gray-500">
+                      No image
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold leading-snug text-gray-900">
+                      {product.title}
+                    </p>
+                    {product.sku && product.sku.trim() !== "" && (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        SKU: {product.sku.trim()}
+                      </p>
+                    )}
+                    {(size || color) && (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {[size ? `Size: ${size}` : "", color ? `Color: ${color}` : ""]
+                          .filter(Boolean)
+                          .join(", ")}
+                      </p>
+                    )}
+                    <p className="mt-0.5 text-xs text-gray-500">
+                      {fmt(unitPrice)} × {qty}
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-extrabold text-gray-900">
+                    {fmt(subtotal)}
+                  </p>
+                </div>
+
+                {/* Coupon Code — same applyCoupon flow, restyled. */}
+                <div className="mt-4 border-b border-gray-100 pb-4">
+                  <label htmlFor="coupon-code" className="text-sm font-bold text-gray-800">
+                    Coupon Code <span className="font-normal text-gray-500">(optional)</span>
+                  </label>
+                  <div className="mt-1.5 flex gap-2">
+                    <input
+                      id="coupon-code"
+                      type="text"
+                      value={couponCode}
+                      onChange={(e) => {
+                        setCouponCode(e.target.value.toUpperCase());
+                        /* A changed code invalidates the previously applied discount. */
+                        if (couponDiscount !== null) clearCoupon();
+                      }}
+                      placeholder="Enter coupon code"
+                      autoComplete="off"
+                      className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] uppercase outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={applyCoupon}
+                      disabled={couponApplying || !couponCode.trim()}
+                      className="shrink-0 rounded-lg px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                      style={{ backgroundColor: BRAND }}
+                    >
+                      {couponApplying ? "Checking..." : "Apply"}
+                    </button>
+                  </div>
+                  {couponDiscount !== null && appliedCouponCode && (
+                    <p className="mt-1.5 flex items-center justify-between text-xs font-semibold text-green-700">
+                      <span>
+                        Coupon {appliedCouponCode} applied — you save {fmt(couponDiscount)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearCoupon();
+                          setCouponCode("");
+                        }}
+                        className="font-bold text-gray-500 underline"
+                      >
+                        Remove
+                      </button>
+                    </p>
+                  )}
+                  {couponError && (
+                    <p className="mt-1 text-xs font-semibold text-red-600">{couponError}</p>
+                  )}
+                </div>
+
+                {/* Price Details */}
+                <div className="mt-4 space-y-1.5 text-sm">
+                  <div className="flex justify-between py-0.5">
+                    <span className="text-gray-600">Subtotal</span>
+                    <span className="font-semibold text-gray-900">{fmt(subtotal)}</span>
+                  </div>
+                  {hasDiscount && (
+                    <div className="flex justify-between py-0.5">
+                      <span className="text-gray-600">Product Discount</span>
+                      <span className="font-semibold text-green-700">
+                        −{fmt(savings * qty)}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex justify-between py-0.5">
+                    <span className="text-gray-600">
+                      Shipping Fee ({zone === "inside_dhaka" ? "Inside Dhaka" : "Outside Dhaka"})
+                      {isFreeDelivery && (
+                        <span className="ml-2 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
+                          FREE delivery
+                        </span>
+                      )}
+                    </span>
+                    <span className="font-semibold text-gray-900">
+                      {isFreeDelivery ? "৳0" : fmt(deliveryCharge)}
+                    </span>
+                  </div>
+                  {discount > 0 && (
+                    <div className="flex justify-between py-0.5">
+                      <span className="text-gray-600">Coupon Discount</span>
+                      <span className="font-semibold text-green-700">−{fmt(discount)}</span>
+                    </div>
+                  )}
+                  <div className="mt-2 flex justify-between border-t border-gray-200 pt-3 text-base">
+                    <span className="font-bold text-gray-900">Total Payable</span>
+                    <span className="font-extrabold" style={{ color: BRAND }}>
+                      {fmt(grandTotal)}
+                    </span>
+                  </div>
+                  <p className="pt-1 text-xs text-gray-500">
+                    Estimated total — the final amount is confirmed when your order is placed.
+                  </p>
+                </div>
+
+                {submitError && (
+                  <p className="mt-4 rounded-lg bg-red-50 px-3 py-2.5 text-sm font-semibold text-red-600">
+                    {submitError}
+                  </p>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={submitting || !inStock || variantInvalid}
+                  className="mt-4 w-full rounded-xl py-4 text-lg font-extrabold text-white shadow-lg disabled:opacity-60"
+                  style={{ backgroundColor: BRAND }}
+                >
+                  {submitting
+                    ? "Placing your order..."
+                    : !inStock
+                      ? "Out of Stock"
+                      : `Confirm Order — ${fmt(grandTotal)}`}
+                </button>
+                {paymentMethod === "COD" && (
+                  <p className="mt-2 text-center text-xs text-gray-500">
+                    Cash on Delivery — pay when you receive the product.
+                  </p>
+                )}
+              </aside>
+            </div>
           </form>
         </section>
   );

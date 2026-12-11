@@ -2,14 +2,41 @@
  * Love Bazar SaaS — Part 3: Order creation API
  * POST /api/orders/create
  *
- * Creates a Cash on Delivery order in the Supabase `orders` table
- * (Part 1 schema). The order is created LOCKED (is_unlocked = false,
- * order_status = 'pending') — the vendor unlocks it with 1 credit.
+ * Creates an order (COD, bKash or Nagad) in the Supabase `orders`
+ * table (Part 1 schema). The order is created LOCKED
+ * (is_unlocked = false, order_status = 'pending') — the vendor
+ * unlocks it with 1 credit.
+ *
+ * M6 (checkout build) — order-creation hardening:
+ *   payment_method / trx_id / customer_email / idempotency_key are
+ *   read and validated here (payment method must be one the vendor
+ *   actually offers — re-checked against vendors.payment_details,
+ *   never trusted from the client); payment_status is set from the
+ *   method (COD -> "unpaid", bKash/Nagad + TrxID ->
+ *   "pending_verification" — never "paid" on submission); quantity
+ *   is capped at MAX_ORDER_QUANTITY; variants are validated
+ *   server-side against products.variants; a client UUID idempotency
+ *   key is looked up BEFORE any stock/coupon step so a retried POST
+ *   returns the original order instead of creating a second one.
+ *
+ * MIGRATION DEPENDENCY (M8) — READ BEFORE PUSHING: this route
+ * references three columns that DO NOT EXIST in the live DB until
+ * Md runs migrations 0018 (orders.payment_status), 0019
+ * (orders.idempotency_key + unique constraint) and 0020
+ * (orders.customer_email) in Supabase SQL Editor. Run 0018/0019/
+ * 0020 BEFORE pushing this code — until then the idempotency
+ * lookup and the order insert will fail. The code below is correct
+ * against the post-migration schema.
  *
  * Security: totals are NEVER trusted from the client. The server
  * re-reads the product, computes delivery_charge from the product's
  * own delivery_inside_dhaka / delivery_outside_dhaka and
  * total_amount = (offer_price × quantity − discount) + delivery_charge.
+ * The delivery zone itself is DERIVED server-side from the submitted
+ * district (M4: Dhaka district -> Inside Dhaka, any other district ->
+ * Outside Dhaka) — the client-sent delivery_zone is accepted but
+ * ignored, so a client cannot claim the Inside-Dhaka charge from
+ * another district. District is required and must be a known district.
  * Uses the Supabase service-role key (SUPABASE_SERVICE_ROLE_KEY) —
  * never expose this key to the client.
  *
@@ -39,7 +66,33 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 
+/* M4: zone-derivation helpers. lib/bd-address.ts is server-safe — it
+   wraps @bangladeshi/bangladesh-address, a pure in-memory dataset
+   with no window/document/localStorage/fetch usage anywhere in its
+   build output (verified 2026-12-11) — so it imports cleanly into
+   this route handler. isValidDistrict comes straight from the
+   package (the lib does not re-export it); it accepts both 2018 and
+   pre-2018 spellings, case-insensitively, and rejects "Dhaka City". */
+import { isDhakaDistrict, normalizeDistrictName } from "@/lib/bd-address";
+import { isValidDistrict } from "@bangladeshi/bangladesh-address";
+/* M6: per-order quantity ceiling — one shared constant, imported by
+   the product-page stepper too (lib/constants.ts). */
+import { MAX_ORDER_QUANTITY } from "@/lib/constants";
+
 const PHONE_RE = /^01[3-9]\d{8}$/;
+/* M6: same rules as the product-page client. */
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const TRX_ID_RE = /^[A-Za-z0-9]{8,15}$/;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/* M6: server-side length caps for free-text fields. The DB columns
+   are unbounded text — without caps one order could store megabytes. */
+const MAX_NAME_LENGTH = 100;
+const MAX_ADDRESS_LENGTH = 500;
+const MAX_DISTRICT_LENGTH = 100;
+const MAX_UPAZILA_LENGTH = 100;
+const MAX_INSTRUCTIONS_LENGTH = 500;
+const MAX_EMAIL_LENGTH = 254;
 
 function serviceClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -65,6 +118,12 @@ type OrderBody = {
   variant?: unknown;
   coupon_code?: unknown;
   reseller_code?: unknown;
+  /* M6: payment method + TrxID (M5 client), optional email (M3
+     client), idempotency key (D9 — client UUID per attempt). */
+  payment_method?: unknown;
+  trx_id?: unknown;
+  customer_email?: unknown;
+  idempotency_key?: unknown;
 };
 
 function badRequest(message: string) {
@@ -114,8 +173,12 @@ export async function POST(req: NextRequest) {
     body.delivery_instructions.trim()
       ? body.delivery_instructions.trim()
       : null;
+  /* M4: accepted for backwards compatibility with older clients, but
+     NEVER trusted — the zone is re-derived from `district` below and
+     this value is ignored for pricing and storage. */
   const deliveryZone =
     typeof body.delivery_zone === "string" ? body.delivery_zone : "";
+  void deliveryZone; // Accepted, intentionally ignored (M4).
   const rawCouponCode =
     typeof body.coupon_code === "string" ? body.coupon_code.trim() : "";
   const rawResellerCode =
@@ -127,6 +190,26 @@ export async function POST(req: NextRequest) {
     typeof body.variant === "string" && body.variant.trim()
       ? body.variant.trim()
       : null;
+  /* M6: payment method + TrxID (M5 client sends them). Defaults to
+     COD for back-compat with older clients that send neither. */
+  const rawPaymentMethod =
+    typeof body.payment_method === "string" ? body.payment_method.trim() : "";
+  const paymentMethod = rawPaymentMethod === "" ? "COD" : rawPaymentMethod;
+  const trxId =
+    typeof body.trx_id === "string" && body.trx_id.trim()
+      ? body.trx_id.trim()
+      : null;
+  const customerEmail =
+    typeof body.customer_email === "string" && body.customer_email.trim()
+      ? body.customer_email.trim()
+      : null;
+  /* M6: idempotency key (D9) — the client sends one UUID per
+     submission attempt and reuses it on retry. Required: without it
+     a retried POST cannot be recognised as a duplicate. */
+  const idempotencyKey =
+    typeof body.idempotency_key === "string"
+      ? body.idempotency_key.trim()
+      : "";
 
   /* ---- Field validation ---- */
   if (!vendorId) return badRequest("vendor_id is required.");
@@ -134,8 +217,19 @@ export async function POST(req: NextRequest) {
   if (!Number.isInteger(quantity) || quantity < 1) {
     return badRequest("Quantity must be a positive integer.");
   }
+  /* M6: per-order ceiling — one unauthenticated order can no longer
+     claim the entire stock of a product. */
+  if (quantity > MAX_ORDER_QUANTITY) {
+    return badRequest(
+      `You can order up to ${MAX_ORDER_QUANTITY} items in a single order.`
+    );
+  }
   if (customerName.length < 2) {
     return badRequest("Please enter your full name.");
+  }
+  /* M6: length caps (see constants above). */
+  if (customerName.length > MAX_NAME_LENGTH) {
+    return badRequest("Your name must be 100 characters or fewer.");
   }
   if (!PHONE_RE.test(customerPhone)) {
     return badRequest(
@@ -145,14 +239,76 @@ export async function POST(req: NextRequest) {
   if (customerAddress.length < 5) {
     return badRequest("Please enter your full delivery address.");
   }
+  if (customerAddress.length > MAX_ADDRESS_LENGTH) {
+    return badRequest("Your delivery address must be 500 characters or fewer.");
+  }
+  /* M6: payment method must be one of the three real methods —
+     anything else (e.g. "Card" from the demo page) is rejected,
+     never stored. */
+  if (
+    paymentMethod !== "COD" &&
+    paymentMethod !== "bKash" &&
+    paymentMethod !== "Nagad"
+  ) {
+    return badRequest("Please choose a valid payment method.");
+  }
+  /* M6: bKash/Nagad require a TrxID in the same 8–15 alphanumeric
+     shape the client enforces. COD never carries one (any trx_id
+     sent with COD is dropped at insert, below). */
+  if (paymentMethod !== "COD") {
+    if (!trxId || !TRX_ID_RE.test(trxId)) {
+      return badRequest(
+        "Enter a valid TrxID (8–15 letters or numbers) from your payment."
+      );
+    }
+  }
+  /* M6: optional email — validated only when filled, same regex as
+     the client (M3). */
+  if (customerEmail !== null) {
+    if (customerEmail.length > MAX_EMAIL_LENGTH || !EMAIL_RE.test(customerEmail)) {
+      return badRequest("Enter a valid email address, or leave it empty.");
+    }
+  }
+  /* M6: idempotency key (D9) is required and must be UUID-shaped —
+     the client always sends one (crypto.randomUUID per attempt). */
+  if (!UUID_RE.test(idempotencyKey)) {
+    return badRequest(
+      "A valid idempotency key is required to place this order."
+    );
+  }
   if (altPhone !== null && !PHONE_RE.test(altPhone)) {
     return badRequest(
       "Enter a valid 11-digit Bangladesh mobile number for the alternative phone (01XXXXXXXXX), or leave it empty."
     );
   }
-  if (deliveryZone !== "inside_dhaka" && deliveryZone !== "outside_dhaka") {
-    return badRequest("delivery_zone must be 'inside_dhaka' or 'outside_dhaka'.");
+  /* M4: zone derived from district — the client-sent delivery_zone is
+     ignored (see above). District is required and must be a known
+     district; this closes the old hole where any client could pick
+     "Inside Dhaka" while shipping to Chattogram. */
+  if (!district) {
+    return badRequest("District is required.");
   }
+  if (!isValidDistrict(district)) {
+    return badRequest("Please select a valid district.");
+  }
+  /* M6: length caps for the remaining free-text fields. */
+  if (district.length > MAX_DISTRICT_LENGTH) {
+    return badRequest("District must be 100 characters or fewer.");
+  }
+  if (upazila !== null && upazila.length > MAX_UPAZILA_LENGTH) {
+    return badRequest("Upazila must be 100 characters or fewer.");
+  }
+  if (
+    deliveryInstructions !== null &&
+    deliveryInstructions.length > MAX_INSTRUCTIONS_LENGTH
+  ) {
+    return badRequest(
+      "Delivery instructions must be 500 characters or fewer."
+    );
+  }
+  const derivedZone: "inside_dhaka" | "outside_dhaka" = isDhakaDistrict(district)
+    ? "inside_dhaka"
+    : "outside_dhaka";
 
   // Typed from serviceClient() (not ReturnType<typeof createClient>,
   // whose bare generic resolves to a `never` schema and breaks the
@@ -170,7 +326,7 @@ export async function POST(req: NextRequest) {
   /* ---- Verify vendor exists and is active ---- */
   const { data: vendor, error: vErr } = await supabase
     .from("vendors")
-    .select("id, is_active")
+    .select("id, is_active, payment_details")
     .eq("id", vendorId)
     .single();
   if (vErr || !vendor || !vendor.is_active) {
@@ -180,11 +336,29 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  /* M6: never trust the client's claim that bKash/Nagad is available
+     — re-read the vendor's own payment_details (service-role) and
+     reject a method the vendor has no number for. The client only
+     offers methods the store-payment API returned, so this is a
+     backstop against a forged POST, not a normal-path check. */
+  if (paymentMethod !== "COD") {
+    const details = vendor.payment_details as Record<string, unknown> | null;
+    const num =
+      details !== null && typeof details === "object"
+        ? details[paymentMethod === "bKash" ? "bkash" : "nagad"]
+        : null;
+    if (typeof num !== "string" || !num.trim()) {
+      return badRequest(
+        `This store does not accept ${paymentMethod} payments. Please choose Cash on Delivery.`
+      );
+    }
+  }
+
   /* ---- Verify product exists, is active, belongs to this vendor ---- */
   const { data: product, error: pErr } = await supabase
     .from("products")
     .select(
-      "id, vendor_id, regular_price, offer_price, stock_quantity, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, is_active"
+      "id, vendor_id, regular_price, offer_price, stock_quantity, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active"
     )
     .eq("id", productId)
     .single();
@@ -197,6 +371,117 @@ export async function POST(req: NextRequest) {
   if (product.vendor_id !== vendorId) {
     return badRequest("Product does not belong to this vendor.");
   }
+
+  /* M6: server-side variant validation. products.variants is jsonb:
+     an array of { size, color, stock } (migration 0007). The
+     dashboard stores a single { size: "Standard", color: "Black" }
+     entry when the vendor entered no variants — that is the "no
+     variants" placeholder, not a real choice (same rule as the
+     product page). When the product HAS real variants the order
+     must name a real one with enough stock: adjust_stock only
+     best-effort-matches the variant string, so without this check
+     a missing/mistyped variant would silently spend total stock.
+     When the product has NO real variants, null/empty variant is
+     accepted exactly as today. */
+  const rawVariants = product.variants as unknown;
+  const variantList: { size?: unknown; color?: unknown; stock?: unknown }[] =
+    Array.isArray(rawVariants) ? (rawVariants as typeof variantList) : [];
+  const realVariants = variantList.filter(
+    (v) => v && typeof v === "object" && (v.size || v.color)
+  );
+  const hasRealVariants =
+    realVariants.length > 1 ||
+    (realVariants.length === 1 &&
+      !(
+        realVariants[0].size === "Standard" &&
+        realVariants[0].color === "Black"
+      ));
+  if (hasRealVariants) {
+    // Client sends "Size: M, Color: Red" — same shape adjust_stock
+    // parses (migration 0009).
+    const vSize = variant
+      ? (variant.match(/Size:\s*([^,]+)/)?.[1] ?? "").trim()
+      : "";
+    const vColor = variant
+      ? (variant.match(/Color:\s*(.+)$/)?.[1] ?? "").trim()
+      : "";
+    if (!vSize || !vColor) {
+      return badRequest("Please choose a size and color for this product.");
+    }
+    const matchedVariant = realVariants.find(
+      (v) => v.size === vSize && v.color === vColor
+    );
+    if (!matchedVariant) {
+      return badRequest(
+        "The selected size and color are not available for this product."
+      );
+    }
+    if (
+      typeof matchedVariant.stock !== "number" ||
+      matchedVariant.stock < quantity
+    ) {
+      return badRequest(
+        "Not enough stock available for the selected size and color."
+      );
+    }
+  }
+
+  /* M6: idempotency (D9) — look the key up BEFORE any stock or
+     coupon step, and before the stock pre-check below (a retry
+     arrives AFTER the original order already decremented stock, so
+     the pre-check would wrongly reject it). A retried POST — same
+     key, same vendor/product/phone — returns the ORIGINAL order
+     with HTTP 200 and never touches stock or coupons again. A key
+     reused for a DIFFERENT order (different vendor/product/phone)
+     is a client bug or a replay: 409, no order created. Requires
+     orders.idempotency_key (migration 0019) — see the header note. */
+  const { data: existingOrder, error: idemErr } = await supabase
+    .from("orders")
+    .select(
+      "id, order_number, vendor_id, product_id, customer_phone, discount_amount, delivery_charge, delivery_zone, total_amount, payment_method, payment_status"
+    )
+    .eq("idempotency_key", idempotencyKey)
+    .maybeSingle();
+  if (idemErr) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: "Could not place the order. Please try again.",
+      },
+      { status: 500 }
+    );
+  }
+  if (existingOrder) {
+    if (
+      existingOrder.vendor_id === vendorId &&
+      existingOrder.product_id === productId &&
+      existingOrder.customer_phone === customerPhone
+    ) {
+      return NextResponse.json(
+        {
+          success: true,
+          order_id: existingOrder.id,
+          order_number: existingOrder.order_number,
+          discount_amount: Number(existingOrder.discount_amount ?? 0),
+          delivery_charge: Number(existingOrder.delivery_charge ?? 0),
+          delivery_zone: existingOrder.delivery_zone,
+          total_amount: Number(existingOrder.total_amount ?? 0),
+          payment_method: existingOrder.payment_method,
+          payment_status: existingOrder.payment_status,
+        },
+        { status: 200 }
+      );
+    }
+    return NextResponse.json(
+      {
+        success: false,
+        error:
+          "This order request was already used for a different order. Please refresh the page and try again.",
+      },
+      { status: 409 }
+    );
+  }
+
   if (product.stock_quantity < quantity) {
     return badRequest("Not enough stock available for this product.");
   }
@@ -250,9 +535,11 @@ export async function POST(req: NextRequest) {
     appliedCoupon = { id: coupon.id };
   }
 
-  /* ---- Delivery charge + free-delivery threshold ---- */
+  /* ---- Delivery charge + free-delivery threshold ----
+     M4: priced by the DERIVED zone, never the client-sent one. The
+     free-delivery threshold logic is unchanged. */
   let deliveryCharge =
-    deliveryZone === "inside_dhaka"
+    derivedZone === "inside_dhaka"
       ? product.delivery_inside_dhaka
       : product.delivery_outside_dhaka;
   const freeAbove = product.free_delivery_above;
@@ -332,7 +619,14 @@ export async function POST(req: NextRequest) {
     couponConsumed = true;
   }
 
-  /* ---- Insert the order (locked, pending, COD) ---- */
+  /* M6: payment_status (D8) — COD is unpaid until delivery;
+     bKash/Nagad with a TrxID waits for the seller to verify it and
+     is NEVER "paid" on submission. Requires orders.payment_status
+     (migration 0018) — see the header note. */
+  const paymentStatus: "unpaid" | "pending_verification" =
+    paymentMethod === "COD" ? "unpaid" : "pending_verification";
+
+  /* ---- Insert the order (locked, pending) ---- */
   const { data: order, error: insErr } = await supabase
     .from("orders")
     .insert({
@@ -342,19 +636,35 @@ export async function POST(req: NextRequest) {
       variant,
       customer_name: customerName,
       customer_phone: customerPhone,
+      /* M6: stored (migration 0020 adds the column). */
+      customer_email: customerEmail,
       customer_address: customerAddress,
       alt_phone: altPhone,
-      district,
+      /* M4: stored in the canonical 2018 spelling (e.g. "Barisal" ->
+         "Barishal"); a no-op for the client selects, which already
+         send 2018 spellings. */
+      district: normalizeDistrictName(district),
       upazila,
       delivery_instructions: deliveryInstructions,
-      delivery_zone: deliveryZone,
+      /* M4: the DERIVED zone, not the client-sent one. */
+      delivery_zone: derivedZone,
       delivery_charge: deliveryCharge,
       total_amount: totalAmount,
       coupon_code: couponCode,
       discount_amount: discountAmount,
       reseller_id: resellerId,
       reseller_margin_pct: resellerMarginPct,
-      payment_method: "COD",
+      /* M6: the VALIDATED method — no longer hardcoded "COD". */
+      payment_method: paymentMethod,
+      payment_status: paymentStatus,
+      /* M6: TrxID only for bKash/Nagad; COD drops any trx_id sent.
+         sender_number stays null — no such field exists (M5); the
+         seller verifies by TrxID alone. */
+      trx_id: paymentMethod === "COD" ? null : trxId,
+      sender_number: null,
+      /* M6: stored so a retried POST finds this order (D9). Requires
+         orders.idempotency_key (migration 0019). */
+      idempotency_key: idempotencyKey,
       order_status: "pending",
       is_unlocked: false,
       // customer_success_rate is intentionally left null — it is set by
@@ -365,6 +675,47 @@ export async function POST(req: NextRequest) {
     .single();
 
   if (insErr || !order) {
+    /* M6: a unique-violation on idempotency_key means a concurrent
+       duplicate POST won the race and created the order first — the
+       key is unique (migration 0019), so no second order exists.
+       Return the original order instead of a 500, and give back
+       THIS attempt's stock + coupon use (the created order already
+       holds its own). */
+    if (insErr && (insErr as { code?: string }).code === "23505") {
+      const { data: raced } = await supabase
+        .from("orders")
+        .select(
+          "id, order_number, discount_amount, delivery_charge, delivery_zone, total_amount, payment_method, payment_status"
+        )
+        .eq("idempotency_key", idempotencyKey)
+        .maybeSingle();
+      if (raced) {
+        if (couponConsumed && appliedCoupon) {
+          await supabase.rpc("decrement_coupon_used", {
+            p_coupon_id: appliedCoupon.id,
+          });
+        }
+        await supabase.rpc("adjust_stock", {
+          p_product_id: productId,
+          p_qty_delta: quantity,
+          p_variant: variant,
+        });
+        return NextResponse.json(
+          {
+            success: true,
+            order_id: raced.id,
+            order_number: raced.order_number,
+            discount_amount: Number(raced.discount_amount ?? 0),
+            delivery_charge: Number(raced.delivery_charge ?? 0),
+            delivery_zone: raced.delivery_zone,
+            total_amount: Number(raced.total_amount ?? 0),
+            payment_method: raced.payment_method,
+            payment_status: raced.payment_status,
+          },
+          { status: 200 }
+        );
+      }
+    }
     // Order failed AFTER the stock was reserved (and possibly after a
     // coupon use was consumed): restore both, atomically, so the units
     // are sellable again and the coupon use is not burned.
@@ -405,7 +756,14 @@ export async function POST(req: NextRequest) {
       order_number: order.order_number,
       discount_amount: discountAmount,
       delivery_charge: deliveryCharge,
+      /* M4: the authoritative zone (derived from the district), so the
+         confirmation screen can show it instead of the client hint. */
+      delivery_zone: derivedZone,
       total_amount: totalAmount,
+      /* M6: additive fields — the confirmation screen reads these
+         (D8/D10). All pre-existing fields above are unchanged. */
+      payment_method: paymentMethod,
+      payment_status: paymentStatus,
     },
     { status: 201 }
   );

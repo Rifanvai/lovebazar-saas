@@ -9,7 +9,9 @@
  *     to the vendors row.
  *  2. Account & Security — password change (supabase.auth.updateUser).
  *     Sign-out lives on the Account page only.
- *  3. Payment Details — the vendor's own bKash / Nagad numbers.
+ *  3. Payment Details — the vendor's own bKash / Nagad numbers,
+ *     each with an account type (Personal / Agent / Merchant) and
+ *     optional instructions for customers (M5 checkout build).
  *     Customers pay the seller DIRECTLY on these numbers (COD cash
  *     comes via the courier); Love Bazar never holds seller money, so
  *     these are not a payout / withdrawal destination. Saved to
@@ -92,6 +94,19 @@ export default function SettingsPage() {
   /* ---------------- Payment Details ---------------- */
   const [bkash, setBkash] = useState("");
   const [nagad, setNagad] = useState("");
+  /* M5 (checkout build): per-method account type + instructions,
+   * stored inside the same vendors.payment_details JSON — no schema
+   * change needed. Account type is one of Personal / Agent /
+   * Merchant (the three account kinds bKash and Nagad actually
+   * offer); empty means "no type shown" — no default is forced, so
+   * nothing is ever claimed about the seller's account that they
+   * did not choose. Instructions are free text shown to the customer
+   * under the number on the product page. */
+  const ACCOUNT_TYPES = ["Personal", "Agent", "Merchant"] as const;
+  const [bkashAccountType, setBkashAccountType] = useState("");
+  const [nagadAccountType, setNagadAccountType] = useState("");
+  const [bkashInstructions, setBkashInstructions] = useState("");
+  const [nagadInstructions, setNagadInstructions] = useState("");
   const [paymentLoadError, setPaymentLoadError] = useState<string | null>(null);
   const [paymentLoaded, setPaymentLoaded] = useState(false);
   /* Bumped on window focus after a failed load, so the payment
@@ -135,11 +150,35 @@ export default function SettingsPage() {
           return;
         }
         const details = (data as { payment_details?: unknown } | null)?.payment_details as
-          | { bkash?: unknown; nagad?: unknown }
+          | {
+              bkash?: unknown;
+              nagad?: unknown;
+              bkash_account_type?: unknown;
+              nagad_account_type?: unknown;
+              bkash_instructions?: unknown;
+              nagad_instructions?: unknown;
+            }
           | null;
         if (details && typeof details === "object") {
           if (typeof details.bkash === "string") setBkash(details.bkash);
           if (typeof details.nagad === "string") setNagad(details.nagad);
+          /* Only the three offered types are loaded back; anything
+             else stored (e.g. by an older build) is treated as unset
+             rather than shown as a value the seller cannot pick. */
+          if (
+            typeof details.bkash_account_type === "string" &&
+            (ACCOUNT_TYPES as readonly string[]).includes(details.bkash_account_type)
+          )
+            setBkashAccountType(details.bkash_account_type);
+          if (
+            typeof details.nagad_account_type === "string" &&
+            (ACCOUNT_TYPES as readonly string[]).includes(details.nagad_account_type)
+          )
+            setNagadAccountType(details.nagad_account_type);
+          if (typeof details.bkash_instructions === "string")
+            setBkashInstructions(details.bkash_instructions);
+          if (typeof details.nagad_instructions === "string")
+            setNagadInstructions(details.nagad_instructions);
         }
         setPaymentLoadError(null);
         setPaymentLoaded(true);
@@ -261,9 +300,21 @@ export default function SettingsPage() {
     setPaymentBusy(true);
     try {
       const supabase = getDashboardSupabase();
+      /* M5: account type / instructions ride in the same JSON —
+       * empty type/instructions save as null (no forced default).
+       * Number fields + BD-mobile validation are untouched. */
       const { error } = await supabase
         .from("vendors")
-        .update({ payment_details: { bkash: cleanBkash || null, nagad: cleanNagad || null } })
+        .update({
+          payment_details: {
+            bkash: cleanBkash || null,
+            nagad: cleanNagad || null,
+            bkash_account_type: bkashAccountType.trim() || null,
+            nagad_account_type: nagadAccountType.trim() || null,
+            bkash_instructions: bkashInstructions.trim() || null,
+            nagad_instructions: nagadInstructions.trim() || null,
+          },
+        })
         .eq("id", vendorId);
       if (error) throw error;
       setPaymentLoadError(null);
@@ -420,27 +471,85 @@ export default function SettingsPage() {
                 {paymentLoadError}
               </p>
             )}
-            <form onSubmit={savePaymentDetails} className="space-y-3">
-              <Field label="bKash number (customers pay you directly)">
-                <input
-                  className={inputCls}
-                  value={bkash}
-                  onChange={(e) => setBkash(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  inputMode="tel"
-                  maxLength={13}
-                />
-              </Field>
-              <Field label="Nagad number (customers pay you directly)">
-                <input
-                  className={inputCls}
-                  value={nagad}
-                  onChange={(e) => setNagad(e.target.value)}
-                  placeholder="01XXXXXXXXX"
-                  inputMode="tel"
-                  maxLength={13}
-                />
-              </Field>
+            <form onSubmit={savePaymentDetails} className="space-y-4">
+              {/* bKash — number + account type + instructions (M5). */}
+              <div className="space-y-3 rounded-xl border border-gray-100 bg-gray-50/60 p-3">
+                <Field label="bKash number (customers pay you directly)">
+                  <input
+                    className={inputCls}
+                    value={bkash}
+                    onChange={(e) => setBkash(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    inputMode="tel"
+                    maxLength={13}
+                  />
+                </Field>
+                <Field label="bKash account type">
+                  <select
+                    className={inputCls}
+                    value={bkashAccountType}
+                    onChange={(e) => setBkashAccountType(e.target.value)}
+                  >
+                    <option value="">No type shown</option>
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field
+                  label="bKash instructions for customers (optional)"
+                  hint="Shown under your number on the product page, e.g. “Send money to this number and enter the TrxID.”"
+                >
+                  <textarea
+                    className={`${inputCls} h-auto min-h-[64px] py-2.5 leading-relaxed`}
+                    value={bkashInstructions}
+                    onChange={(e) => setBkashInstructions(e.target.value)}
+                    placeholder="Send money to this number and enter the TrxID."
+                    maxLength={200}
+                  />
+                </Field>
+              </div>
+              {/* Nagad — number + account type + instructions (M5). */}
+              <div className="space-y-3 rounded-xl border border-gray-100 bg-gray-50/60 p-3">
+                <Field label="Nagad number (customers pay you directly)">
+                  <input
+                    className={inputCls}
+                    value={nagad}
+                    onChange={(e) => setNagad(e.target.value)}
+                    placeholder="01XXXXXXXXX"
+                    inputMode="tel"
+                    maxLength={13}
+                  />
+                </Field>
+                <Field label="Nagad account type">
+                  <select
+                    className={inputCls}
+                    value={nagadAccountType}
+                    onChange={(e) => setNagadAccountType(e.target.value)}
+                  >
+                    <option value="">No type shown</option>
+                    {ACCOUNT_TYPES.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field
+                  label="Nagad instructions for customers (optional)"
+                  hint="Shown under your number on the product page, e.g. “Send money to this number and enter the TrxID.”"
+                >
+                  <textarea
+                    className={`${inputCls} h-auto min-h-[64px] py-2.5 leading-relaxed`}
+                    value={nagadInstructions}
+                    onChange={(e) => setNagadInstructions(e.target.value)}
+                    placeholder="Send money to this number and enter the TrxID."
+                    maxLength={200}
+                  />
+                </Field>
+              </div>
               {paymentMsg && (
                 <p
                   className={cn(

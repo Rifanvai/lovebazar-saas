@@ -22,6 +22,11 @@ export const CREDIT_PACKAGES = [
 export const DELIVERY_ZONES = ["inside_dhaka", "outside_dhaka"] as const;
 export type DeliveryZone = (typeof DELIVERY_ZONES)[number];
 
+// M6 (checkout build): max units a customer can order in ONE order.
+// Enforced server-side in POST /api/orders/create and mirrored by the
+// product-page quantity stepper, which imports this same constant.
+export const MAX_ORDER_QUANTITY = 10;
+
 export const ORDER_STATUSES = [
   "pending",
   "confirmed",

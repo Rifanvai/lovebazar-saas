@@ -54,6 +54,7 @@ import {
   type OrderEvent,
   type OrderRow,
   type OrderStatus,
+  type PaymentStatus,
   type ProductRow,
   type ProductSpecification,
   type ProductVariant,
@@ -258,6 +259,13 @@ export type DashboardContextValue = {
   /** Cancel a LOCKED order without unlocking it first — costs 0 credits. */
   rejectLockedOrder: (order: OrderRow) => Promise<void>;
   changeOrderStatus: (order: OrderRow, status: OrderStatus) => Promise<void>;
+  /** M7 (Checkout, D8): verify a bKash/Nagad payment and mark the
+   * order Paid. Only orders with payment_status
+   * "pending_verification" can be verified — COD and already-paid
+   * orders are refused. Returns true only when the DB guard matched
+   * (own row + still pending_verification); false means nothing was
+   * changed and the badge must not flip. */
+  verifyOrderPayment: (order: OrderRow) => Promise<boolean>;
   shipOrder: (order: OrderRow, courierId: CourierId, trackingId: string) => Promise<string | null>;
   /** Activity timeline for one order (order_events, migration 0011).
    * Returns [] on error — never throws into the UI. */
@@ -509,6 +517,18 @@ function mapOrderRow(
   const sku =
     typeof joined?.sku === "string" && joined.sku ? joined.sku : lookedUp?.sku ?? null;
   const createdAt = String(o.created_at ?? "");
+  /* M7 (Checkout, D8): stored payment state (orders.payment_status,
+   * migration 0018). Tolerant — an unknown value, or a row from a
+   * view that does not expose the column yet (migration 0018 rebuilds
+   * orders_seller to include it), reads as null and the UI falls back
+   * to the derived rule instead of crashing. */
+  const rawPaymentStatus = o.payment_status;
+  const payment_status: PaymentStatus | null =
+    rawPaymentStatus === "unpaid" ||
+    rawPaymentStatus === "pending_verification" ||
+    rawPaymentStatus === "paid"
+      ? rawPaymentStatus
+      : null;
   return {
     id: String(o.id),
     order_number: Number(o.order_number ?? 0),
@@ -530,6 +550,8 @@ function mapOrderRow(
     delivery_zone: o.delivery_zone === "outside_dhaka" ? "Outside Dhaka" : "Inside Dhaka",
     delivery_charge: Number(o.delivery_charge ?? 60),
     payment_method: (o.payment_method as "COD" | "bKash" | "Nagad") ?? "COD",
+    payment_status,
+    sender_number: (o.sender_number as string | null) ?? null,
     trx_id: (o.trx_id as string | null) ?? null,
     customer_success_rate:
       o.customer_success_rate === null || o.customer_success_rate === undefined
@@ -961,7 +983,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
                 "id, order_number, vendor_id, product_id, quantity, variant, " +
                   "customer_name, customer_phone, customer_address, alt_phone, " +
                   "district, upazila, delivery_instructions, delivery_zone, " +
-                  "delivery_charge, total_amount, payment_method, sender_number, " +
+                  "delivery_charge, total_amount, payment_method, payment_status, sender_number, " +
                   "trx_id, customer_success_rate, order_status, is_unlocked, " +
                   "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
                   "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
@@ -1278,7 +1300,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             "id, order_number, vendor_id, product_id, quantity, variant, " +
               "customer_name, customer_phone, customer_address, alt_phone, " +
               "district, upazila, delivery_instructions, delivery_zone, " +
-              "delivery_charge, total_amount, payment_method, sender_number, " +
+              "delivery_charge, total_amount, payment_method, payment_status, sender_number, " +
               "trx_id, customer_success_rate, order_status, is_unlocked, " +
               "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
               "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
@@ -1566,6 +1588,97 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
             err instanceof Error ? err.message : "database error"
           }`
         );
+      }
+    },
+    [showToast, vendor]
+  );
+
+  /**
+   * M7 (Checkout, D8): verify a bKash/Nagad payment and mark the order
+   * Paid. Visible only for orders with payment_status
+   * "pending_verification" — COD orders and already-paid orders are
+   * refused client-side and can never reach the DB write.
+   *
+   * Update path: direct authenticated-client update on the orders
+   * table (same pattern as changeOrderStatus / saveOrderNote) — NO
+   * API route and NO RLS change needed. The orders_vendor_update
+   * policy (migration 0001) allows an authenticated vendor to update
+   * any column on their own rows (only is_unlocked is revoked), so
+   * payment_status is writable; the extra .eq("vendor_id") and
+   * .eq("payment_status", "pending_verification") guards make the
+   * write conditional. The .select("id") returns the updated rows, so
+   * zero rows means the guard matched nothing (already verified, or
+   * not this vendor's order) — that is reported as a failure, never
+   * claimed as a success, and the local badge is not flipped.
+   * The stored status is NEVER flipped on delivery: a delivered COD
+   * order only reads as Paid at display level (see isPaid).
+   */
+  const verifyOrderPayment = useCallback(
+    async (order: OrderRow): Promise<boolean> => {
+      // Guard 1 (client): only a pending-verification order can be verified.
+      if (order.payment_status !== "pending_verification") {
+        showToast(
+          order.payment_status === "paid"
+            ? `Order #LB-${order.order_number} is already marked Paid.`
+            : `Order #LB-${order.order_number} has no payment waiting for verification.`
+        );
+        return false;
+      }
+      if (order.is_test) {
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id ? { ...o, payment_status: "paid" as const } : o
+          )
+        );
+        showToast(
+          `Test order #LB-${order.order_number} marked as Paid (test orders are not stored in the database).`
+        );
+        return true;
+      }
+      if (!vendor) {
+        showToast("Store not loaded yet — payment not verified.");
+        return false;
+      }
+      try {
+        const supabase = getDashboardSupabase();
+        // Guard 2 (DB): own row AND still pending_verification.
+        const { data, error } = await supabase
+          .from("orders")
+          .update({ payment_status: "paid" })
+          .eq("id", order.id)
+          .eq("vendor_id", vendor.id)
+          .eq("payment_status", "pending_verification")
+          .select("id");
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          showToast(
+            `Could not verify payment for order #LB-${order.order_number} — it is no longer waiting for verification. Refresh and try again.`
+          );
+          return false;
+        }
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === order.id ? { ...o, payment_status: "paid" as const } : o
+          )
+        );
+        // Timeline: best-effort, never blocks the verification.
+        await logOrderEvent(
+          vendor.id,
+          order,
+          "payment_verified",
+          "Payment verified — marked as Paid"
+        );
+        showToast(
+          `Payment verified — order #LB-${order.order_number} is now Paid.`
+        );
+        return true;
+      } catch (err) {
+        showToast(
+          `Could not verify payment for order #LB-${order.order_number}: ${
+            err instanceof Error ? err.message : "database error"
+          }`
+        );
+        return false;
       }
     },
     [showToast, vendor]
@@ -3554,6 +3667,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     unlockOrder,
     rejectLockedOrder,
     changeOrderStatus,
+    verifyOrderPayment,
     shipOrder,
     loadOrderEvents,
     saveOrderNote,

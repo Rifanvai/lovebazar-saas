@@ -61,8 +61,14 @@
  *    shown in large type instead — never a decorative fake barcode.
  *  - Every card expands to an order timeline (Placed → Confirmed →
  *    Shipped → Delivered) plus payment / delivery / tracking details.
- *  - Payment status: Paid = payment_method != 'COD' OR status ==
- *    'delivered'; Unpaid = COD and not delivered.
+ *  - Payment status (M7, D8): the stored orders.payment_status
+ *    wins — "Paid" / "Pending Verification" / "Unpaid". Rows that
+ *    predate the column (or a view not yet rebuilt to include it)
+ *    fall back to the old derived rule (Paid = not COD or delivered).
+ *    A delivered COD order reads as Paid at display level only — the
+ *    stored status is never flipped on delivery. Only a
+ *    pending_verification (bKash/Nagad + TrxID) order can be verified
+ *    and marked Paid, from the order drawer / list, after a confirm.
  */
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
@@ -252,11 +258,59 @@ function OrderStatusPill({ status }: { status: OrderStatus }) {
   );
 }
 
-/** Paid = paid online (not COD) OR delivered; Unpaid = COD and not
- * delivered. The same definition drives the filter, the table and
- * the drawer, and the UI states it in a hint. */
+/** M7 (Checkout, D8) — reconciled paid rule. The STORED
+ * orders.payment_status wins when present: "paid" is Paid, and
+ * "pending_verification" is never Paid (an unverified bKash/Nagad
+ * payment must never read as Paid, even if the order was delivered).
+ * "unpaid" is Paid only for a delivered COD order — display level
+ * only; the stored status is never flipped to "paid" on delivery.
+ * A null status (row predates the column, or the orders_seller view
+ * has not been rebuilt to include it yet — migration 0018) falls
+ * back to the old derived rule: paid online (not COD) or delivered.
+ * Every paid/unpaid call site on this page uses this one function. */
 function isPaid(o: OrderRow): boolean {
+  if (o.payment_status === "paid") return true;
+  if (o.payment_status === "pending_verification") return false;
+  if (o.payment_status === "unpaid")
+    return o.payment_method === "COD" && o.order_status === "delivered";
   return o.payment_method !== "COD" || o.order_status === "delivered";
+}
+
+/** The three payment labels shown everywhere on this page (table,
+ * mobile card, expanded details, drawer, filter). "Pending
+ * Verification" appears only when the stored status says so. */
+function paymentStatusLabel(o: OrderRow): "Paid" | "Pending Verification" | "Unpaid" {
+  if (o.payment_status === "pending_verification") return "Pending Verification";
+  return isPaid(o) ? "Paid" : "Unpaid";
+}
+
+/** One shared payment-status badge: Paid (emerald), Pending
+ * Verification (amber), Unpaid (grey). Used in the table, the mobile
+ * card, the expanded details and the drawer so the three places can
+ * never disagree. */
+function PaymentStatusBadge({
+  order,
+  className,
+}: {
+  order: OrderRow;
+  className?: string;
+}) {
+  const label = paymentStatusLabel(order);
+  return (
+    <span
+      className={cn(
+        "inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold",
+        label === "Paid"
+          ? "bg-emerald-50 text-[#008B74]"
+          : label === "Pending Verification"
+            ? "bg-amber-50 text-amber-700"
+            : "bg-gray-100 text-gray-600",
+        className
+      )}
+    >
+      {label}
+    </span>
+  );
 }
 
 const QUICK_REPLIES = [
@@ -467,6 +521,12 @@ function OrderDetails({ order }: { order: OrderRow }) {
           </dd>
         </div>
         <div className="flex items-center justify-between gap-2">
+          <dt className="text-gray-500">Payment Status</dt>
+          <dd>
+            <PaymentStatusBadge order={order} />
+          </dd>
+        </div>
+        <div className="flex items-center justify-between gap-2">
           <dt className="text-gray-500">Product</dt>
           <dd className="font-bold text-gray-800">{formatBdt(productAmount(order))}</dd>
         </div>
@@ -515,6 +575,10 @@ type OrderCardProps = {
   onCopyForCourier: (o: OrderRow) => void;
   onStatusChange: (o: OrderRow, s: OrderStatus) => void;
   onViewDetails: (o: OrderRow) => void;
+  /** M7: opens the Verify Payment confirm modal (page level). Only
+   * ever called for pending_verification orders — the button is only
+   * rendered for those. */
+  onVerifyRequest: (o: OrderRow) => void;
   selected: boolean;
   onToggleSelect: (o: OrderRow) => void;
 };
@@ -535,6 +599,7 @@ function OrderCard({
   onCopyForCourier,
   onStatusChange,
   onViewDetails,
+  onVerifyRequest,
   selected,
   onToggleSelect,
 }: OrderCardProps) {
@@ -628,8 +693,21 @@ function OrderCard({
             ? "COD"
             : `${o.payment_method}${o.trx_id ? ` • TrxID: ${o.trx_id}` : ""}`}
         </span>
+        <PaymentStatusBadge order={o} className="px-2 py-1 text-[11px]" />
         <FraudBadge rate={o.customer_success_rate} />
       </div>
+
+      {/* ---- PAYMENT VERIFICATION (M7) ---- */}
+      {o.payment_status === "pending_verification" && (
+        <button
+          type="button"
+          onClick={() => onVerifyRequest(o)}
+          className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#008B74] py-2.5 text-[12px] font-bold text-white transition hover:bg-[#007362]"
+        >
+          <BadgeCheck size={14} />
+          Verify Payment{o.trx_id ? ` • TrxID: ${o.trx_id}` : ""}
+        </button>
+      )}
 
       {/* ---- LOCKED ---- */}
       {locked && (
@@ -808,6 +886,10 @@ type OrderDrawerProps = {
   onPrintInvoice: (o: OrderRow) => void;
   onCopyForCourier: (o: OrderRow) => void;
   onStatusChange: (o: OrderRow, s: OrderStatus) => void;
+  /** M7: opens the Verify Payment confirm modal (page level). Only
+   * ever called for pending_verification orders — the button is only
+   * rendered for those. */
+  onVerifyRequest: (o: OrderRow) => void;
 };
 
 function DrawerSection({
@@ -851,6 +933,7 @@ function OrderDrawer({
   onPrintInvoice,
   onCopyForCourier,
   onStatusChange,
+  onVerifyRequest,
 }: OrderDrawerProps) {
   const locked = !o.is_unlocked;
   const [events, setEvents] = useState<OrderEvent[]>([]);
@@ -891,7 +974,6 @@ function OrderDrawer({
     : [{ id: "placed-fallback", event: "placed", label: "Order placed", at: o.created_at }, ...events];
 
   const unitPrice = o.quantity > 0 ? productAmount(o) / o.quantity : productAmount(o);
-  const paid = isPaid(o);
   const trackingId = o.courier_tracking_id;
   const trackingCopied = d.copiedKey === `track-drawer-${o.id}`;
   const deliveryStatus =
@@ -1061,22 +1143,42 @@ function OrderDrawer({
             <DrawerRow label="Payment Method" value={o.payment_method} />
             <DrawerRow
               label="Payment Status"
-              value={
-                <span
-                  className={cn(
-                    "rounded-full px-2 py-0.5 text-[11px] font-extrabold",
-                    paid ? "bg-emerald-50 text-[#008B74]" : "bg-amber-50 text-amber-700"
-                  )}
-                >
-                  {paid ? "Paid" : "Unpaid"}
-                </span>
-              }
+              value={<PaymentStatusBadge order={o} className="px-2.5 py-1 text-[11px]" />}
             />
             {o.trx_id && <DrawerRow label="Transaction ID" value={o.trx_id} />}
+            {o.sender_number && (
+              <DrawerRow label="Sender Number" value={o.sender_number} />
+            )}
+            {/* M7 (D8): verify action — ONLY for bKash/Nagad orders
+             * waiting for verification. COD and already-paid orders
+             * never see this button. Confirm happens in the page-level
+             * modal; the provider only flips the status when the DB
+             * guard matches. */}
+            {o.payment_status === "pending_verification" && (
+              <div
+                className="mt-3 rounded-xl bg-amber-50 px-3 py-3"
+                style={{ border: "1px solid #FDE68A" }}
+              >
+                <p className="text-[12px] font-bold leading-relaxed text-amber-800">
+                  This customer paid by {o.payment_method}. Check the TrxID
+                  above in your own {o.payment_method} app — only mark it
+                  Paid when the money is actually in your account.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onVerifyRequest(o)}
+                  className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#008B74] py-2.5 text-[12px] font-bold text-white transition hover:bg-[#007362]"
+                >
+                  <BadgeCheck size={14} /> Verify Payment &amp; Mark as Paid
+                </button>
+              </div>
+            )}
             {o.coupon_code && <DrawerRow label="Coupon Code" value={o.coupon_code} />}
             <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
-              Paid means the customer paid online (not COD) or the order is delivered.
-              Unpaid means COD and not yet delivered.
+              Paid means the bKash/Nagad payment was verified by you, or a
+              COD order was delivered. Pending Verification means the
+              customer sent a bKash/Nagad payment and it is waiting for
+              your check. Unpaid means COD and not yet delivered.
             </p>
           </DrawerSection>
 
@@ -1249,7 +1351,7 @@ function OrdersContent() {
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
   const [statusFilter, setStatusFilter] = useState<OrderStatus | "all">("all");
-  const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid">("all");
+  const [paymentFilter, setPaymentFilter] = useState<"all" | "paid" | "unpaid" | "pending">("all");
   const [courierFilter, setCourierFilter] = useState<string>("all");
   const [productFilter, setProductFilter] = useState<string>("all");
 
@@ -1268,6 +1370,9 @@ function OrdersContent() {
   const [drawerOrderId, setDrawerOrderId] = useState<string | null>(null);
   const [unlockTarget, setUnlockTarget] = useState<OrderRow | null>(null);
   const [insufficientTarget, setInsufficientTarget] = useState<OrderRow | null>(null);
+  /* ---- Verify payment modal (M7, D8) ---- */
+  const [verifyTarget, setVerifyTarget] = useState<OrderRow | null>(null);
+  const [verifyingId, setVerifyingId] = useState<string | null>(null);
 
   /* ---- Repeat buyers = VIP: normalized phone digits, 2+ orders, and
    * cancelled/returned orders never count (see deriveVipPhones). ---- */
@@ -1340,8 +1445,13 @@ function OrdersContent() {
       if (dateFrom && day < dateFrom) return false;
       if (dateTo && day > dateTo) return false;
       if (statusFilter !== "all" && o.order_status !== statusFilter) return false;
-      if (paymentFilter === "paid" && !isPaid(o)) return false;
-      if (paymentFilter === "unpaid" && isPaid(o)) return false;
+      /* M7: the filter follows the same three labels as the badges, so
+       * a pending-verification order is "Pending Verification" — never
+       * lumped in with Unpaid. */
+      if (paymentFilter === "paid" && paymentStatusLabel(o) !== "Paid") return false;
+      if (paymentFilter === "unpaid" && paymentStatusLabel(o) !== "Unpaid") return false;
+      if (paymentFilter === "pending" && paymentStatusLabel(o) !== "Pending Verification")
+        return false;
       if (courierFilter === "not_shipped" && o.courier_tracking_id) return false;
       if (courierFilter !== "all" && courierFilter !== "not_shipped") {
         const label = COURIERS.find((c) => c.id === courierFilter)?.label;
@@ -1475,6 +1585,29 @@ function OrdersContent() {
     } finally {
       setUnlockingId(null);
       setUnlockTarget(null);
+    }
+  }
+
+  /** M7 (D8) — Verify a bKash/Nagad payment: the button only OPENS
+   * the confirm modal below. Confirm calls d.verifyOrderPayment,
+   * which only flips payment_status to "paid" when the DB guard
+   * (own row + still pending_verification) matches. On success the
+   * modal closes and the badge flips to Paid (the drawer shows the
+   * live row). On failure the modal stays open and the provider's
+   * error toast explains why — the badge never flips on a failure. */
+  function handleVerifyClick(order: OrderRow) {
+    if (order.payment_status !== "pending_verification") return;
+    setVerifyTarget(order);
+  }
+
+  async function confirmVerifyPayment() {
+    if (!verifyTarget) return;
+    setVerifyingId(verifyTarget.id);
+    try {
+      const ok = await d.verifyOrderPayment(verifyTarget);
+      if (ok) setVerifyTarget(null);
+    } finally {
+      setVerifyingId(null);
     }
   }
 
@@ -1860,18 +1993,19 @@ function OrdersContent() {
             </Field>
             <Field
               label="Payment Status"
-              hint="Paid = paid online (not COD) or delivered. Unpaid = COD and not yet delivered."
+              hint="Paid = payment verified, or COD order delivered. Pending Verification = bKash/Nagad payment awaiting your check. Unpaid = COD and not yet delivered."
             >
               <select
                 value={paymentFilter}
                 onChange={(e) =>
-                  setPaymentFilter(e.target.value as "all" | "paid" | "unpaid")
+                  setPaymentFilter(e.target.value as "all" | "paid" | "unpaid" | "pending")
                 }
                 className={inputCls}
               >
                 <option value="all">All Payments</option>
                 <option value="paid">Paid</option>
                 <option value="unpaid">Unpaid</option>
+                <option value="pending">Pending Verification</option>
               </select>
             </Field>
             <Field label="Courier Provider">
@@ -2091,16 +2225,21 @@ function OrdersContent() {
                           <span className="block font-bold text-gray-800">
                             {o.payment_method}
                           </span>
-                          <span
-                            className={cn(
-                              "mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold",
-                              isPaid(o)
-                                ? "bg-emerald-50 text-[#008B74]"
-                                : "bg-amber-50 text-amber-700"
-                            )}
-                          >
-                            {isPaid(o) ? "Paid" : "Unpaid"}
+                          <span className="mt-0.5 block">
+                            <PaymentStatusBadge order={o} />
                           </span>
+                          {o.payment_status === "pending_verification" && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleVerifyClick(o);
+                              }}
+                              className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-[#008B74] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-[#007362]"
+                            >
+                              <BadgeCheck size={12} /> Verify Payment
+                            </button>
+                          )}
                         </td>
                         <td className="px-3 py-3">
                           <OrderStatusPill status={o.order_status} />
@@ -2216,6 +2355,7 @@ function OrdersContent() {
                   onCopyForCourier={copyForCourier}
                   onStatusChange={handleStatusChange}
                   onViewDetails={(ord) => setDrawerOrderId(ord.id)}
+                  onVerifyRequest={handleVerifyClick}
                   selected={selectedIds.has(o.id)}
                   onToggleSelect={toggleSelect}
                 />
@@ -2284,6 +2424,7 @@ function OrdersContent() {
           onPrintInvoice={d.printInvoice}
           onCopyForCourier={copyForCourier}
           onStatusChange={handleStatusChange}
+          onVerifyRequest={handleVerifyClick}
         />
       )}
 
@@ -2342,6 +2483,64 @@ function OrdersContent() {
           <p className="mt-2 text-center text-[11px] leading-relaxed text-gray-400">
             No credit is deducted until you confirm. After unlocking, the order becomes
             Confirmed and the customer&apos;s phone and address become visible.
+          </p>
+        </Modal>
+      )}
+
+      {/* ===== Verify payment confirmation modal (M7, D8) ===== */}
+      {verifyTarget && (
+        <Modal
+          title="Verify Payment"
+          subtitle={`Order #LB-${verifyTarget.order_number} • ${verifyTarget.product_title}`}
+          onClose={() => setVerifyTarget(null)}
+        >
+          <dl className="space-y-2 rounded-xl bg-gray-50 p-4 text-[13px]" style={{ border: "1px solid #EAEAEA" }}>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Order ID</dt>
+              <dd className="font-extrabold text-gray-900">#LB-{verifyTarget.order_number}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Payment Method</dt>
+              <dd className="font-extrabold text-gray-900">{verifyTarget.payment_method}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-gray-500">Transaction ID</dt>
+              <dd className="font-extrabold text-gray-900">{verifyTarget.trx_id ?? "—"}</dd>
+            </div>
+            {verifyTarget.sender_number && (
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-gray-500">Sender Number</dt>
+                <dd className="font-extrabold text-gray-900">{verifyTarget.sender_number}</dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2">
+              <dt className="text-gray-500">Order Total</dt>
+              <dd className="font-extrabold text-[#F85606]">
+                {formatBdt(verifyTarget.total_amount)}
+              </dd>
+            </div>
+          </dl>
+          <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-[13px] font-bold leading-relaxed text-gray-800">
+            Check this TrxID in your own {verifyTarget.payment_method} app first.
+            Only confirm when the money is actually in your account — a
+            verified payment cannot be undone from here.
+          </p>
+          <div className="mt-4 flex gap-2">
+            <BtnOutline onClick={() => setVerifyTarget(null)} className="flex-1 py-3">
+              Cancel
+            </BtnOutline>
+            <BtnPrimary
+              onClick={() => void confirmVerifyPayment()}
+              disabled={verifyingId !== null}
+              className="flex-1 py-3"
+            >
+              <BadgeCheck size={15} />
+              {verifyingId ? "Verifying…" : "Verify & Mark as Paid"}
+            </BtnPrimary>
+          </div>
+          <p className="mt-2 text-center text-[11px] leading-relaxed text-gray-400">
+            If the payment cannot be verified, nothing changes — the order
+            stays Pending Verification.
           </p>
         </Modal>
       )}

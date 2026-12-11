@@ -181,6 +181,12 @@ export type OrderStatus =
   | "returned"
   | "refunded";
 
+/** Stored payment state (orders.payment_status, migration 0018;
+ * set by the order-create API, M6). "unpaid" = COD not yet
+ * delivered; "pending_verification" = bKash/Nagad payment sent,
+ * waiting for the seller to check the TrxID; "paid" = verified. */
+export type PaymentStatus = "unpaid" | "pending_verification" | "paid";
+
 export type OrderRow = {
   id: string;
   order_number: number;
@@ -196,6 +202,16 @@ export type OrderRow = {
   delivery_zone: "Inside Dhaka" | "Outside Dhaka";
   delivery_charge: number;
   payment_method: "COD" | "bKash" | "Nagad";
+  /** M7 (Checkout, D8): stored payment state (orders.payment_status,
+   * migration 0018). Null = the row predates the column, or the
+   * orders_seller view has not been rebuilt to include it yet — the
+   * UI falls back to the derived rule (see isPaid in
+   * app/dashboard/orders/page.tsx) instead of crashing or blanking. */
+  payment_status: PaymentStatus | null;
+  /** bKash/Nagad sender number (orders.sender_number, migration
+   * 0007). Always null today — the checkout never collects it (M6)
+   * — but the drawer shows it if a row ever has one. */
+  sender_number: string | null;
   trx_id: string | null;
   customer_success_rate: number | null;
   is_vip: boolean;
