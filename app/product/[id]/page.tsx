@@ -126,7 +126,6 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
   const related = getRelatedProducts(product.id);
   const selectedPkg = details.packages[pkgIdx];
   const unitPrice = product.price + selectedPkg.extra;
-  const hasFreeDelivery = product.badges.includes("FREE DELIVERY");
 
   // Related grid: live search filter + tab sort.
   const filteredRelated = useMemo(() => {
@@ -139,20 +138,33 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
   }, [related, query, relatedTab]);
 
   // Checkout pricing (prompt §§6, 10). Zone is derived from the selected
-  // district (Dhaka -> Inside Dhaka, any other -> Outside Dhaka); the
-  // demo convention is ৳60 inside / ৳120 outside, FREE when the product
-  // carries the FREE DELIVERY badge.
+  // district (Dhaka -> Inside Dhaka, any other -> Outside Dhaka). The
+  // delivery fee comes from the product's own delivery charges
+  // (deliveryInside / deliveryOutside — the charges the seller writes
+  // in Add Product; ৳60 / ৳130 for the sample products). FREE only
+  // when the charge is 0 or the order meets the product's
+  // free-delivery threshold — never from a badge.
   const subtotal = unitPrice * qty;
   const zoneLocked = bdAddress.district !== "";
   const isDhaka = zone === "inside_dhaka";
-  const deliveryFee = hasFreeDelivery ? 0 : isDhaka ? 60 : 120;
   const voucherDiscount = voucherApplied ? 100 : 0;
+  const baseDeliveryCharge = isDhaka ? product.deliveryInside : product.deliveryOutside;
+  const isFreeDelivery =
+    product.freeDeliveryAbove != null &&
+    subtotal - voucherDiscount >= product.freeDeliveryAbove;
+  const deliveryFee = baseDeliveryCharge === 0 || isFreeDelivery ? 0 : baseDeliveryCharge;
   // Product discount from the demo product's own listed prices
   // (oldPrice vs price) — the "regular vs sale" idea from the real
-  // checkout's savings. Informational only: the subtotal already uses
-  // the sale price, so this is never subtracted twice. 0 when the
-  // product has no struck-through price.
+  // checkout's savings. The Subtotal row below shows the REGULAR
+  // price, so this discount IS deducted there and the price rows add
+  // up. 0 when the product has no struck-through price.
   const productDiscount = Math.max(0, product.oldPrice - product.price) * qty;
+  // Regular-price subtotal: (oldPrice + package extra) x qty when a
+  // discount applies, else the sale subtotal. listSubtotal minus
+  // productDiscount always equals subtotal, so the displayed Total
+  // Payable (grandTotal) never changes.
+  const listSubtotal =
+    productDiscount > 0 ? (product.oldPrice + selectedPkg.extra) * qty : subtotal;
   const grandTotal = Math.max(0, subtotal + deliveryFee - voucherDiscount);
 
   const openProduct = (id: number) => {
@@ -534,7 +546,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
           <section className="mt-2 bg-white p-3">
             <p className="text-[14px] font-bold text-gray-900">Delivery & Service</p>
             <div className="mt-2 space-y-1.5 text-[13px] text-gray-700">
-              <p>📍 Standard Delivery (Dhaka / All Bangladesh) · <span className="font-bold">2 - 4 Days</span> · <span className="font-bold" style={{ color: GREEN }}>{hasFreeDelivery ? "FREE" : formatTaka(deliveryFee)}</span></p>
+              <p>📍 Standard Delivery (Dhaka / All Bangladesh) · <span className="font-bold">2 - 4 Days</span> · <span className="font-bold" style={{ color: GREEN }}>{deliveryFee === 0 ? "FREE" : formatTaka(deliveryFee)}</span></p>
               <p>💵 Cash on Delivery Available</p>
               <p>✅ Open Box Check Available</p>
               <p>↩️ 7 Days Happy Return</p>
@@ -1111,8 +1123,8 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                           <div className="mt-4 grid grid-cols-2 gap-2">
                             {(
                               [
-                                { id: "inside_dhaka" as const, label: "Inside Dhaka", charge: hasFreeDelivery ? 0 : 60 },
-                                { id: "outside_dhaka" as const, label: "Outside Dhaka", charge: hasFreeDelivery ? 0 : 120 },
+                                { id: "inside_dhaka" as const, label: "Inside Dhaka", charge: product.deliveryInside },
+                                { id: "outside_dhaka" as const, label: "Outside Dhaka", charge: product.deliveryOutside },
                               ] as const
                             ).map((z) => (
                               <button
@@ -1134,7 +1146,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                                 )}
                                 <span className="block pr-6 text-sm font-bold text-gray-900">{z.label}</span>
                                 <span className="block text-xs text-gray-600">
-                                  {z.charge === 0 ? (
+                                  {z.charge === 0 || isFreeDelivery ? (
                                     <span className="font-bold text-green-700">FREE delivery</span>
                                   ) : (
                                     <>Delivery {formatTaka(z.charge)}</>
@@ -1402,7 +1414,7 @@ export default function ProductDetailPage({ params }: { params: { id: string } }
                         <div className="mt-4 space-y-1.5 text-sm">
                           <div className="flex justify-between py-0.5">
                             <span className="text-gray-600">Subtotal</span>
-                            <span className="font-semibold text-gray-900">{formatTaka(subtotal)}</span>
+                            <span className="font-semibold text-gray-900">{formatTaka(listSubtotal)}</span>
                           </div>
                           {productDiscount > 0 && (
                             <div className="flex justify-between py-0.5">

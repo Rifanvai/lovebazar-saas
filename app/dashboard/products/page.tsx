@@ -274,7 +274,7 @@ function emptyForm(): FormState {
     warranty: "",
     bullets: [],
     delIn: "60",
-    delOut: "120",
+    delOut: "130",
     freeAbove: "",
     weightKg: "",
     packageLengthCm: "",
@@ -1702,7 +1702,7 @@ export default function ProductsPage() {
           delIn === null ? (existing?.delivery_inside_dhaka ?? 60) : Math.trunc(delIn);
         const delOut = parseCsvNum(cell(cols, delOutIdx));
         const delOutVal =
-          delOut === null ? (existing?.delivery_outside_dhaka ?? 120) : Math.trunc(delOut);
+          delOut === null ? (existing?.delivery_outside_dhaka ?? 130) : Math.trunc(delOut);
         const freeAbove =
           parseCsvNum(cell(cols, freeAboveIdx)) ?? existing?.free_delivery_above ?? null;
         // SKU is optional: take it from the CSV when the column exists

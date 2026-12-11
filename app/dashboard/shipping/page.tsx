@@ -573,7 +573,7 @@ export default function ShippingPage() {
           <Card className="p-4 sm:p-5">
             <p className="text-[12px] font-bold text-gray-500">Outside Dhaka</p>
             <p className="mt-1.5 text-[24px] font-extrabold tracking-tight text-gray-900">
-              {formatBdt(120)}
+              {formatBdt(130)}
             </p>
             <p className="mt-1 text-[12px] leading-relaxed text-gray-500">
               Default rate for deliveries outside Dhaka.

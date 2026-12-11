@@ -1477,6 +1477,13 @@ export default function ProductLandingPage() {
     ? Math.max(4, Math.min(100, Math.round((product.stock_quantity / STOCK_BAR_MAX) * 100)))
     : 0;
   const subtotal = unitPrice * qty;
+  /* Shipping-fix (2026-12-11): the Subtotal row shows the REGULAR
+   * price, so the Product Discount row below IS deducted and the
+   * price rows add up: listSubtotal − savings×qty − coupon +
+   * delivery = grandTotal. When there is no discount, listSubtotal
+   * is the sale subtotal and no discount row renders. */
+  const listSubtotal =
+    hasDiscount && product ? product.regular_price * qty : subtotal;
   /* Coupon discount shown in the summary is an estimate only: the
      /api/orders/create response is authoritative for the confirmation. */
   const discount = couponDiscount ?? 0;
@@ -2418,7 +2425,7 @@ export default function ProductLandingPage() {
                         )}
                         <span className="block pr-6 text-sm font-bold text-gray-900">{z.label}</span>
                         <span className="block text-xs text-gray-600">
-                          {isFreeDelivery ? (
+                          {z.charge === 0 || isFreeDelivery ? (
                             <span className="font-bold text-green-700">FREE delivery</span>
                           ) : (
                             <>Delivery {fmt(z.charge)}</>
@@ -2707,7 +2714,7 @@ export default function ProductLandingPage() {
                 <div className="mt-4 space-y-1.5 text-sm">
                   <div className="flex justify-between py-0.5">
                     <span className="text-gray-600">Subtotal</span>
-                    <span className="font-semibold text-gray-900">{fmt(subtotal)}</span>
+                    <span className="font-semibold text-gray-900">{fmt(listSubtotal)}</span>
                   </div>
                   {hasDiscount && (
                     <div className="flex justify-between py-0.5">

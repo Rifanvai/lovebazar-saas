@@ -472,7 +472,7 @@ function mapProductRow(p: Record<string, unknown>): ProductRow {
     bullet_benefits: Array.isArray(p.bullet_benefits) ? (p.bullet_benefits as string[]) : [],
     review_images: Array.isArray(p.review_images) ? (p.review_images as string[]) : [],
     delivery_inside_dhaka: Number(p.delivery_inside_dhaka ?? 60),
-    delivery_outside_dhaka: Number(p.delivery_outside_dhaka ?? 120),
+    delivery_outside_dhaka: Number(p.delivery_outside_dhaka ?? 130),
     free_delivery_above:
       p.free_delivery_above === null || p.free_delivery_above === undefined
         ? null
@@ -3008,7 +3008,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           bullet_benefits: [],
           review_images: [],
           delivery_inside_dhaka: 60,
-          delivery_outside_dhaka: 120,
+          delivery_outside_dhaka: 130,
           free_delivery_above: null,
           open_box_check: true,
           pinned: false,
@@ -3040,7 +3040,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
               bullet_benefits: [],
               review_images: [],
               delivery_inside_dhaka: 60,
-              delivery_outside_dhaka: 120,
+              delivery_outside_dhaka: 130,
               is_active: true,
             })
             .select("id")

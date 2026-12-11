@@ -91,7 +91,7 @@ export function qrUrl(data: string, size = 220): string {
 /* charge (see app/api/orders/create/route.ts). So the amount the      */
 /* courier collects (COD) is total_amount itself — NEVER               */
 /* total_amount + delivery_charge, which would overcharge the          */
-/* customer by ৳60/৳120. Every page must use codAmount() here.        */
+/* customer by ৳60/৳130. Every page must use codAmount() here.        */
 /* ------------------------------------------------------------------ */
 
 /** Minimal shape any order-like row satisfies (avoids a types import). */
