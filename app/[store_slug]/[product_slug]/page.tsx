@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import { Check, ShieldCheck } from "lucide-react";
 import LpSections from "@/lib/lp-sections";
@@ -48,6 +48,18 @@ import {
   type LpPage,
   type ProductRow,
 } from "../../dashboard/_lib/types";
+
+/** Demo design tokens (app/product/[id]/page.tsx, read-only design
+ * source): the same PINK search border, GREEN/YELLOW/GOLD badges,
+ * CANVAS background and rotating search placeholders, so the real
+ * product page matches the demo watch page same-to-same. */
+import {
+  CANVAS,
+  GOLD,
+  GREEN,
+  PINK,
+  PLACEHOLDERS,
+} from "@/lib/daraz-products";
 
 /* ------------------------------------------------------------------ */
 /* Supabase browser client (public anon key). RLS (Part 1) allows      */
@@ -172,6 +184,7 @@ const PHONE_RE = /^01[3-9]\d{8}$/;
 /** Email is optional — validated only when filled (M3, prompt §4). */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BRAND = "#F85606";
+const AMBER = "#FFB000";
 const STOCK_BAR_MAX = 50;
 
 /** Explicit product columns (never buying_cost) — shared by the main
@@ -273,6 +286,59 @@ function toLpProductRow(p: Product): ProductRow {
 /* ------------------------------------------------------------------ */
 function fmt(n: number): string {
   return `৳${Number(n).toLocaleString("en-US")}`;
+}
+
+/** Colour name -> swatch hex for the Color variant selector. Only
+ * common names are mapped (case-insensitive, trimmed); anything
+ * unknown falls back to a neutral grey swatch — a product's colour
+ * is never guessed. */
+const COLOR_HEX: Record<string, string> = {
+  black: "#111111",
+  white: "#FFFFFF",
+  blue: "#1D4ED8",
+  red: "#DC2626",
+  green: "#16A34A",
+  yellow: "#EAB308",
+  pink: "#EC4899",
+  purple: "#7C3AED",
+  brown: "#92400E",
+  orange: "#EA580C",
+  grey: "#9CA3AF",
+  gray: "#9CA3AF",
+  silver: "#C0C0C0",
+  gold: "#D4AF37",
+  navy: "#1E3A5F",
+  maroon: "#7F1D1D",
+  beige: "#E5DCC3",
+  cream: "#FFFDD0",
+  sky: "#38BDF8",
+  teal: "#0D9488",
+  cyan: "#06B6D4",
+  lime: "#65A30D",
+  magenta: "#D946EF",
+  violet: "#8B5CF6",
+  indigo: "#4F46E5",
+  olive: "#808000",
+  coral: "#FF7F50",
+  lavender: "#E6E6FA",
+  peach: "#FFDAB9",
+  mint: "#98FF98",
+  turquoise: "#40E0D0",
+  khaki: "#C3B091",
+  charcoal: "#36454F",
+  burgundy: "#800020",
+  rose: "#FF007F",
+};
+function colorHex(name: string): string {
+  return COLOR_HEX[name.trim().toLowerCase()] ?? "#9CA3AF";
+}
+
+/** The Color axis renders as colour swatches (the reference shows
+ * "Select Color: Black"); "Colour" is the same axis. Every other
+ * axis renders as pills. */
+function isColorAxisName(axis: string): boolean {
+  const a = axis.trim().toLowerCase();
+  return a === "color" || a === "colour";
 }
 
 function toTelLink(num: string | null | undefined): string | null {
@@ -431,6 +497,7 @@ function trackPurchase(total: number, vendor: Vendor | null) {
 /* ------------------------------------------------------------------ */
 export default function ProductLandingPage() {
   const params = useParams();
+  const router = useRouter();
   const storeSlug = String(params.store_slug ?? "");
   const productSlug = String(params.product_slug ?? "");
 
@@ -448,6 +515,16 @@ export default function ProductLandingPage() {
   const lpMode = lp !== null;
 
   const [selectedImage, setSelectedImage] = useState(0);
+  /* Demo header + hero state: site search with the demo's rotating
+   * placeholder, toast feedback (search / wishlist / cart), a local
+   * wishlist toggle (no backend — the demo's own pattern), and the
+   * real sold count (product_sold_counts, 0 when absent — never
+   * invented). */
+  const [searchQuery, setSearchQuery] = useState("");
+  const [phIdx, setPhIdx] = useState(0);
+  const [toast, setToast] = useState("");
+  const [wishlisted, setWishlisted] = useState(false);
+  const [soldCount, setSoldCount] = useState(0);
   /* M7 (§5A): fullscreen gallery preview — null = closed, otherwise
    * the index into the zoom image list (the selected variant's image
    * first when one is set, then the product images). */
@@ -654,6 +731,8 @@ export default function ProductLandingPage() {
     setSubcategoryName(null);
     setLp(null);
     setRelatedProducts([]);
+    setWishlisted(false);
+    setSoldCount(0);
     if (!storeSlug || !productSlug) {
       setLoadError("Invalid store or product link.");
       setLoading(false);
@@ -1039,6 +1118,48 @@ export default function ProductLandingPage() {
       /* Storage / URL unavailable — reseller code simply stays empty. */
     }
   }, []);
+
+  /* ---- Real sold count (product_sold_counts, exactly like
+     lib/real-products.ts) — 0 when the view has no row for this
+     product. Never invented, never blocks the page. ---- */
+  useEffect(() => {
+    if (!vendor || !product) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const sb = getSupabase();
+        const { data, error } = await sb
+          .from("product_sold_counts")
+          .select("product_id,sold_quantity")
+          .eq("product_id", product.id)
+          .maybeSingle();
+        if (!cancelled && !error && data) {
+          setSoldCount(
+            Number((data as { sold_quantity: number }).sold_quantity) || 0
+          );
+        }
+      } catch {
+        /* Sold count stays 0 — the page never blocks on it. */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [vendor, product]);
+
+  /* ---- Rotating search placeholder (demo header) ---- */
+  useEffect(() => {
+    const t = setInterval(
+      () => setPhIdx((i) => (i + 1) % PLACEHOLDERS.length),
+      2500
+    );
+    return () => clearInterval(t);
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(""), 2600);
+  };
 
   /* ---- Approved reviews for this product (approved only, via the API) ---- */
   useEffect(() => {
@@ -1453,6 +1574,44 @@ export default function ProductLandingPage() {
       availabilityText = `In stock — ${product.stock_quantity} available`;
     }
   }
+  /* ---- Demo-page derived values ---- */
+  /* FREE DELIVERY badge: only when BOTH real delivery charges are
+   * genuinely 0. Real products carry no `badges` field, so VOUCHER
+   * MAX can never render. (The per-order free-delivery threshold
+   * above is separate — it prices the order, it is not a badge.) */
+  const hasFreeDeliveryBadge =
+    !!product &&
+    product.delivery_inside_dhaka === 0 &&
+    product.delivery_outside_dhaka === 0;
+  /* Gallery stock pill: the chosen variant's stock when a variant
+   * is fully selected, else the product stock. */
+  const galleryInStock =
+    hasRealVariants && allAxesSelected
+      ? (selectedVariant?.stock ?? 0) > 0
+      : inStock;
+  /* Stock actually available for the quantity row: the selected
+   * variant's stock when one is chosen, else the product stock. */
+  const qtyAvailable = selectedVariant
+    ? selectedVariant.stock
+    : (product?.stock_quantity ?? 0);
+  /* Sticky-bar state: truly out of stock (product or the chosen
+   * variant) disables both buttons; an incomplete variant selection
+   * leaves them enabled so the tap scrolls to the form, where the
+   * variant picker guides the customer. */
+  const stickyOutOfStock = !inStock || variantOutOfStock;
+  /* Related products filtered by the header search (title / brand),
+   * like the demo's related-grid filter. Empty query = the full
+   * list. */
+  const filteredRelated = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return relatedProducts;
+    return relatedProducts.filter(
+      (r) =>
+        r.title.toLowerCase().includes(q) ||
+        (r.brand ?? "").toLowerCase().includes(q)
+    );
+  }, [relatedProducts, searchQuery]);
+
   /* M6: the stepper can never offer more than the server's per-order
      ceiling (MAX_ORDER_QUANTITY) — the + button clamps to whichever
      is smaller, variant stock / total stock / the ceiling. */
@@ -2126,9 +2285,13 @@ export default function ProductLandingPage() {
             <div className="mt-4 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
               {/* ---------------- LEFT: form sections ---------------- */}
               <div className="min-w-0 space-y-5">
-                {/* Quantity + variants (untitled — product selection, kept
-                    exactly as before: stepper clamped to stock, real
-                    variants only). */}
+                {/* Quantity + variants — in LP mode this card stays
+                    inside the form (the landing-page renderer hosts
+                    the form in its pricing section). In non-LP mode
+                    the hero section above the form carries the same
+                    pickers + stepper on the SAME state, so the form
+                    keeps only one copy and nothing is duplicated. */}
+                {lpMode && (
                 <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
                   <div>
                     <label className="text-sm font-bold text-gray-800">Quantity</label>
@@ -2194,6 +2357,7 @@ export default function ProductLandingPage() {
                     </div>
                   )}
                 </div>
+                )}
 
                 {/* Contact Information */}
                 <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm sm:p-5">
@@ -2783,8 +2947,17 @@ export default function ProductLandingPage() {
         </section>
   );
   return (
-    <div className="min-h-screen bg-white text-gray-900">
-      {/* (1) Sticky top header */}
+    <div
+      className="min-h-screen text-gray-900"
+      style={{ backgroundColor: lpMode ? "#FFFFFF" : CANVAS }}
+    >
+      {/* (1) Sticky top: the website search bar, exactly like the demo
+          watch page (same-to-same) — back arrow, search pill with a
+          1.5px PINK border and rotating placeholder, camera button,
+          red Search button, DIGITAL GOODS badge, cart button. In LP
+          mode the old store header stays — the landing-page renderer
+          owns that layout. */}
+      {lpMode ? (
       <header className="sticky top-0 z-40 border-b border-gray-100 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5">
           <div className="flex min-w-0 items-center gap-2">
@@ -2818,8 +2991,93 @@ export default function ProductLandingPage() {
           </button>
         </div>
       </header>
+      ) : (
+      <header className="sticky top-0 z-50 flex items-center gap-2 bg-white px-2.5 py-2 shadow-sm">
+        <button
+          type="button"
+          onClick={() => router.back()}
+          className="shrink-0 text-[20px] font-bold leading-none"
+          style={{ color: "#222222" }}
+          aria-label="Back"
+        >
+          ←
+        </button>
+        <div
+          className="flex h-[38px] flex-1 items-center overflow-hidden rounded-lg bg-white"
+          style={{ border: `1.5px solid ${PINK}` }}
+        >
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={PLACEHOLDERS[phIdx]}
+            className="min-w-0 flex-1 px-2.5 text-[13px] outline-none placeholder:text-gray-400"
+            aria-label="Search products"
+          />
+          <button
+            type="button"
+            onClick={() => showToast("Visual Search: Upload an image to find matching products")}
+            className="shrink-0 px-1.5 text-[16px] text-gray-500"
+            aria-label="Visual search"
+          >
+            📷
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              document
+                .getElementById("related-grid")
+                ?.scrollIntoView({ behavior: "smooth" });
+            }}
+            className="m-[2px] shrink-0 rounded-md px-3 py-1.5 text-[13px] font-bold text-white"
+            style={{ backgroundColor: PINK }}
+          >
+            Search
+          </button>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span
+            className="flex h-[36px] w-[36px] flex-col items-center justify-center rounded-md text-[7px] font-extrabold leading-[1.1] text-white"
+            style={{ background: `linear-gradient(135deg, ${PINK}, ${BRAND})` }}
+          >
+            <span>DIGITAL</span>
+            <span>GOODS</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => showToast("Your cart is empty.")}
+            className="relative flex h-[36px] w-[36px] items-center justify-center rounded-md border border-gray-200 bg-white text-[18px]"
+            aria-label="Cart"
+          >
+            🛒
+          </button>
+        </div>
+      </header>
+      )}
 
       <main className="mx-auto max-w-3xl px-4 pb-24">
+        {/* Breadcrumb (non-LP only): Home / Category / Product. Home
+            links to the homepage; there is no category listing page,
+            so the category renders as plain text — never a dead link. */}
+        {!lpMode && (
+          <nav
+            aria-label="Breadcrumb"
+            className="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 pb-1 pt-3 text-[13px] text-gray-500"
+          >
+            <a href="/" className="shrink-0 font-semibold hover:text-gray-800">
+              Home
+            </a>
+            <span className="shrink-0">/</span>
+            {categoryName && (
+              <>
+                <span className="shrink-0">{categoryName}</span>
+                <span className="shrink-0">/</span>
+              </>
+            )}
+            <span className="truncate font-semibold text-gray-800">
+              {product.title}
+            </span>
+          </nav>
+        )}
         {/* (2) Product hero & media showcase */}
         {/* Landing-page mode (Module 6): when a published landing
             page exists for this product, the shared renderer shows
@@ -2847,11 +3105,11 @@ export default function ProductLandingPage() {
           />
         )}
         {!lpMode && (
-        <section className="pt-4">
+        <section className="pt-2">
           {images.length > 0 ? (
-            <div>
+            <div className="overflow-hidden rounded-2xl bg-white pb-3">
               <div
-                className="relative aspect-square w-full overflow-hidden rounded-2xl bg-gray-100"
+                className="relative aspect-square w-full overflow-hidden bg-gray-100"
                 onTouchStart={onTouchStart}
                 onTouchEnd={onTouchEnd}
               >
@@ -2876,6 +3134,16 @@ export default function ProductLandingPage() {
                     className="h-full w-full object-cover"
                   />
                 </button>
+                {/* OFF badge, top-right — green, ONLY when the price
+                    actually paid is below the regular price. */}
+                {hasDiscount && (
+                  <span
+                    className="absolute right-3 top-3 rounded-full px-2.5 py-1 text-[12px] font-extrabold text-white"
+                    style={{ backgroundColor: GREEN }}
+                  >
+                    -{savingsPct}% OFF
+                  </span>
+                )}
                 {images.length > 1 && (
                   <>
                     <button
@@ -2900,14 +3168,29 @@ export default function ProductLandingPage() {
                     >
                       ›
                     </button>
-                    <span className="absolute bottom-2 right-2 rounded-full bg-black/60 px-2 py-0.5 text-[11px] font-semibold text-white">
-                      {selectedImage + 1} / {images.length}
+                    {/* Store-name pill, bottom-left (mockup). */}
+                    <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-1 text-[12px] font-bold text-white">
+                      {vendor.store_slug}
                     </span>
                   </>
                 )}
               </div>
-              {images.length > 1 && (
-                <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              {/* Stock pill + "Image n / N", below the image (mockup). */}
+              <div className="flex items-center justify-between px-3 pt-2.5">
+                <span
+                  className={`rounded-full px-2.5 py-1 text-[12px] font-bold ${
+                    galleryInStock
+                      ? "bg-green-100 text-green-700"
+                      : "bg-gray-100 text-gray-600"
+                  }`}
+                >
+                  {galleryInStock ? "In Stock" : "Out of Stock"}
+                </span>
+                <span className="text-[13px] font-semibold text-gray-500">
+                  Image {selectedImage + 1} / {images.length}
+                </span>
+              </div>
+              <div className="mt-2 flex gap-2 overflow-x-auto px-3 pb-1">
                   {images.map((src, i) => (
                     <button
                       key={i}
@@ -2928,7 +3211,9 @@ export default function ProductLandingPage() {
                     </button>
                   ))}
                 </div>
-              )}
+              <p className="px-3 pt-1 text-[13px] text-gray-500">
+                ছবি ট্যাপ করলে বড় ছবিটি পরিবর্তন হবে।
+              </p>
               {/* M7 (§5A): fullscreen preview — the selected image large,
                   prev/next to browse, Esc / backdrop / ✕ to close.
                   Mobile-friendly: full-screen dark overlay, big touch
@@ -3001,7 +3286,7 @@ export default function ProductLandingPage() {
               )}
             </div>
           ) : (
-            <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-gray-100 text-sm text-gray-500">
+            <div className="flex aspect-square w-full items-center justify-center rounded-2xl bg-white text-sm text-gray-500">
               No product image available
             </div>
           )}
@@ -3019,95 +3304,254 @@ export default function ProductLandingPage() {
             </div>
           )}
 
-          {/* Title + price */}
-          <h1 className="mt-4 text-xl font-extrabold leading-snug sm:text-2xl">
-            {product.title}
-          </h1>
-          {/* M7 (§5B): short description directly under the title —
-              hidden when the seller left it empty. */}
-          {product.short_description?.trim() && (
-            <p className="mt-2 text-[15px] leading-relaxed text-gray-600">
-              {product.short_description.trim()}
+          {/* Price, badges, title, rating, wishlist, brand/SKU —
+              demo watch-page layout, real data only. */}
+          <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
+            <p className="flex flex-wrap items-baseline gap-2">
+              <span className="text-[24px] font-extrabold" style={{ color: BRAND }}>
+                {fmt(unitPrice)}
+              </span>
+              {hasDiscount && (
+                <>
+                  <span className="text-[15px] text-gray-400 line-through">
+                    {fmt(product.regular_price)}
+                  </span>
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[12px] font-extrabold text-white"
+                    style={{ backgroundColor: GREEN }}
+                  >
+                    -{savingsPct}%
+                  </span>
+                </>
+              )}
             </p>
-          )}
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <span className="text-2xl font-extrabold" style={{ color: BRAND }}>
-              {fmt(unitPrice)}
-            </span>
-            {hasDiscount && (
-              <>
-                <span className="text-base text-gray-400 line-through">
-                  {fmt(product.regular_price)}
+            {/* FREE DELIVERY only when both real delivery charges are
+                0 (hasFreeDeliveryBadge). VOUCHER MAX never renders:
+                real products carry no `badges` field. */}
+            {hasFreeDeliveryBadge && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <span
+                  className="px-2 py-0.5 text-[11px] font-bold text-white"
+                  style={{ backgroundColor: GREEN }}
+                >
+                  FREE DELIVERY
                 </span>
-                <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
-                  Save {fmt(savings)} ({savingsPct}%)
-                </span>
-              </>
+              </div>
             )}
-          </div>
-          {/* M7 (§5C): seller's offer note, verbatim, under the price —
-              hidden when empty. Never a fake discount: the % above is
-              always computed from regular vs the price actually paid. */}
-          {product.offer_info?.trim() && (
-            <p className="mt-2 inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">
-              {product.offer_info.trim()}
-            </p>
-          )}
-          {product.free_delivery_above !== null &&
-            product.free_delivery_above !== undefined && (
-              <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
-                FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
+            {/* M7 (§5C): seller's offer note, verbatim, under the price —
+                hidden when empty. Never a fake discount: the % above is
+                always computed from regular vs the price actually paid. */}
+            {product.offer_info?.trim() && (
+              <p className="mt-2 inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">
+                {product.offer_info.trim()}
               </p>
             )}
-          {/* M7 (§5B): overview facts — only rows with real data, plus
-              availability (always real). Brand / Category /
-              Subcategory / SKU / Tags come from the seller's own
-              record; SKU and availability follow the selected variant. */}
-          <dl className="mt-3 space-y-1.5 text-sm">
-            {product.brand?.trim() && (
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0 font-bold text-gray-500">Brand</dt>
-                <dd className="text-gray-800">{product.brand.trim()}</dd>
-              </div>
+            {product.free_delivery_above !== null &&
+              product.free_delivery_above !== undefined && (
+                <p className="mt-2 inline-flex items-center rounded-full bg-green-50 px-2.5 py-1 text-xs font-bold text-green-700">
+                  FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
+                </p>
+              )}
+            <h1 className="mt-2 text-xl font-extrabold leading-snug text-gray-900 sm:text-2xl">
+              {product.title}
+            </h1>
+            {/* M7 (§5B): short description directly under the title —
+                hidden when the seller left it empty. */}
+            {product.short_description?.trim() && (
+              <p className="mt-2 text-[15px] leading-relaxed text-gray-600">
+                {product.short_description.trim()}
+              </p>
             )}
-            {categoryName && (
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0 font-bold text-gray-500">Category</dt>
-                <dd className="text-gray-800">{categoryName}</dd>
-              </div>
-            )}
-            {subcategoryName && (
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0 font-bold text-gray-500">Subcategory</dt>
-                <dd className="text-gray-800">{subcategoryName}</dd>
-              </div>
-            )}
-            {displaySku !== "" && (
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0 font-bold text-gray-500">SKU</dt>
-                <dd className="text-gray-800">{displaySku}</dd>
-              </div>
-            )}
-            {(product.tags ?? []).filter(Boolean).length > 0 && (
-              <div className="flex gap-2">
-                <dt className="w-24 shrink-0 font-bold text-gray-500">Tags</dt>
-                <dd className="flex flex-wrap gap-1.5">
-                  {(product.tags ?? []).filter(Boolean).map((t) => (
-                    <span
-                      key={t}
-                      className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700"
-                    >
-                      {t}
-                    </span>
-                  ))}
-                </dd>
-              </div>
-            )}
-            <div className="flex gap-2">
-              <dt className="w-24 shrink-0 font-bold text-gray-500">Availability</dt>
-              <dd className="text-gray-800">{availabilityText}</dd>
+            <div className="mt-2 flex items-center justify-between gap-2">
+              {/* Rating ONLY from approved reviews; sold ONLY from
+                  product_sold_counts. No reviews = "New" — never
+                  invented. */}
+              {approvedReviews.length > 0 ? (
+                <p className="flex flex-wrap items-center text-[13px] text-gray-600">
+                  <span style={{ color: GOLD }}>★</span>
+                  &nbsp;{avgRating.toFixed(1)} ({approvedReviews.length}{" "}
+                  {approvedReviews.length === 1 ? "Review" : "Reviews"})
+                  &nbsp;·&nbsp;{soldCount} Sold
+                </p>
+              ) : (
+                <span className="rounded-full bg-gray-100 px-2.5 py-1 text-[12px] font-bold text-gray-600">
+                  New
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setWishlisted((w) => !w);
+                  showToast(
+                    wishlisted ? "Removed from wishlist." : "Added to wishlist!"
+                  );
+                }}
+                className="flex shrink-0 items-center gap-1 rounded-full border px-3 py-1 text-[12px] font-bold"
+                style={
+                  wishlisted
+                    ? { color: PINK, borderColor: PINK }
+                    : { color: "#666", borderColor: "#ddd" }
+                }
+                aria-label="Toggle wishlist"
+              >
+                {wishlisted ? "❤️" : "🤍"} Wishlist
+              </button>
             </div>
-          </dl>
+            {/* "Brand: X · SKU: Y" — SKU only when the SKU string is
+                non-empty; the whole line hides when both are empty. */}
+            {(product.brand?.trim() || displaySku !== "") && (
+              <p className="mt-2 text-[13px] text-gray-600">
+                {product.brand?.trim() && (
+                  <>
+                    Brand:{" "}
+                    <span className="font-semibold text-gray-800">
+                      {product.brand.trim()}
+                    </span>
+                  </>
+                )}
+                {product.brand?.trim() && displaySku !== "" && " · "}
+                {displaySku !== "" && (
+                  <>
+                    SKU:{" "}
+                    <span className="font-semibold text-gray-800">{displaySku}</span>
+                  </>
+                )}
+              </p>
+            )}
+          </section>
+          {/* Variant selectors + quantity + total — the pickers live
+              here (not in the order form below) in non-LP mode; they
+              share the form's own selection/qty state, so price, SKU,
+              stock and the gallery image all follow the existing
+              variant logic (selectedVariant / displayedImage). One
+              selector row per axis the product actually has. The
+              COLOR axis renders as colour swatch boxes (filled
+              rounded squares with the colour name below, selected =
+              orange border); every other axis renders as pills. */}
+          <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
+            {hasRealVariants && (
+              <div className="space-y-4">
+                {axes.map((axis) => {
+                  const isColor = isColorAxisName(axis);
+                  const selected = selection[axis] ?? "";
+                  return (
+                    <div key={axis}>
+                      <p className="text-[14px] font-bold text-gray-900">
+                        {isColor
+                          ? <>Select Color{selected ? `: ${selected}` : ""}</>
+                          : <>Select {axis}</>}
+                      </p>
+                      {isColor ? (
+                        <div className="mt-2 flex flex-wrap gap-3">
+                          {variantValuesOf(variants, axis).map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              disabled={optionDisabled(axis, value)}
+                              onClick={() => pickOption(axis, value)}
+                              aria-pressed={selection[axis] === value}
+                              className="flex flex-col items-center gap-1 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <span
+                                className="h-[90px] w-[90px] rounded-xl border-2"
+                                style={{
+                                  backgroundColor: colorHex(value),
+                                  borderColor:
+                                    selection[axis] === value
+                                      ? "#F85606"
+                                      : "#D1D5DB",
+                                }}
+                              />
+                              <span
+                                className={`text-[12px] ${
+                                  selection[axis] === value
+                                    ? "font-bold text-gray-900"
+                                    : "text-gray-600"
+                                }`}
+                              >
+                                {value}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {variantValuesOf(variants, axis).map((value) => (
+                            <button
+                              key={value}
+                              type="button"
+                              disabled={optionDisabled(axis, value)}
+                              onClick={() => pickOption(axis, value)}
+                              aria-pressed={selection[axis] === value}
+                              className={`rounded-lg border px-4 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                selection[axis] === value
+                                  ? "border-[#F85606] bg-orange-50 font-bold text-[#F85606]"
+                                  : "border-gray-300 font-semibold text-gray-700"
+                              }`}
+                            >
+                              {value}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+                {variantOutOfStock && (
+                  <p className="text-xs font-semibold text-red-600">
+                    This variant combination is out of stock — please choose another.
+                  </p>
+                )}
+              </div>
+            )}
+            <div className={hasRealVariants ? "mt-4" : ""}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[14px] font-bold text-gray-900">Quantity</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    onClick={() => changeQty(Math.max(1, qty - 1))}
+                    disabled={qty <= 1}
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                  >
+                    −
+                  </button>
+                  <span className="w-8 text-center text-[16px] font-extrabold">{qty}</span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    onClick={() => changeQty(Math.min(maxQty, qty + 1))}
+                    disabled={qty >= maxQty || !inStock}
+                    className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+              <p className="mt-1.5 text-[13px]">
+                {hasRealVariants && !allAxesSelected ? (
+                  <span className="text-gray-500">
+                    Select a variant to see availability
+                  </span>
+                ) : qtyAvailable > 0 ? (
+                  <span className="font-semibold text-green-700">
+                    In Stock / {qtyAvailable} available
+                  </span>
+                ) : (
+                  <span className="font-semibold text-gray-500">
+                    Out of stock / 0 available
+                  </span>
+                )}
+              </p>
+              <p className="mt-3 flex items-center justify-between border-t border-gray-100 pt-3">
+                <span className="text-[15px] font-bold text-gray-900">Total Price</span>
+                <span className="text-[20px] font-extrabold" style={{ color: BRAND }}>
+                  {fmt(unitPrice * qty)}
+                </span>
+              </p>
+            </div>
+          </section>
         </section>
         )}
 
@@ -3115,7 +3559,7 @@ export default function ProductLandingPage() {
             product actually has an offer (offer_price < regular_price);
             showing "Special offer ends in" on a full-price product would
             invent an offer that does not exist. */}
-        <section className="mt-4 rounded-2xl border border-orange-100 bg-orange-50 p-4">
+        <section className="mt-2 rounded-2xl border border-orange-100 bg-orange-50 p-4">
           {hasOffer && (
             <>
               <p className="text-sm font-bold text-orange-800">
@@ -3156,7 +3600,7 @@ export default function ProductLandingPage() {
 
         {/* (4) Persuasion & social proof */}
         {!lpMode && product.bullet_benefits && product.bullet_benefits.length > 0 && (
-          <section className="mt-6">
+          <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
             <h2 className="text-lg font-extrabold">Why Buy This Product?</h2>
             <ul className="mt-3 space-y-2.5">
               {product.bullet_benefits.filter(Boolean).map((b, i) => (
@@ -3176,47 +3620,101 @@ export default function ProductLandingPage() {
           </section>
         )}
 
-        {/* M8 (§5F): full description + seller features + usage
-            instructions, each its own block, shown only when filled.
-            Benefits live in "Why Buy This Product?" above
-            (bullet_benefits) — they are NOT repeated here. The whole
-            section hides when all three are empty (cannot happen for
-            the description, which the form requires, but coded
-            defensively). */}
-        {!lpMode &&
-          (product.description?.trim() !== "" ||
-            (product.features ?? []).filter(Boolean).length > 0 ||
-            product.usage_instructions && product.usage_instructions.trim() !== "") && (
-          <section className="mt-6">
-            <h2 className="text-lg font-extrabold">Product Description</h2>
-            {product.description?.trim() !== "" && (
-              <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-                {product.description}
-              </p>
-            )}
-            {(product.features ?? []).filter(Boolean).length > 0 && (
-              <>
-                <h3 className="mt-4 text-base font-extrabold text-gray-900">
-                  Product Features
-                </h3>
-                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
-                  {(product.features ?? []).filter(Boolean).map((f, i) => (
-                    <li key={i}>{f}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {product.usage_instructions && product.usage_instructions.trim() !== "" && (
-              <>
-                <h3 className="mt-4 text-base font-extrabold text-gray-900">
-                  Usage Instructions
-                </h3>
-                <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-                  {product.usage_instructions.trim()}
+        {/* Delivery Information card — the real per-product charges,
+            processing time and conditions, plus Return & Refund and
+            Warranty (warranty ONLY when the seller configured one).
+            The old separate Delivery / Return sections' content
+            lives here now, so nothing is lost. */}
+        {!lpMode && (
+        <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
+          <h2 className="text-[16px] font-extrabold text-gray-900">Delivery Information</h2>
+          <div className="mt-3 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <span className="text-[18px] leading-none">🚚</span>
+              <div className="min-w-0">
+                <p className="text-[14px] font-bold text-gray-900">Delivery Options</p>
+                <p className="text-[13px] text-gray-600">
+                  Inside Dhaka{" "}
+                  {product.delivery_inside_dhaka > 0
+                    ? fmt(product.delivery_inside_dhaka)
+                    : "Free"}{" "}
+                  / Outside Dhaka{" "}
+                  {product.delivery_outside_dhaka > 0
+                    ? fmt(product.delivery_outside_dhaka)
+                    : "Free"}
                 </p>
-              </>
+                {product.free_delivery_above !== null &&
+                  product.free_delivery_above !== undefined && (
+                    <p className="text-[13px] text-gray-600">
+                      FREE on orders of {fmt(Number(product.free_delivery_above))} or more
+                    </p>
+                  )}
+                {product.processing_time && product.processing_time.trim() !== "" && (
+                  <p className="text-[13px] text-gray-600">
+                    Processing Time: {product.processing_time.trim()}
+                  </p>
+                )}
+                {product.delivery_info && product.delivery_info.trim() !== "" && (
+                  <p className="whitespace-pre-line text-[13px] text-gray-600">
+                    {product.delivery_info.trim()}
+                  </p>
+                )}
+                <p className="text-[13px] text-gray-600">
+                  Cash on Delivery — pay when you receive the product.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2.5">
+              <span className="text-[18px] leading-none">↩️</span>
+              <div className="min-w-0">
+                <p className="text-[14px] font-bold text-gray-900">Return &amp; Refund</p>
+                <p className="text-[13px] text-gray-600">
+                  {product.return_period && product.return_period.trim() !== ""
+                    ? product.return_period.trim()
+                    : `${RETURN_POLICY_DAYS} days return policy (platform default)`}
+                </p>
+                {product.return_policy && product.return_policy.trim() !== "" && (
+                  <p className="whitespace-pre-line text-[13px] text-gray-600">
+                    {product.return_policy.trim()}
+                  </p>
+                )}
+                {product.refund_policy && product.refund_policy.trim() !== "" && (
+                  <p className="whitespace-pre-line text-[13px] text-gray-600">
+                    {product.refund_policy.trim()}
+                  </p>
+                )}
+                {product.replacement_policy && product.replacement_policy.trim() !== "" && (
+                  <p className="whitespace-pre-line text-[13px] text-gray-600">
+                    {product.replacement_policy.trim()}
+                  </p>
+                )}
+              </div>
+            </div>
+            {(product.warranty?.trim() ||
+              product.warranty_duration?.trim() ||
+              product.warranty_details?.trim()) && (
+              <div className="flex items-start gap-2.5">
+                <span className="text-[18px] leading-none">🛡️</span>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-bold text-gray-900">Warranty Information</p>
+                  {product.warranty?.trim() && (
+                    <p className="text-[13px] text-gray-600">{product.warranty.trim()}</p>
+                  )}
+                  {product.warranty_duration?.trim() && (
+                    <p className="text-[13px] text-gray-600">
+                      Duration: {product.warranty_duration.trim()}
+                    </p>
+                  )}
+                  {product.warranty_details?.trim() && (
+                    <p className="whitespace-pre-line text-[13px] text-gray-600">
+                      {product.warranty_details.trim()}
+                    </p>
+                  )}
+                </div>
+              </div>
             )}
-          </section>
+          </div>
+        </section>
         )}
 
         {/* Highlights — only claims backed by real data: Cash on
@@ -3225,7 +3723,7 @@ export default function ProductLandingPage() {
             (RETURN_POLICY_DAYS). No "genuine product", no invented
             warranty, no "best price guaranteed". */}
         {!lpMode && (
-        <section className="mt-6">
+        <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
           <h2 className="text-lg font-extrabold">Highlights</h2>
           <ul className="mt-2 list-disc space-y-1 pl-5 text-[15px] text-gray-700">
             <li>Cash on Delivery — pay when you receive the product.</li>
@@ -3238,20 +3736,89 @@ export default function ProductLandingPage() {
         </section>
         )}
 
-        {/* Specifications */}
+        {/* Product Details card — Description, Key Features (only
+            when the seller added features), Usage Instructions, and
+            the Specifications table (real specifications + Brand /
+            Category / Subcategory / Tags / SKU / Availability rows).
+            The old standalone Description and Specifications
+            sections' content lives here now. */}
         {!lpMode && (
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Specifications</h2>
-          <table className="mt-2 w-full text-sm">
+        <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
+          <h2 className="text-[16px] font-extrabold text-gray-900">Product Details</h2>
+          {product.description && product.description.trim() !== "" && (
+            <>
+              <h3 className="mt-3 text-[15px] font-extrabold text-gray-900">Description</h3>
+              <p className="mt-1.5 whitespace-pre-line text-[14px] leading-relaxed text-gray-700">
+                {product.description}
+              </p>
+            </>
+          )}
+          {(product.features ?? []).filter(Boolean).length > 0 && (
+            <>
+              <h3 className="mt-4 text-[15px] font-extrabold text-gray-900">Key Features</h3>
+              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[14px] text-gray-800">
+                {(product.features ?? []).filter(Boolean).map((f, i) => (
+                  <li key={i}>{f}</li>
+                ))}
+              </ul>
+            </>
+          )}
+          {product.usage_instructions && product.usage_instructions.trim() !== "" && (
+            <>
+              <h3 className="mt-4 text-[15px] font-extrabold text-gray-900">
+                Usage Instructions
+              </h3>
+              <p className="mt-1.5 whitespace-pre-line text-[14px] leading-relaxed text-gray-700">
+                {product.usage_instructions.trim()}
+              </p>
+            </>
+          )}
+          <h3 className="mt-4 text-[15px] font-extrabold text-gray-900">Specifications</h3>
+          <table className="mt-1.5 w-full text-[13px]">
             <tbody>
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Product</td>
                 <td className="py-2 text-gray-800">{product.title}</td>
               </tr>
+              {product.brand?.trim() && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Brand</td>
+                  <td className="py-2 text-gray-800">{product.brand.trim()}</td>
+                </tr>
+              )}
+              {categoryName && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Category</td>
+                  <td className="py-2 text-gray-800">{categoryName}</td>
+                </tr>
+              )}
+              {subcategoryName && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 font-bold text-gray-500">Subcategory</td>
+                  <td className="py-2 text-gray-800">{subcategoryName}</td>
+                </tr>
+              )}
               {displaySku !== "" && (
                 <tr className="border-b border-gray-100">
                   <td className="py-2 pr-2 font-bold text-gray-500">SKU</td>
                   <td className="py-2 text-gray-800">{displaySku}</td>
+                </tr>
+              )}
+              {(product.tags ?? []).filter(Boolean).length > 0 && (
+                <tr className="border-b border-gray-100">
+                  <td className="py-2 pr-2 align-top font-bold text-gray-500">Tags</td>
+                  <td className="py-2">
+                    <span className="flex flex-wrap gap-1.5">
+                      {(product.tags ?? []).filter(Boolean).map((t) => (
+                        <span
+                          key={t}
+                          className="rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-semibold text-gray-700"
+                        >
+                          {t}
+                        </span>
+                      ))}
+                    </span>
+                  </td>
                 </tr>
               )}
               <tr className="border-b border-gray-100">
@@ -3268,6 +3835,10 @@ export default function ProductLandingPage() {
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Stock</td>
                 <td className="py-2 text-gray-800">{inStock ? `${product.stock_quantity} in stock` : "Out of stock"}</td>
+              </tr>
+              <tr className="border-b border-gray-100">
+                <td className="py-2 pr-2 font-bold text-gray-500">Availability</td>
+                <td className="py-2 text-gray-800">{availabilityText}</td>
               </tr>
               <tr className="border-b border-gray-100">
                 <td className="py-2 pr-2 font-bold text-gray-500">Delivery Inside Dhaka</td>
@@ -3333,115 +3904,9 @@ export default function ProductLandingPage() {
         </section>
         )}
 
-        {/* M8 (§5H): delivery information — the real per-product
-            charges, processing time and conditions. Each line shows
-            only when it has a real value; the free-delivery note
-            appears only when the seller set a threshold. The same
-            charges also appear in the Specifications table above
-            (pre-existing); this is the dedicated delivery section
-            the prompt asks for. */}
-        {!lpMode && (
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Delivery Information</h2>
-          <ul className="mt-2 space-y-1.5 text-[15px] text-gray-700">
-            <li>
-              <span className="font-bold text-gray-800">Inside Dhaka: </span>
-              {product.delivery_inside_dhaka > 0
-                ? fmt(product.delivery_inside_dhaka)
-                : "Free"}
-            </li>
-            <li>
-              <span className="font-bold text-gray-800">Outside Dhaka: </span>
-              {product.delivery_outside_dhaka > 0
-                ? fmt(product.delivery_outside_dhaka)
-                : "Free"}
-            </li>
-            {product.processing_time && product.processing_time.trim() !== "" && (
-              <li>
-                <span className="font-bold text-gray-800">Processing Time: </span>
-                {product.processing_time.trim()}
-              </li>
-            )}
-            {product.delivery_info && product.delivery_info.trim() !== "" && (
-              <li className="whitespace-pre-line">
-                <span className="font-bold text-gray-800">Delivery Conditions: </span>
-                {product.delivery_info.trim()}
-              </li>
-            )}
-            {product.free_delivery_above !== null &&
-              product.free_delivery_above !== undefined && (
-                <li>
-                  <span className="font-bold text-gray-800">Free Delivery: </span>
-                  FREE on orders of {fmt(Number(product.free_delivery_above))} or more
-                </li>
-              )}
-            <li>Cash on Delivery — pay when you receive the product.</li>
-          </ul>
-        </section>
-        )}
-
-        {/* M8 (§5I): return / refund / warranty — seller-configured
-            lines only. Return Period falls back to the platform
-            default of {RETURN_POLICY_DAYS} days (the form promises
-            this in its hint) and is LABELLED as the platform
-            default — never presented as the seller's own policy.
-            No policy the seller did not configure is ever invented. */}
-        {!lpMode && (
-        <section className="mt-6">
-          <h2 className="text-lg font-extrabold">Return, Refund &amp; Warranty</h2>
-          <table className="mt-2 w-full text-sm">
-            <tbody>
-              {product.return_policy && product.return_policy.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Return Policy</td>
-                  <td className="py-2 whitespace-pre-line text-gray-800">{product.return_policy.trim()}</td>
-                </tr>
-              )}
-              <tr className="border-b border-gray-100">
-                <td className="py-2 pr-2 font-bold text-gray-500">Return Period</td>
-                <td className="py-2 text-gray-800">
-                  {product.return_period && product.return_period.trim() !== ""
-                    ? product.return_period.trim()
-                    : `${RETURN_POLICY_DAYS} days (platform default)`}
-                </td>
-              </tr>
-              {product.refund_policy && product.refund_policy.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Refund Policy</td>
-                  <td className="py-2 whitespace-pre-line text-gray-800">{product.refund_policy.trim()}</td>
-                </tr>
-              )}
-              {product.replacement_policy && product.replacement_policy.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Replacement Policy</td>
-                  <td className="py-2 whitespace-pre-line text-gray-800">{product.replacement_policy.trim()}</td>
-                </tr>
-              )}
-              {product.warranty && product.warranty.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty</td>
-                  <td className="py-2 text-gray-800">{product.warranty.trim()}</td>
-                </tr>
-              )}
-              {product.warranty_duration && product.warranty_duration.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Duration</td>
-                  <td className="py-2 text-gray-800">{product.warranty_duration.trim()}</td>
-                </tr>
-              )}
-              {product.warranty_details && product.warranty_details.trim() !== "" && (
-                <tr className="border-b border-gray-100">
-                  <td className="py-2 pr-2 font-bold text-gray-500">Warranty Details</td>
-                  <td className="py-2 text-gray-800">{product.warranty_details.trim()}</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </section>
-        )}
 
         {!lpMode && product.review_images && product.review_images.filter(Boolean).length > 0 && (
-          <section className="mt-6">
+          <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
             <h2 className="text-lg font-extrabold">Photos shared by the seller</h2>
             <div className="mt-3 flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2">
               {product.review_images.filter(Boolean).map((src, i) => (
@@ -3471,7 +3936,7 @@ export default function ProductLandingPage() {
             seller-shared photos above (product.review_images) exist,
             already labelled as seller photos. */}
         {!lpMode && (
-        <section className="mt-6">
+        <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
           <h2 className="text-lg font-extrabold">Customer Reviews</h2>
           {reviewsLoading ? (
             <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
@@ -3551,7 +4016,7 @@ export default function ProductLandingPage() {
             verification process exists, so showing one would be a
             fake claim. */}
         {!lpMode && (
-        <section className="mt-6">
+        <section className="mt-2 rounded-2xl bg-white p-3 sm:p-4">
           <h2 className="text-lg font-extrabold">Sold By</h2>
           <div className="mt-3 flex items-center gap-3 rounded-xl border border-gray-100 bg-gray-50 p-3.5">
             {vendor.logo_url ? (
@@ -3589,10 +4054,15 @@ export default function ProductLandingPage() {
             family (see the load effect), real published products
             only. Nothing renders when there are none. */}
         {!lpMode && relatedProducts.length > 0 && (
-          <section className="mt-6">
+          <section id="related-grid" className="mt-2 scroll-mt-20 rounded-2xl bg-white p-3 sm:p-4">
             <h2 className="text-lg font-extrabold">Related Products</h2>
+            {filteredRelated.length === 0 ? (
+              <p className="py-8 text-center text-[13px] text-gray-500">
+                No products match “{searchQuery}”. Try another keyword.
+              </p>
+            ) : (
             <div className="mt-3 grid grid-cols-2 gap-3">
-              {relatedProducts.map((r) => {
+              {filteredRelated.map((r) => {
                 const rImg = (r.images ?? []).filter(Boolean)[0];
                 const rPrice = r.offer_price ?? r.regular_price;
                 const rDiscount =
@@ -3634,15 +4104,70 @@ export default function ProductLandingPage() {
                 );
               })}
             </div>
+            )}
           </section>
         )}
 
         {!lpMode && purchaseSlot}
       </main>
 
-      {/* Floating Direct Call — orders stay inside Love Bazar, no WhatsApp */}
+      {/* Sticky bottom bar (non-LP only) — exactly like the demo:
+          Store + Add to Cart (amber) + Buy Now (orange). BOTH
+          buttons open the REAL COD order form (#order-form via
+          scrollToForm). No Chat button: no real chat exists. When
+          the product (or the chosen variant) is out of stock both
+          are disabled and Buy Now reads "Out of Stock". */}
+      {!lpMode && (
+        <div className="fixed bottom-0 left-1/2 z-50 flex h-[58px] w-full max-w-3xl -translate-x-1/2 items-center gap-2 border-t border-gray-200 bg-white px-3 shadow-[0_-2px_12px_rgba(0,0,0,0.08)]">
+          <a
+            href={`/${vendor.store_slug}`}
+            className="flex w-[52px] shrink-0 flex-col items-center gap-0.5 text-[11px] font-bold text-gray-700"
+          >
+            <span
+              className="flex h-[26px] w-[26px] items-center justify-center rounded-md text-[14px] font-extrabold text-white"
+              style={{ backgroundColor: BRAND }}
+            >
+              {vendor.store_name.charAt(0).toUpperCase()}
+            </span>
+            Store
+          </a>
+          <button
+            type="button"
+            onClick={scrollToForm}
+            disabled={stickyOutOfStock}
+            className="h-[42px] flex-1 rounded-full text-[13px] font-bold text-[#111] disabled:opacity-40"
+            style={{ backgroundColor: AMBER }}
+          >
+            Add to Cart
+          </button>
+          <button
+            type="button"
+            onClick={scrollToForm}
+            disabled={stickyOutOfStock}
+            className="h-[42px] flex-[1.4] rounded-full text-[13px] font-bold text-white disabled:opacity-40"
+            style={{ backgroundColor: BRAND }}
+          >
+            {stickyOutOfStock ? "Out of Stock" : `Buy Now — ${fmt(unitPrice * qty)}`}
+          </button>
+        </div>
+      )}
+
+      {/* Toast (search / wishlist / cart feedback, like the demo). */}
+      {toast && (
+        <div className="fixed bottom-[76px] left-1/2 z-[90] w-[min(440px,calc(100%-32px))] -translate-x-1/2 rounded-xl bg-gray-900 px-4 py-3 text-center text-[13px] font-semibold text-white shadow-xl">
+          {toast}
+        </div>
+      )}
+
+      {/* Floating Direct Call — orders stay inside Love Bazar, no WhatsApp.
+          Lifted above the sticky bar in non-LP mode so the bar never
+          covers it. */}
       {telLink && (
-        <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2">
+        <div
+          className={`fixed right-4 z-50 flex flex-col gap-2 ${
+            lpMode ? "bottom-4" : "bottom-[76px]"
+          }`}
+        >
           <a
             href={telLink}
             aria-label="Call the store"
