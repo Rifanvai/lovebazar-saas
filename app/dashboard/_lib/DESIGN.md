@@ -69,7 +69,7 @@ before moving on.**
 - **Real data only.** Empty states when there is nothing real; never fake
   sales, orders, ratings, reviews or "connected" statuses.
 - Keep existing menu names EXACTLY: Dashboard, Orders, Incomplete Leads,
-  Products, Resellers & Coupons, Store Customize, View Live Store, Shop Home,
+  Products, Resellers & Coupons, Store Design, View Live Store, Shop Home,
   My Account.
 - 1 Credit = ৳5 per order unlock. 0% commission. 25 free credits on signup.
 - Every page: `PageHeader` at the top, consistent `px-3 sm:px-0` content rhythm,

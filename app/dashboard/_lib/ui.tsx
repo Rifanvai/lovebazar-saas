@@ -80,7 +80,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "products", label: "Products", href: "/dashboard/products", icon: <Package size={18} />, countKey: "products" },
   { key: "landing-pages", label: "Product Landing Pages", href: "/dashboard/landing-pages", icon: <LayoutTemplate size={18} /> },
   { key: "resellers", label: "Resellers & Coupons", href: "/dashboard/resellers", icon: <Users size={18} />, countKey: "resellers" },
-  { key: "customize", label: "Store Customize", href: "/dashboard/customize", icon: <Palette size={18} /> },
+  { key: "store-design", label: "Store Design", href: "/dashboard/store-design", icon: <Palette size={18} /> },
   { key: "store", label: "My Store", href: "/dashboard/store", icon: <Store size={18} /> },
   { key: "categories", label: "Categories", href: "/dashboard/categories", icon: <LayoutGrid size={18} /> },
   { key: "customers", label: "Customers", href: "/dashboard/customers", icon: <UserRound size={18} /> },
@@ -114,11 +114,44 @@ export function Card({
 }) {
   return (
     <div
-      className={cn("rounded-2xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)]", className)}
+      className={cn(
+        "rounded-2xl bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition-shadow [@media(hover:hover)]:hover:shadow-[0_4px_12px_rgba(16,24,40,0.08)]",
+        className
+      )}
       style={{ border: `1px solid ${TOKENS.cardBorder}` }}
     >
       {children}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* M7 (§15/D11): shared skeleton primitives — neutral grey pulse       */
+/* blocks for loading states. No fake numbers or text, ever: pass     */
+/* your own height/width/rounding via className (cn is a plain        */
+/* joiner, so Skeleton sets no border-radius of its own — a caller    */
+/* passing rounded-* would otherwise emit two conflicting classes).   */
+/* Other pages can reuse these instead of building one-off spinners.  */
+/* ------------------------------------------------------------------ */
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div aria-hidden="true" className={cn("animate-pulse bg-gray-200", className)} />;
+}
+
+/** KPI-shaped skeleton card (icon row + value bar + sub-line) — the
+ * shape StatCard renders, for the dashboard loading shell. StatCard
+ * itself needs no separate hover: it renders Card, so it inherits
+ * the subtle hover above. */
+export function SkeletonCard({ className }: { className?: string }) {
+  return (
+    <Card className={cn("p-4 sm:p-5", className)}>
+      <div className="flex items-center gap-2">
+        <Skeleton className="h-8 w-8 rounded-xl" />
+        <Skeleton className="h-3 w-20 rounded" />
+      </div>
+      <Skeleton className="mt-3 h-6 w-24 rounded" />
+      <Skeleton className="mt-2.5 h-3 w-32 rounded" />
+    </Card>
   );
 }
 
@@ -189,6 +222,7 @@ export function StatCard({
   iconColor,
   label,
   value,
+  comparison,
   sub,
 }: {
   icon: ReactNode;
@@ -196,6 +230,11 @@ export function StatCard({
   iconColor: string;
   label: string;
   value: ReactNode;
+  /** M2 (Dashboard upgrade, §05): optional previous-period comparison
+     line (e.g. a growth % pill + "vs last month"), rendered between
+     the value and the sub-line. Pass nothing when a card has no honest
+     comparison (e.g. Active Products has no growth %). */
+  comparison?: ReactNode;
   sub?: ReactNode;
 }) {
   return (
@@ -212,6 +251,7 @@ export function StatCard({
       <p className="mt-2.5 text-[24px] font-extrabold leading-none tracking-tight text-gray-900">
         {value}
       </p>
+      {comparison && <div className="mt-2.5">{comparison}</div>}
       {sub && <div className="mt-2 text-[12px] leading-relaxed text-gray-500">{sub}</div>}
     </Card>
   );

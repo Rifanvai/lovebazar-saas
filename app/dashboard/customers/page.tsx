@@ -7,7 +7,10 @@
  * Customers are derived from the vendor's own real orders (the provider
  * only loads this vendor's orders, so grouping them is already correctly
  * scoped — nothing else is fetched). One row per customer, grouped by
- * phone number.
+ * phone number. Locked orders (empty phone) share ONE "Unknown buyer"
+ * row — one buyer with 2 locked orders never counts as 2 customers
+ * (M2 / D4 option b); the bucket is never VIP and its order history
+ * lists the locked orders without revealing any buyer.
  *
  * HONESTY / PRIVACY RULES (Md):
  * - Real data only: when there are no orders, an honest empty state.
@@ -51,6 +54,10 @@ type Customer = {
   phoneDigits: string;
   latestAddress: string;
   hasUnlockedOrder: boolean;
+  /** M2 (D4 option b): true for the single "Unknown buyer" bucket that
+   * groups ALL empty-phone (locked) orders — never a real customer,
+   * never VIP, never searchable by name/phone. */
+  isUnknownBucket: boolean;
   orders: OrderRow[];
   /** Orders that count (excludes cancelled / returned / test) — the
    * same set VIP and Total Spent are built from. */
@@ -76,7 +83,11 @@ function groupCustomers(orders: OrderRow[]): Customer[] {
     /* Canonical phone digits — "+8801712…" and "01712…" are the same
      * buyer and must group into one customer, not two. */
     const digits = normalizePhone(order.customer_phone);
-    const key = digits || `no-phone-${order.id}`;
+    /* M2 (D4 option b): an empty phone (locked order) is NOT a
+     * customer — every locked order shares ONE "unknown" bucket, so
+     * one buyer with 2 locked orders never counts as 2 customers and
+     * 1 locked + 1 unlocked order never counts as 2 rows. */
+    const key = digits || "unknown";
     const list = byPhone.get(key) ?? [];
     list.push(order);
     byPhone.set(key, list);
@@ -103,16 +114,22 @@ function groupCustomers(orders: OrderRow[]): Customer[] {
     );
     customers.push({
       key,
-      name: latest.customer_name,
-      phone: latest.customer_phone,
-      phoneDigits: key,
+      /* The unknown bucket has no single buyer behind it, so it never
+       * shows one locked order's name/phone — it is just "Unknown
+       * buyer" with no phone. */
+      name: key === "unknown" ? "Unknown buyer" : latest.customer_name,
+      phone: key === "unknown" ? "" : latest.customer_phone,
+      phoneDigits: key === "unknown" ? "" : key,
       latestAddress: latest.customer_address,
       hasUnlockedOrder: sorted.some((o) => o.is_unlocked),
+      isUnknownBucket: key === "unknown",
       orders: sorted,
       countableOrderCount: countableOrders.length,
       totalSpent: deliveredOrders.reduce((s, o) => s + o.total_amount, 0),
       lastOrderAt: latest.created_at,
-      isVip: countableOrders.length >= 2,
+      /* The bucket may mix several different buyers, so it can never
+       * be VIP — VIP needs 2+ orders from ONE known customer. */
+      isVip: key !== "unknown" && countableOrders.length >= 2,
     });
   }
   customers.sort(
@@ -137,6 +154,12 @@ export default function CustomersPage() {
     if (!q) return customers;
     const qDigits = q.replace(/\D/g, "");
     return customers.filter((c) => {
+      if (c.isUnknownBucket) {
+        /* The bucket has no name or phone to match — it matches the
+           words "unknown" / "unknown buyer" only, never a real
+           buyer's data. */
+        return "unknown buyer".includes(q);
+      }
       /* Locked customers show only the short name and the masked
        * phone, so search may only match what is displayed — matching
        * the full name / full phone would confirm unmasked data that
@@ -157,6 +180,11 @@ export default function CustomersPage() {
 
   const vipCount = customers.filter((c) => c.isVip).length;
   const totalSpent = customers.reduce((s, c) => s + c.totalSpent, 0);
+  /* M2 (D4): Total Customers = known unique phones + ONE unknown
+     bucket when locked orders exist — never one customer per locked
+     order. */
+  const unknownBucket = customers.find((c) => c.isUnknownBucket);
+  const knownCount = customers.length - (unknownBucket ? 1 : 0);
 
   return (
     <div className="space-y-4 px-3 sm:px-0">
@@ -173,7 +201,11 @@ export default function CustomersPage() {
           iconColor="#F85606"
           label="Total Customers"
           value={customers.length}
-          sub="From your orders"
+          sub={
+            unknownBucket
+              ? `${knownCount} known • ${unknownBucket.orders.length} locked orders from unknown buyers`
+              : "From your orders"
+          }
         />
         <StatCard
           icon={<Crown size={16} />}
@@ -245,12 +277,16 @@ export default function CustomersPage() {
         <div className="space-y-3">
           {filtered.map((customer) => {
             const expanded = expandedKey === customer.key;
-            const displayName = customer.hasUnlockedOrder
-              ? customer.name
-              : shortName(customer.name);
-            const displayPhone = customer.hasUnlockedOrder
-              ? customer.phone
-              : maskPhone(customer.phone);
+            const displayName = customer.isUnknownBucket
+              ? "Unknown buyer"
+              : customer.hasUnlockedOrder
+                ? customer.name
+                : shortName(customer.name);
+            const displayPhone = customer.isUnknownBucket
+              ? "Phone hidden until unlock"
+              : customer.hasUnlockedOrder
+                ? customer.phone
+                : maskPhone(customer.phone);
             return (
               <Card
                 key={customer.key}
@@ -309,7 +345,12 @@ export default function CustomersPage() {
                   <div className="border-t border-gray-100 px-4 py-3 sm:px-5">
                     <p className="flex items-start gap-1.5 text-[12.5px] leading-relaxed text-gray-500">
                       <MapPin size={14} className="mt-0.5 shrink-0 text-gray-400" />
-                      {customer.hasUnlockedOrder ? (
+                      {customer.isUnknownBucket ? (
+                        <span>
+                          Addresses hidden — unlock an order to see that
+                          buyer&apos;s full address.
+                        </span>
+                      ) : customer.hasUnlockedOrder ? (
                         customer.latestAddress || "No address saved"
                       ) : (
                         <span>

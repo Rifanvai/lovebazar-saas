@@ -225,12 +225,16 @@ export async function GET(req: NextRequest) {
   if (error || !supabase) return error as NextResponse;
 
   // Approved reviews only — pending / hidden / reported never leak out.
+  // M7: 500, not 50 — the product page's average rating is computed from
+  // this set, so a product past 50 approved reviews would otherwise get
+  // an average over only its newest 50. Same residual cap note as the
+  // storefront queries; 500 is far past any realistic product today.
   let query = supabase
     .from("reviews")
     .select("customer_name, rating, comment, created_at")
     .eq("status", "approved")
     .order("created_at", { ascending: false })
-    .limit(50);
+    .limit(500);
   if (productId) query = query.eq("product_id", productId);
   if (vendorId) query = query.eq("vendor_id", vendorId);
 

@@ -12,7 +12,7 @@
  * only publishLpPage writes sections_published. Discard goes back to the
  * last published design (or the defaults when never published).
  *
- * Patterns mirrored from Store Customize (app/dashboard/customize/page.tsx):
+ * Patterns mirrored from the former Store Customize page (removed in M5):
  * publish bar, auto-save ref pattern, beforeunload warning, draft vs
  * published badge, device switcher (Mobile 390 / Tablet 768 / Desktop).
  * Hooks are all called before any early return (layout crash rule).

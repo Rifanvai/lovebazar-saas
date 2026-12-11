@@ -98,6 +98,9 @@ type Product = {
    *  variants", not a real choice. */
   variants: ProductVariant[] | null;
   is_active: boolean;
+  /** M2 (Universal Storefront): real creation time, selected by
+   * PRODUCT_COLUMNS below and passed through to ProductRow. */
+  created_at: string;
 };
 
 type DeliveryZone = "inside_dhaka" | "outside_dhaka";
@@ -109,7 +112,7 @@ const STOCK_BAR_MAX = 50;
 /** Explicit product columns (never buying_cost) — shared by the main
  * product load and the related-products load below. */
 const PRODUCT_COLUMNS =
-  "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active";
+  "id, vendor_id, title, slug, sku, specifications, warranty, regular_price, offer_price, stock_quantity, images, video_url, description, bullet_benefits, review_images, delivery_inside_dhaka, delivery_outside_dhaka, free_delivery_above, variants, is_active, created_at";
 
 /** Adapt the page's Product row to the shared landing-page renderer
  * (ProductRow). buying_cost is never fetched, so it is 0 here — the
@@ -145,7 +148,17 @@ function toLpProductRow(p: Product): ProductRow {
       stock: v.stock,
     })),
     is_active: p.is_active,
-    sold_count: 0,
+    /* M2: real value now — the public query selects created_at
+       (replaces the Dashboard upgrade's created_at: "" stub). No
+       live consumer reads it today (the LP renderer never sorts by
+       it), but the row is now truthful for any future "newest" sort,
+       and it serves New Arrivals on the storefront. Nothing depended
+       on the empty-string value. M6: sold_count was dropped from
+       ProductRow with the Customize prune — nothing on this page, in
+       the LP renderer, or in the dashboard ever read it; real sold
+       counts come only from the product_sold_counts view (0016),
+       read directly by the storefront. */
+    created_at: p.created_at,
   };
 }
 
@@ -438,8 +451,8 @@ export default function ProductLandingPage() {
           // M8 (Store Builder V2): the vendor's own publish switch.
           // BOTH flags must be on for the public product page —
           // is_active (admin suspend / vendor pause in My Store) and
-          // is_published (vendor publish control in Store
-          // Customize). Either one off shows "Store not available".
+          // is_published (vendor publish control in Store Design).
+          // Either one off shows "Store not available".
           .eq("is_published", true)
           .single();
         if (vErr || !v) {

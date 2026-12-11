@@ -14,19 +14,22 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Bell,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   ExternalLink,
   Menu,
   Printer,
   Store,
+  User,
   Wallet,
   X,
 } from "lucide-react";
 import { DashboardProvider, useDashboard } from "./_lib/data";
-import { NAV_FOOTER_ITEMS, NAV_ITEMS, TOKENS } from "./_lib/ui";
+import { NAV_FOOTER_ITEMS, NAV_ITEMS, Skeleton, SkeletonCard, TOKENS } from "./_lib/ui";
 import { RECHARGE_PACKAGES } from "./_lib/types";
 import { formatBdt, qrUrl, timeAgo } from "./_lib/helpers";
 import {
@@ -62,12 +65,58 @@ function escapeHtml(value: string | number | null | undefined): string {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* M1 (Dashboard upgrade, §03/§04): ONE definition of store status,   */
+/* shared by the shell header below and the Dashboard Store Overview   */
+/* card (page.tsx imports these). Live = is_active AND is_published    */
+/* both true; Unpublished = active but not published; Paused =         */
+/* is_active false (admin suspend / vendor pause) regardless of the    */
+/* publish switch. is_published is optional — absent (pre-migration   */
+/* 0014) means published, the column default.                          */
+/* ------------------------------------------------------------------ */
+
+export type StoreStatus = "live" | "unpublished" | "paused";
+
+export function storeStatus(
+  isActive: boolean,
+  isPublished?: boolean | null
+): StoreStatus {
+  if (!isActive) return "paused";
+  if (isPublished === false) return "unpublished";
+  return "live";
+}
+
+const STORE_STATUS_META: Record<
+  StoreStatus,
+  { label: string; bg: string; fg: string; dot: string }
+> = {
+  live: { label: "Live", bg: "#E6F7F3", fg: "#008B74", dot: "#008B74" },
+  unpublished: { label: "Unpublished", bg: "#FFFBEB", fg: "#B45309", dot: "#D97706" },
+  paused: { label: "Paused", bg: "#FEF2F2", fg: "#DC2626", dot: "#DC2626" },
+};
+
+export function StoreStatusPill({ status }: { status: StoreStatus }) {
+  const meta = STORE_STATUS_META[status];
+  return (
+    <span
+      className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-extrabold"
+      style={{ backgroundColor: meta.bg, color: meta.fg }}
+    >
+      <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: meta.dot }} />
+      {meta.label}
+    </span>
+  );
+}
+
 function Shell({ children }: { children: React.ReactNode }) {
   const d = useDashboard();
   const pathname = usePathname();
   const router = useRouter();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  // M1 (§03): seller profile/avatar menu state. Like every other hook
+  // in this component it MUST stay above the gate early-returns below.
+  const [profileOpen, setProfileOpen] = useState(false);
 
   const counts: Record<string, number> = {
     orders: d.realOrders.length,
@@ -143,13 +192,90 @@ function Shell({ children }: { children: React.ReactNode }) {
     [d, bellPrefs]
   );
 
+  /* M1 (§03): close the header menus on navigation so a dropdown never
+     stays open over the next page. Hook — must stay above the gates. */
+  useEffect(() => {
+    setProfileOpen(false);
+    setBellOpen(false);
+  }, [pathname]);
+
+  /* M7 (§15/D11): dismiss state for the silent-refresh error banner.
+     Hook — must stay above the gates like every other hook here. A
+     NEW refresh failure re-shows the banner even if an old one was
+     dismissed. */
+  const [refreshBannerDismissed, setRefreshBannerDismissed] = useState(false);
+  useEffect(() => {
+    setRefreshBannerDismissed(false);
+  }, [d.refreshError]);
+
   /* ---------------- Gate states ---------------- */
+  /* M7 (§15/D11): initial load shows a skeleton dashboard shell
+     (sidebar + header + content blocks built from the shared
+     Skeleton/SkeletonCard in _lib/ui.tsx) — neutral grey pulse
+     blocks, no fake numbers or text. The "Loading your dashboard…"
+     text stays for screen readers only. */
   if (d.loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center" style={{ backgroundColor: TOKENS.pageBg }}>
-        <div className="text-center">
-          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-[#F85606] border-t-transparent" />
-          <p className="mt-3 text-[14px] font-semibold text-gray-600">Loading your dashboard…</p>
+      <div className="min-h-screen" style={{ backgroundColor: TOKENS.pageBg }}>
+        <p className="sr-only">Loading your dashboard…</p>
+        <div className="flex">
+          {/* Sidebar skeleton (desktop only — the mobile drawer is hidden until opened) */}
+          <div className="hidden w-[260px] shrink-0 flex-col gap-3 p-4 lg:flex" aria-hidden="true">
+            <div className="flex items-center gap-2.5">
+              <Skeleton className="h-11 w-11 rounded-xl" />
+              <Skeleton className="h-4 w-28 rounded" />
+            </div>
+            <Skeleton className="h-[86px] w-full rounded-2xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+            <Skeleton className="h-9 w-full rounded-xl" />
+          </div>
+          <div className="min-w-0 flex-1">
+            {/* Header skeleton */}
+            <div className="border-b border-[#EAEAEA] bg-white px-3 py-2.5" aria-hidden="true">
+              <div className="mx-auto flex w-full max-w-[1200px] items-center gap-2">
+                <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+                <Skeleton className="h-10 w-10 shrink-0 rounded-xl" />
+                <div className="min-w-0 flex-1">
+                  <Skeleton className="h-4 w-32 max-w-full rounded" />
+                  <Skeleton className="mt-1.5 h-3 w-20 max-w-full rounded" />
+                </div>
+                <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+                <Skeleton className="hidden h-9 w-24 shrink-0 rounded-full sm:block" />
+                <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+              </div>
+            </div>
+            {/* Content skeleton — mirrors the overview's shape: page
+                header, Store Overview card, 4 KPI cards, chart +
+                performance, recent orders + top sellers. */}
+            <main className="mx-auto w-full max-w-[1200px] space-y-4 px-3 pb-24 pt-4 sm:px-5 sm:pt-5" aria-hidden="true">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <Skeleton className="h-6 w-44 max-w-full rounded" />
+                  <Skeleton className="mt-2 h-3.5 w-64 max-w-full rounded" />
+                </div>
+                <Skeleton className="h-10 w-32 shrink-0 rounded-full" />
+              </div>
+              <Skeleton className="h-[104px] w-full rounded-2xl" />
+              <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+                <SkeletonCard />
+                <SkeletonCard />
+                <SkeletonCard />
+                <SkeletonCard />
+              </div>
+              <div className="grid gap-4 lg:grid-cols-3">
+                <Skeleton className="h-[280px] w-full rounded-2xl lg:col-span-2" />
+                <Skeleton className="h-[280px] w-full rounded-2xl" />
+              </div>
+              <div className="grid gap-4 lg:grid-cols-3">
+                <Skeleton className="h-[220px] w-full rounded-2xl lg:col-span-2" />
+                <Skeleton className="h-[220px] w-full rounded-2xl" />
+              </div>
+            </main>
+          </div>
         </div>
       </div>
     );
@@ -233,6 +359,10 @@ function Shell({ children }: { children: React.ReactNode }) {
 
   const vendor = d.vendor;
   const monogram = vendor.store_name?.slice(0, 2).toUpperCase() ?? "LB";
+  /* M1 (§03/§04): the ONE store-status definition (storeStatus above).
+     The old amber dot on the Visit Store button checked is_published
+     only and missed a paused store — this covers both flags. */
+  const vendorStatus = storeStatus(vendor.is_active, d.customize.isPublished);
 
   const unreadCount = countUnread(bellItems, bellReadIds);
   const unreadPreview = bellItems.filter((i) => !bellReadIds.has(i.id)).slice(0, 3);
@@ -380,17 +510,23 @@ function Shell({ children }: { children: React.ReactNode }) {
               <p className="truncate text-[14px] font-extrabold text-gray-900">
                 {vendor.store_name}
               </p>
-              <p className="text-[11px] font-bold text-gray-500">
+              <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-gray-500">
                 <span className="whitespace-nowrap rounded-full bg-orange-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#F85606]">
                   0% Commission
                 </span>
+                {/* M1 (§03): real store status pill — Live / Unpublished /
+                    Paused from is_active + is_published (storeStatus). */}
+                <StoreStatusPill status={vendorStatus} />
               </p>
             </div>
             {/* Order sound lives in Settings → Notification Preferences
                 only — the header has no second toggle for it. */}
             <div className="relative shrink-0">
               <button
-                onClick={() => setBellOpen((b) => !b)}
+                onClick={() => {
+                  setBellOpen((b) => !b);
+                  setProfileOpen(false);
+                }}
                 className="relative flex h-9 w-9 items-center justify-center rounded-full bg-gray-100 text-gray-600"
                 aria-label="Notifications"
               >
@@ -438,29 +574,126 @@ function Shell({ children }: { children: React.ReactNode }) {
             <Link
               href={`/${vendor.store_slug}`}
               title={
-                d.customize.isPublished
+                vendorStatus === "live"
                   ? "View your live store"
-                  : "Your store is unpublished — visitors see “Store not available” until you publish it in Store Customize → Overview"
+                  : vendorStatus === "paused"
+                    ? "Your store is paused — visitors see “Store not available” until it is active again"
+                    : "Your store is unpublished — visitors see “Store not available” until you publish it in Store Design → Store visibility"
               }
               aria-label={
-                d.customize.isPublished
+                vendorStatus === "live"
                   ? "View Live Store"
-                  : "View Live Store — your store is unpublished, visitors see “Store not available”"
+                  : vendorStatus === "paused"
+                    ? "View Live Store — your store is paused, visitors see “Store not available”"
+                    : "View Live Store — your store is unpublished, visitors see “Store not available”"
               }
               className="flex shrink-0 items-center gap-1 rounded-full bg-[#F85606] px-2.5 py-2 text-[11px] font-bold text-white sm:px-3 sm:text-[12px]"
             >
-              {/* M8: amber dot while the store is unpublished — the
-                * link still opens, but the public sees "Store not
-                * available" until it is published again. */}
-              {!d.customize.isPublished && (
+              {/* M1: amber dot while the store is not live (unpublished
+                * OR paused) — the old check looked at is_published
+                * only and missed a paused store. The link still opens,
+                * but the public sees "Store not available" until the
+                * store is live again. */}
+              {vendorStatus !== "live" && (
                 <span className="h-2 w-2 shrink-0 rounded-full bg-amber-300" aria-hidden="true" />
               )}
-              View Live Store <ExternalLink size={13} />
+              {/* M7 (§13): icon-only below sm — the full "View Live
+                  Store" label + bell + avatar + store name did not fit
+                  at ~390px. The same destination stays one tap away in
+                  the profile menu's "View Live Store" item. */}
+              <span className="hidden sm:inline">View Live Store</span> <ExternalLink size={13} />
             </Link>
+            {/* M1 (§03): seller profile/avatar menu — monogram button
+                opening a small dropdown with REAL existing routes
+                only. My Account → /account (logout lives there — no
+                new logout flow is built here). View Live Store opens
+                the real public storefront in a new tab. */}
+            <div className="relative shrink-0">
+              <button
+                onClick={() => {
+                  setProfileOpen((o) => !o);
+                  setBellOpen(false);
+                }}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F85606] text-[12px] font-extrabold text-white"
+                aria-label="Account menu"
+                aria-expanded={profileOpen}
+              >
+                {monogram}
+                <ChevronDown size={11} className="-mr-0.5 ml-0.5 hidden sm:block" />
+              </button>
+              {profileOpen && (
+                <>
+                  <button
+                    aria-label="Close account menu"
+                    onClick={() => setProfileOpen(false)}
+                    className="fixed inset-0 z-40 cursor-default bg-transparent"
+                  />
+                  <div
+                    className="absolute right-0 top-11 z-50 w-[220px] rounded-2xl bg-white p-2 shadow-xl"
+                    style={{ border: "1px solid #EAEAEA" }}
+                  >
+                    <div className="px-2.5 pb-1.5 pt-2">
+                      <p className="truncate text-[13px] font-extrabold text-gray-900">{vendor.store_name}</p>
+                      {(vendor.email ?? vendor.phone) && (
+                        <p className="truncate text-[11px] text-gray-500">{vendor.email ?? vendor.phone}</p>
+                      )}
+                    </div>
+                    <Link
+                      href="/account"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] font-bold text-gray-700 transition hover:bg-gray-50"
+                    >
+                      <User size={15} /> My Account
+                    </Link>
+                    <a
+                      href={`/${vendor.store_slug}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setProfileOpen(false)}
+                      className="flex items-center gap-2 rounded-xl px-2.5 py-2 text-[13px] font-bold text-gray-700 transition hover:bg-gray-50"
+                    >
+                      <ExternalLink size={15} /> View Live Store
+                    </a>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
         <main className="mx-auto w-full max-w-[1200px] px-3 pb-24 pt-4 sm:px-5 sm:pt-5">
+          {/* M7 (§15/D11): a failed SILENT background refresh (60s poll
+              / window focus) must not flip the dashboard to the
+              full-screen error gate — the data on screen is still
+              good. Show a small dismissible banner with the time the
+              data was last loaded and a Retry that re-runs the silent
+              refresh. Only an initial-load failure reaches the
+              full-screen gate above. */}
+          {d.refreshError && !refreshBannerDismissed && (
+            <div className="mb-4 flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3" role="alert">
+              <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-600" />
+              <p className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-amber-800">
+                Couldn&apos;t refresh — showing data from{" "}
+                {d.lastLoadedAt
+                  ? new Date(d.lastLoadedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+                  : "earlier"}
+                .
+              </p>
+              <button
+                onClick={() => void d.retryRefresh()}
+                className="shrink-0 rounded-full bg-amber-600 px-3 py-1.5 text-[12px] font-bold text-white transition hover:bg-amber-700"
+              >
+                Retry
+              </button>
+              <button
+                onClick={() => setRefreshBannerDismissed(true)}
+                aria-label="Dismiss"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-amber-700 transition hover:bg-amber-100"
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
           {children}
         </main>
       </div>

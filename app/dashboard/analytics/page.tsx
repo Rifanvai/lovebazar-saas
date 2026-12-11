@@ -39,7 +39,7 @@ import {
   PageHeader,
   StatCard,
 } from "../_lib/ui";
-import { formatBdt, formatDate, productAmount, productRevenue } from "../_lib/helpers";
+import { formatBdt, formatDate, productAmount, soldOrders, soldRevenue } from "../_lib/helpers";
 
 /* ------------------------------------------------------------------ */
 /* Range + grouping helpers                                            */
@@ -127,28 +127,24 @@ export default function AnalyticsPage() {
     return d.realOrders.filter((o) => new Date(o.created_at) >= start);
   }, [d.realOrders, rangeDef]);
 
-  /* Sold orders only: confirmed + shipped + delivered. Pending orders
-     are unconfirmed, unpaid COD — not sold yet — so they must not count
-     as revenue, orders, average order value, chart days, grouped
-     summary rows or CSV rows. Cancelled/returned are excluded too. */
-  const soldOrders = useMemo(
-    () =>
-      rangeOrders.filter(
-        (o) =>
-          o.order_status === "confirmed" ||
-          o.order_status === "shipped" ||
-          o.order_status === "delivered"
-      ),
-    [rangeOrders]
-  );
+  /* M2 (D12): ONE shared "sold" set with the Dashboard overview —
+     soldOrders() from helpers.ts. An order counts as sold when it can
+     still become delivered: every status EXCEPT cancelled / returned /
+     refunded / failed_delivery / return_requested (test orders never
+     count either). This CHANGES the old definition, which counted only
+     confirmed + shipped + delivered: pending / processing /
+     ready_to_ship orders now count (they can still be delivered),
+     while refunded / failed_delivery / return_requested orders newly
+     drop out — so the revenue number WILL change versus before. */
+  const soldInRange = useMemo(() => soldOrders(rangeOrders), [rangeOrders]);
 
   /* ---------------- KPIs ----------------
      Revenue is PRODUCT revenue — total_amount minus delivery charges
-     (see productRevenue). Delivery is a courier cost, not store revenue.
-     All KPIs use the same soldOrders set as the chart, grouped summary
+     (see soldRevenue). Delivery is a courier cost, not store revenue.
+     All KPIs use the same soldInRange set as the chart, grouped summary
      and CSV, so the cards and the chart can never disagree. */
-  const revenue = useMemo(() => productRevenue(soldOrders), [soldOrders]);
-  const orderCount = soldOrders.length;
+  const revenue = useMemo(() => soldRevenue(soldInRange), [soldInRange]);
+  const orderCount = soldInRange.length;
   const avgOrderValue = orderCount > 0 ? revenue / orderCount : 0;
 
   const closed = useMemo(
@@ -188,7 +184,7 @@ export default function AnalyticsPage() {
       const day = startOfDay(now);
       day.setDate(day.getDate() - i);
       const key = day.toDateString();
-      const dayOrders = soldOrders.filter(
+      const dayOrders = soldInRange.filter(
         (o) => new Date(o.created_at).toDateString() === key
       );
       days.push({
@@ -199,7 +195,7 @@ export default function AnalyticsPage() {
       });
     }
     return days;
-  }, [soldOrders, d.realOrders, rangeDef]);
+  }, [soldInRange, d.realOrders, rangeDef]);
 
   const maxDaily = Math.max(...daily.map((x) => x.revenue), 1);
 
@@ -209,7 +205,7 @@ export default function AnalyticsPage() {
       string,
       { label: string; sortKey: string; orders: number; revenue: number }
     >();
-    for (const o of soldOrders) {
+    for (const o of soldInRange) {
       const dt = new Date(o.created_at);
       const key = groupKey(group, dt);
       const cur = map.get(key) ?? {
@@ -223,19 +219,19 @@ export default function AnalyticsPage() {
       map.set(key, cur);
     }
     return [...map.values()].sort((a, b) => (a.sortKey < b.sortKey ? 1 : -1));
-  }, [soldOrders, group]);
+  }, [soldInRange, group]);
 
   /* ---------------- Best sellers (top 10 by revenue) ----------------
-     Only orders that actually sold count: confirmed + shipped +
-     delivered — the same soldOrders set as the KPIs, chart and CSV.
-     Pending orders are unconfirmed, unpaid COD — not sold yet.
-     Cancelled/returned are excluded too. Keyed by product_id so
-     two different products sharing a title never merge; falls back to
-     the title only when an order has no product_id. Revenue is product
-     revenue (delivery excluded). */
+     Only orders that actually sold count — the same shared soldInRange
+     set (D12) as the KPIs, chart and CSV: every status except
+     cancelled / returned / refunded / failed_delivery /
+     return_requested. Keyed by product_id so two different products
+     sharing a title never merge; falls back to the title only when an
+     order has no product_id. Revenue is product revenue (delivery
+     excluded). */
   const bestSellers = useMemo(() => {
     const map = new Map<string, { key: string; title: string; img: string; qty: number; revenue: number }>();
-    for (const o of soldOrders) {
+    for (const o of soldInRange) {
       const key = o.product_id ? `id:${o.product_id}` : `title:${o.product_title}`;
       const cur = map.get(key) ?? {
         key,
@@ -249,7 +245,7 @@ export default function AnalyticsPage() {
       map.set(key, cur);
     }
     return [...map.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 10);
-  }, [soldOrders]);
+  }, [soldInRange]);
 
   /* ---------------- CSV download (per-day revenue report) ---------------- */
   const downloadCsv = () => {
@@ -283,7 +279,7 @@ export default function AnalyticsPage() {
   const chartCappedAt365 = range === "all" && oldestOrderAgeDays > 365;
 
   const hasOrders = d.realOrders.length > 0;
-  const hasRangeOrders = soldOrders.length > 0;
+  const hasRangeOrders = soldInRange.length > 0;
 
   return (
     <div className="space-y-4">
@@ -329,7 +325,7 @@ export default function AnalyticsPage() {
           iconColor="#F85606"
           label="Revenue"
           value={formatBdt(revenue)}
-          sub={`Product revenue — delivery charges excluded • ${rangeDef.label} • confirmed, shipped & delivered only (pending orders are not counted as sold)`}
+          sub={`Product revenue — delivery charges excluded • ${rangeDef.label} • orders that can still be delivered; cancelled / returned / refunded / failed-delivery / return-requested excluded`}
         />
         <StatCard
           icon={<ShoppingBag size={16} />}
@@ -337,7 +333,7 @@ export default function AnalyticsPage() {
           iconColor="#2563EB"
           label="Orders"
           value={orderCount}
-          sub={`${rangeDef.label} • confirmed, shipped & delivered orders only`}
+          sub={`${rangeDef.label} • orders that can still be delivered (any status except cancelled / returned / refunded / failed-delivery / return-requested)`}
         />
         <StatCard
           icon={<BarChart3 size={16} />}
@@ -478,7 +474,7 @@ export default function AnalyticsPage() {
             <EmptyState
               icon={<BarChart3 size={26} />}
               title="No sales to summarize"
-              body={`There are no confirmed, shipped or delivered orders in ${rangeDef.label.toLowerCase()}. The summary will fill in once orders come in.`}
+              body={`There are no orders that can still be delivered in ${rangeDef.label.toLowerCase()}. The summary will fill in once orders come in.`}
             />
           </div>
         ) : (
@@ -528,8 +524,7 @@ export default function AnalyticsPage() {
           <Package size={16} style={{ color: "#F85606" }} /> Best Sellers
         </h2>
         <p className="mt-0.5 text-[12px] text-gray-500">
-          Top 10 products by revenue — {rangeDef.label.toLowerCase()} • confirmed,
-          shipped &amp; delivered orders only (pending orders are not sold yet)
+          Top 10 products by revenue — {rangeDef.label.toLowerCase()} • orders that can still be delivered only
         </p>
         {bestSellers.length === 0 ? (
           <div className="mt-4">
@@ -662,9 +657,9 @@ export default function AnalyticsPage() {
 
       <p className="pb-2 text-center text-[11px] leading-relaxed text-gray-400">
         All figures are calculated from your real orders. Revenue is product
-        revenue — delivery charges excluded. Cancelled and returned orders
-        are excluded from revenue, orders and best sellers; pending orders
-        are not counted as sold.
+        revenue — delivery charges excluded. Cancelled, returned, refunded,
+        failed-delivery and return-requested orders are excluded from
+        revenue, orders and best sellers.
       </p>
     </div>
   );

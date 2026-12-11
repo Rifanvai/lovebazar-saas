@@ -10,11 +10,11 @@
  * This page edits ONLY the vendor-row identity fields (store_name,
  * phone, logo_url, store_slug, business_address, is_active), saved to
  * the vendors row directly. Design/appearance fields (slogan, about,
- * social URLs, banners) live in Store Customize only — this page never
- * writes theme_settings, so the two pages cannot fight over the same
- * fields. The preview below reads the SAVED design from Store
- * Customize (slogan, first banner) plus the contact details edited
- * here.
+ * social URLs, banners) are not editable on this page — this page never
+ * writes theme_settings. The preview below reads the SAVED design
+ * (slogan, first banner) from the saved theme_settings plus the contact
+ * details edited here. (The Store Customize editor was removed in M5;
+ * logo/banner are now edited in Store Design.)
  *
  * business_address lives in the vendors.business_address column
  * (migration 0007, already run). Older saves that stored the address
@@ -96,8 +96,8 @@ export default function MyStorePage() {
   const slugChanged = vendor ? slug.trim() !== vendor.store_slug : false;
   const isActive = vendor?.is_active !== false;
   const previewUrl = `${SITE_URL}/${slug.trim() || vendor?.store_slug || "your-store"}`;
-  /* Preview design comes from the SAVED Store Customize settings —
-   * this page no longer edits slogan / banners. */
+  /* Preview design comes from the SAVED theme settings (published
+   * design) — this page no longer edits slogan / banners. */
   const firstBanner = (settings.banners?.[0]?.image ?? "").trim();
   const savedSlogan = (settings.slogan ?? "").trim();
   const savedBannerHeadline = (settings.banners?.[0]?.headline ?? "").trim();
@@ -122,7 +122,7 @@ export default function MyStorePage() {
     return Object.keys(next).length === 0;
   }
 
-  /* Save (vendor row only — design fields live in Store Customize and
+  /* Save (vendor row only — design fields are not editable here and
    * are never written here): update the row, then refresh ONCE after
    * the save succeeds. On any failure the real error is shown and no
    * success message appears. */
@@ -481,12 +481,11 @@ export default function MyStorePage() {
           </Link>
           {/* M8: the link still opens while the store is unpublished,
             * but visitors see "Store not available" until it is
-            * published again (Store Customize → Overview → Store
-            * visibility). */}
+            * published again (Store Design → Store visibility). */}
           {!c.isPublished && (
             <p className="mt-2 text-center text-[12px] font-bold leading-relaxed text-amber-700">
               Your store is unpublished — visitors see “Store not available” until you publish it
-              again in Store Customize → Overview.
+              again in Store Design → Store visibility.
             </p>
           )}
           <button
