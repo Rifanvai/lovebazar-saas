@@ -617,13 +617,17 @@ export default function AccountPage() {
                   </>
                 )}
               </div>
-              <button
-                onClick={() => setTrackOpen(true)}
-                className="w-full rounded-full border py-3 text-[14px] font-bold"
-                style={{ color: ORANGE, borderColor: ORANGE }}
-              >
-                📦 Track My Order
-              </button>
+              {/* Track My Order is for customers only — sellers track
+                  nothing here; their orders live on the dashboard. */}
+              {userRole !== "seller" && (
+                <button
+                  onClick={() => setTrackOpen(true)}
+                  className="w-full rounded-full border py-3 text-[14px] font-bold"
+                  style={{ color: ORANGE, borderColor: ORANGE }}
+                >
+                  📦 Track My Order
+                </button>
+              )}
               <button
                 onClick={logout}
                 className="w-full rounded-full border border-red-200 bg-red-50 py-3 text-[14px] font-bold text-red-700"

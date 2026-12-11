@@ -22,13 +22,9 @@ import {
   CheckCircle2,
   Clock,
   Copy,
-  ExternalLink,
   Eye,
-  Globe,
   Lock,
   Package,
-  Plus,
-  QrCode,
   ShoppingCart,
   Store,
   TrendingDown,
@@ -40,9 +36,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { useDashboard } from "./_lib/data";
-import { StoreStatusPill, storeStatus } from "./layout";
 import {
-  BtnPrimary,
   Card,
   EmptyState,
   PageHeader,
@@ -301,9 +295,6 @@ export default function DashboardOverviewPage() {
   const vendor = d.vendor;
   const orders = d.realOrders;
   const storeUrl = d.storeUrl;
-  /* M1 (§04): monogram fallback for the Store Overview logo slot —
-     same first-2-letters treatment as the shell header. */
-  const monogram = vendor?.store_name?.slice(0, 2).toUpperCase() ?? "LB";
 
   /* Low / out of stock come from the provider (active products only):
      low = 1–LOW_STOCK_AT units, out = 0 units. They are counted
@@ -511,80 +502,7 @@ export default function DashboardOverviewPage() {
       <PageHeader
         title="Dashboard"
         subtitle="Overview of your store performance and business activities."
-        actions={
-          <Link href="/dashboard/products">
-            <BtnPrimary>
-              <Plus size={15} /> Add Product
-            </BtnPrimary>
-          </Link>
-        }
       />
-
-      {/* ===== Store Overview (M1 §04: the Share Your Store card,
-          upgraded IN PLACE — no second card) ===== */}
-      <Card className="p-4 sm:p-5">
-        <p className="flex items-center gap-1.5 text-[13px] font-extrabold text-gray-900">
-          <Store size={15} style={{ color: "#F85606" }} /> Store Overview
-        </p>
-        <div className="mt-3 flex items-center gap-3">
-          {vendor?.logo_url ? (
-            /* Real store logo from the vendor row — never a fake logo. */
-            /* eslint-disable-next-line @next/next/no-img-element */
-            <img
-              src={vendor.logo_url}
-              alt={`${vendor.store_name ?? "Store"} logo`}
-              className="h-11 w-11 shrink-0 rounded-xl border border-gray-200 object-cover"
-            />
-          ) : (
-            /* No logo uploaded — keep the existing monogram treatment. */
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F85606] text-[15px] font-extrabold text-white">
-              {monogram}
-            </span>
-          )}
-          <div className="min-w-0 flex-1">
-            <p className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold leading-tight text-gray-900">
-              <span className="truncate">{vendor?.store_name ?? "Your Store"}</span>
-              {/* ONE status definition, shared with the shell header
-                  (storeStatus in layout.tsx): Live / Unpublished /
-                  Paused from is_active + is_published. */}
-              <StoreStatusPill status={storeStatus(vendor?.is_active ?? true, d.customize.isPublished)} />
-            </p>
-            <p className="mt-0.5 truncate text-[12px] text-gray-500">{storeUrl}</p>
-          </div>
-        </div>
-        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
-          <div className="flex h-[42px] min-w-0 flex-1 items-center rounded-xl border border-gray-200 bg-gray-50 px-3">
-            <Globe size={14} className="mr-2 shrink-0 text-gray-400" />
-            <span className="truncate text-[13px] font-semibold text-gray-700">{storeUrl}</span>
-          </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <button
-              onClick={() => void d.handleCopy("store", storeUrl, "Store link copied!")}
-              className="flex h-[42px] items-center gap-1.5 rounded-xl bg-[#F85606] px-3.5 text-[12px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
-            >
-              {d.copiedKey === "store" ? <Check size={14} /> : <Copy size={14} />}
-              {d.copiedKey === "store" ? "Copied!" : "Copy Store Link"}
-            </button>
-            <button
-              onClick={() => d.setQrOpen(true)}
-              className="flex h-[42px] items-center gap-1.5 rounded-xl border border-gray-300 px-3.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-50 active:scale-[0.98]"
-            >
-              <QrCode size={15} /> QR Code
-            </button>
-            <a
-              href={storeUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex h-[42px] items-center gap-1.5 rounded-xl border border-gray-300 px-3.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-50 active:scale-[0.98]"
-            >
-              <ExternalLink size={15} /> Visit Store
-            </a>
-          </div>
-        </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-gray-500">
-          Share this link on Facebook & TikTok — customers order directly from your mini-store. Print the QR code on your packaging and shop banner.
-        </p>
-      </Card>
 
       {/* ===== Smart To-Dos ===== */}
       {todoCount > 0 ? (

@@ -30,11 +30,16 @@ import Link from "next/link";
 import {
   AlertTriangle,
   BadgeCheck,
+  Check,
+  Copy,
   ExternalLink,
+  Globe,
   Link2,
   MapPin,
   Phone,
+  QrCode,
   Save,
+  Share2,
   Store,
 } from "lucide-react";
 import { getDashboardSupabase, useDashboard } from "../_lib/data";
@@ -344,6 +349,42 @@ export default function MyStorePage() {
                 <span className="font-bold text-gray-500">bismillah-mart</span>.
               </p>
             </div>
+          </Card>
+
+          {/* Share Your Store — moved here from the dashboard overview
+              (2026-12-11, per Md: link + QR must not stay on the
+              dashboard). Uses the SAVED store URL (d.storeUrl) so the
+              copied link and the QR code always point at the same live
+              store, even while the slug above is being edited. */}
+          <Card className="p-4 sm:p-5">
+            <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
+              <Share2 size={17} className="text-[#F85606]" /> Share Your Store
+            </p>
+            <div className="mt-3 flex h-[42px] items-center rounded-xl border border-gray-200 bg-gray-50 px-3">
+              <Globe size={14} className="mr-2 shrink-0 text-gray-400" />
+              <span className="truncate text-[13px] font-semibold text-gray-700">{d.storeUrl}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => void d.handleCopy("share-store", d.storeUrl, "Store link copied!")}
+                className="flex h-[42px] items-center gap-1.5 rounded-xl bg-[#F85606] px-3.5 text-[12px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+              >
+                {d.copiedKey === "share-store" ? <Check size={14} /> : <Copy size={14} />}
+                {d.copiedKey === "share-store" ? "Copied!" : "Copy Store Link"}
+              </button>
+              <button
+                type="button"
+                onClick={() => d.setQrOpen(true)}
+                className="flex h-[42px] items-center gap-1.5 rounded-xl border border-gray-300 px-3.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-50 active:scale-[0.98]"
+              >
+                <QrCode size={15} /> QR Code
+              </button>
+            </div>
+            <p className="mt-2 text-[11px] leading-relaxed text-gray-500">
+              Share this link on Facebook &amp; TikTok — customers order directly from your
+              mini-store. Print the QR code on your packaging and shop banner.
+            </p>
           </Card>
 
           {/* Store status — Active / Paused */}
