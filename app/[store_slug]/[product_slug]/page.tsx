@@ -94,6 +94,21 @@ function getSupabase() {
   return cachedClient;
 }
 
+/* Md's loading fix (2026-12-12): last-viewed product cache.
+ * Repeat / back navigation to a product already seen this session
+ * paints instantly from here while fresh data revalidates in the
+ * background (price/stock are still server-checked at order time).
+ * Keyed by "<store_slug>/<product_slug>". */
+type ProductPageCacheEntry = {
+  vendor: Vendor;
+  product: Product;
+  lp: LpPage | null;
+  categoryName: string | null;
+  subcategoryName: string | null;
+  relatedProducts: Product[];
+};
+const productPageCache = new Map<string, ProductPageCacheEntry>();
+
 /* ------------------------------------------------------------------ */
 /* Types (mirror the Part 1 schema)                                    */
 /* ------------------------------------------------------------------ */
@@ -714,7 +729,18 @@ export default function ProductLandingPage() {
 
   const touchStartX = useRef<number | null>(null);
 
-  /* ---- Load vendor + product ---- */
+  /* ---- Load vendor + product ----
+   * Md's loading fix (2026-12-12): this used to run up to EIGHT
+   * Supabase queries strictly one after another (vendor, product,
+   * landing page, category, parent category, category list,
+   * related, 0023 extra) and only then cleared the full-screen
+   * "Loading product..." spinner. Now: vendor -> product (the only
+   * true dependency chain), then ONE parallel batch (landing page,
+   * category row, category list, 0023 extra fields), then the page
+   * paints; the parent-category name and related products stream
+   * in right after. A module cache (productPageCache) makes repeat
+   * / back navigation paint instantly while fresh data revalidates
+   * in the background. Data, sections and checkout are unchanged. */
   useEffect(() => {
     // A different product must not inherit the previous one's variant,
     // category or landing page.
@@ -725,10 +751,43 @@ export default function ProductLandingPage() {
     setRelatedProducts([]);
     setWishlisted(false);
     setSoldCount(0);
+    setLoadError("");
     if (!storeSlug || !productSlug) {
       setLoadError("Invalid store or product link.");
       setLoading(false);
       return;
+    }
+    const cacheKey = `${storeSlug}/${productSlug}`;
+    const cached = productPageCache.get(cacheKey);
+    // Real variants only: auto-select the FIRST in-stock combination
+    // (all axes) so the variant is recorded with the order. A single
+    // { options: { Size: "Standard", Color: "Black" } } combo means
+    // the vendor entered no variants — no picker, no selection.
+    const autoSelectVariant = (prod: Product) => {
+      const vs = (prod.variants ?? [])
+        .map((v) => normalizeVariantCombo(v))
+        .filter(
+          (v): v is VariantCombo =>
+            v !== null && Object.keys(v.options).length > 0
+        );
+      if (checkRealVariants(vs)) {
+        const firstInStock = vs.find((v) => v.stock > 0);
+        if (firstInStock) setSelection({ ...firstInStock.options });
+      }
+    };
+    if (cached) {
+      // Instant paint from the last view; fresh data revalidates
+      // below and updates the page in place.
+      setVendor(cached.vendor);
+      setProduct(cached.product);
+      setLp(cached.lp);
+      setCategoryName(cached.categoryName);
+      setSubcategoryName(cached.subcategoryName);
+      setRelatedProducts(cached.relatedProducts);
+      autoSelectVariant(cached.product);
+      setLoading(false);
+    } else {
+      setLoading(true);
     }
     let cancelled = false;
     (async () => {
@@ -749,7 +808,7 @@ export default function ProductLandingPage() {
           .eq("is_published", true)
           .single();
         if (vErr || !v) {
-          if (!cancelled) {
+          if (!cancelled && !cached) {
             setLoadError("Store not available.");
             setLoading(false);
           }
@@ -764,192 +823,193 @@ export default function ProductLandingPage() {
           .eq("is_active", true)
           .single();
         if (pErr || !p) {
-          if (!cancelled) {
+          if (!cancelled && !cached) {
             setLoadError("Product not found.");
             setLoading(false);
           }
           return;
         }
-        /* ---- Published landing page (Module 6) ---- */
-        /* After the product loads successfully: fetch its published
-         * primary landing-page row, then related products for the
-         * landing page. ANY failure here (table missing because
-         * migration 0013 has not run yet, RLS, network) means "no
-         * landing page" — the page renders exactly as today, never
-         * an error, never a crash. */
-        /* M8 (§5L): related products are fetched below (after the
-         * category is resolved) for BOTH modes — the old LP-only
-         * fetch is gone: the non-LP page had no related section at
-         * all, and the LP fetch ignored category entirely. */
-        let lpRow: LpPage | null = null;
-        let relatedRows: Product[] = [];
-        try {
-          const { data: lpData, error: lpErr } = await sb
-            .from("product_landing_pages")
-            .select("*")
-            .eq("product_id", (p as Product).id)
-            .eq("status", "published")
-            .eq("is_primary", true)
-            .maybeSingle();
-          if (!lpErr && lpData) lpRow = lpData as LpPage;
-        } catch {
-          /* No landing page — render as today. */
-        }
-        /* ---- M7 (§5B): category / subcategory names ----
-         * The stored category_id may be a CHILD categories row (M2
-         * contract): fetch it (vendor-scoped, anon-readable since
-         * migration 0007) and, when it has a parent_id, fetch the
-         * parent too — parent name = Category, child name =
-         * Subcategory; no parent = the row itself is the Category.
-         * Best-effort: any failure leaves both names null and the
-         * overview simply shows no category — never blocks the page. */
-        let catName: string | null = null;
+        const productRow = p as Product;
+        const catId = productRow.category_id;
+        type CategoryRow = {
+          id: string;
+          name: string;
+          parent_id: string | null;
+        };
+        /* ---- Parallel batch: everything that only needs the
+         * product/vendor ids. Each query keeps its old best-effort
+         * semantics — any failure means "absent", never an error
+         * page. (Landing page: Module 6 published primary row.
+         * Category row + list: M7/M8 names + related family.
+         * 0023 extra: separate select so the main product query
+         * keeps working pre-0023.) ---- */
+        const [lpRow, catRow, catList, extraFields] = await Promise.all([
+          (async (): Promise<LpPage | null> => {
+            try {
+              const { data: lpData, error: lpErr } = await sb
+                .from("product_landing_pages")
+                .select("*")
+                .eq("product_id", productRow.id)
+                .eq("status", "published")
+                .eq("is_primary", true)
+                .maybeSingle();
+              if (!lpErr && lpData) return lpData as LpPage;
+            } catch {
+              /* No landing page — render as today. */
+            }
+            return null;
+          })(),
+          (async (): Promise<CategoryRow | null> => {
+            if (!catId) return null;
+            try {
+              const { data: catData } = await sb
+                .from("categories")
+                .select("id, name, parent_id")
+                .eq("vendor_id", vendorRow.id)
+                .eq("id", catId)
+                .maybeSingle();
+              return (catData as CategoryRow | null) ?? null;
+            } catch {
+              return null;
+            }
+          })(),
+          (async (): Promise<CategoryRow[]> => {
+            if (!catId) return [];
+            try {
+              const { data } = await sb
+                .from("categories")
+                .select("id, parent_id")
+                .eq("vendor_id", vendorRow.id);
+              return (data ?? []) as CategoryRow[];
+            } catch {
+              return [];
+            }
+          })(),
+          (async (): Promise<Partial<Product>> => {
+            try {
+              const { data: extraRow, error: extraErr } = await sb
+                .from("products")
+                .select(PRODUCT_0023_COLUMNS)
+                .eq("id", productRow.id)
+                .single();
+              if (!extraErr && extraRow)
+                return extraRow as Partial<Product>;
+            } catch {
+              /* 0023 not run yet — new fields stay empty. */
+            }
+            return {};
+          })(),
+        ]);
+        const fullProduct: Product = { ...productRow, ...extraFields };
+        const catParentId = catRow?.parent_id ?? null;
+        // Category names: no parent = the row itself is the
+        // Category (known now); with a parent, names resolve in
+        // the background batch below (parent = Category, child =
+        // Subcategory) and stream in — never blocks the page.
+        let catName: string | null =
+          catRow && !catRow.parent_id ? catRow.name : null;
         let subName: string | null = null;
-        /* M8 (§5L): the parent id of a CHILD category row — the
-         * related-products family below relates by the parent too. */
-        let catParentId: string | null = null;
-        const catId = (p as Product).category_id;
-        if (catId) {
-          try {
-            /* The page's anon client is untyped (bare createClient
-               resolves to a `never` schema), so the rows are cast —
-               the columns are enforced by migration 0007 / 0023. */
-            type CategoryRow = {
-              id: string;
-              name: string;
-              parent_id: string | null;
-            };
-            const { data: catData } = await sb
-              .from("categories")
-              .select("id, name, parent_id")
-              .eq("vendor_id", vendorRow.id)
-              .eq("id", catId)
-              .maybeSingle();
-            const catRow = catData as CategoryRow | null;
-            if (catRow) {
-              if (catRow.parent_id) {
-                catParentId = catRow.parent_id;
-                const { data: parentData } = await sb
-                  .from("categories")
-                  .select("id, name")
-                  .eq("vendor_id", vendorRow.id)
-                  .eq("id", catRow.parent_id)
-                  .maybeSingle();
-                const parentRow = parentData as CategoryRow | null;
-                if (parentRow) {
-                  catName = parentRow.name;
-                  subName = catRow.name;
-                } else {
-                  catName = catRow.name;
-                }
-              } else {
-                catName = catRow.name;
-              }
-            }
-          } catch {
-            /* Category unreadable — the overview shows none. */
-          }
-        }
-        /* ---- M8 (§5L): related products — same store, same
-         * category family, real published products only. A product
-         * whose category_id is a CHILD row relates by its parent
-         * category too (siblings), and a parent-category product
-         * relates by its children. When the product has no category
-         * — or the family yields nothing — the fallback is the
-         * store's newest products (the previous LP-only behaviour),
-         * so the LP related section never goes empty for a reason
-         * the seller cannot see. Unpublished products never appear
-         * (is_active = true). Any failure leaves the list empty and
-         * the page renders without it. */
-        try {
-          const family = new Set<string>();
-          if (catId) {
-            family.add(catId);
-            if (catParentId) family.add(catParentId);
-            type FamilyRow = { id: string; parent_id: string | null };
-            const { data: catList } = await sb
-              .from("categories")
-              .select("id, parent_id")
-              .eq("vendor_id", vendorRow.id);
-            const rows = (catList ?? []) as FamilyRow[];
-            for (const r of rows) {
-              if (r.parent_id === catId) family.add(r.id);
-              if (catParentId && r.parent_id === catParentId)
-                family.add(r.id);
-            }
-          }
-          if (family.size > 0) {
-            const { data: famData, error: famErr } = await sb
-              .from("products")
-              .select(PRODUCT_COLUMNS)
-              .eq("vendor_id", vendorRow.id)
-              .eq("is_active", true)
-              .neq("id", (p as Product).id)
-              .in("category_id", [...family])
-              .order("created_at", { ascending: false })
-              .limit(8);
-            if (!famErr && famData) relatedRows = famData as Product[];
-          }
-          if (relatedRows.length === 0) {
-            const { data: relData, error: relErr } = await sb
-              .from("products")
-              .select(PRODUCT_COLUMNS)
-              .eq("vendor_id", vendorRow.id)
-              .eq("is_active", true)
-              .neq("id", (p as Product).id)
-              .order("created_at", { ascending: false })
-              .limit(8);
-            if (!relErr && relData) relatedRows = relData as Product[];
-          }
-        } catch {
-          /* Related products are optional — the page renders
-           * without them. */
-        }
-        /* ---- M7: new 0023 columns, best-effort ----
-         * Separate query on purpose (see PRODUCT_0023_COLUMNS): the
-         * main product select above must keep working when 0023 has
-         * not run yet. Pre-0023 this query errors and the new fields
-         * simply stay empty. */
-        let extraFields: Partial<Product> = {};
-        try {
-          const { data: extraRow, error: extraErr } = await sb
-            .from("products")
-            .select(PRODUCT_0023_COLUMNS)
-            .eq("id", (p as Product).id)
-            .single();
-          if (!extraErr && extraRow) {
-            extraFields = extraRow as Partial<Product>;
-          }
-        } catch {
-          /* 0023 not run yet — new fields stay empty. */
-        }
+        /* ---- First paint: core product data is here. ---- */
+        productPageCache.set(cacheKey, {
+          vendor: vendorRow,
+          product: fullProduct,
+          lp: lpRow,
+          categoryName: catName,
+          subcategoryName: subName,
+          relatedProducts: cached?.relatedProducts ?? [],
+        });
         if (!cancelled) {
           setVendor(vendorRow);
-          setProduct({ ...(p as Product), ...extraFields });
+          setProduct(fullProduct);
+          setLp(lpRow);
           setCategoryName(catName);
           setSubcategoryName(subName);
-          setLp(lpRow);
-          setRelatedProducts(relatedRows);
-          // Real variants only: auto-select the FIRST in-stock
-          // combination (all axes) so the variant is recorded with
-          // the order. A single { options: { Size: "Standard",
-          // Color: "Black" } } combo means the vendor entered no
-          // variants — no picker, no selection. (M7 §5D: generalised
-          // from the old Size/Color-only auto-select.)
-          const vs = ((p as Product).variants ?? [])
-            .map((v) => normalizeVariantCombo(v))
-            .filter(
-              (v): v is VariantCombo =>
-                v !== null && Object.keys(v.options).length > 0
-            );
-          if (checkRealVariants(vs)) {
-            const firstInStock = vs.find((v) => v.stock > 0);
-            if (firstInStock) setSelection({ ...firstInStock.options });
-          }
+          if (!cached) autoSelectVariant(productRow);
           setLoading(false);
         }
-      } catch {
+        /* ---- Background batch: parent-category name + related
+         * products (M8 §5L: same store, same category family,
+         * real published products only; fallback = store's newest
+         * so the related section never goes empty for a reason the
+         * seller cannot see). Streams in after first paint. ---- */
+        const family = new Set<string>();
+        if (catId) {
+          family.add(catId);
+          if (catParentId) family.add(catParentId);
+          for (const r of catList) {
+            if (r.parent_id === catId) family.add(r.id);
+            if (catParentId && r.parent_id === catParentId)
+              family.add(r.id);
+          }
+        }
+        const [parentRow, relatedRows] = await Promise.all([
+          (async (): Promise<CategoryRow | null> => {
+            if (!catRow?.parent_id) return null;
+            try {
+              const { data: parentData } = await sb
+                .from("categories")
+                .select("id, name")
+                .eq("vendor_id", vendorRow.id)
+                .eq("id", catRow.parent_id)
+                .maybeSingle();
+              return (parentData as CategoryRow | null) ?? null;
+            } catch {
+              return null;
+            }
+          })(),
+          (async (): Promise<Product[]> => {
+            try {
+              if (family.size > 0) {
+                const { data: famData, error: famErr } = await sb
+                  .from("products")
+                  .select(PRODUCT_COLUMNS)
+                  .eq("vendor_id", vendorRow.id)
+                  .eq("is_active", true)
+                  .neq("id", productRow.id)
+                  .in("category_id", [...family])
+                  .order("created_at", { ascending: false })
+                  .limit(8);
+                if (!famErr && famData && famData.length > 0)
+                  return famData as Product[];
+              }
+              const { data: relData, error: relErr } = await sb
+                .from("products")
+                .select(PRODUCT_COLUMNS)
+                .eq("vendor_id", vendorRow.id)
+                .eq("is_active", true)
+                .neq("id", productRow.id)
+                .order("created_at", { ascending: false })
+                .limit(8);
+              if (!relErr && relData) return relData as Product[];
+            } catch {
+              /* Related products are optional. */
+            }
+            return [];
+          })(),
+        ]);
+        if (catRow?.parent_id) {
+          if (parentRow) {
+            catName = parentRow.name;
+            subName = catRow.name;
+          } else {
+            catName = catRow.name;
+          }
+        }
+        productPageCache.set(cacheKey, {
+          vendor: vendorRow,
+          product: fullProduct,
+          lp: lpRow,
+          categoryName: catName,
+          subcategoryName: subName,
+          relatedProducts: relatedRows,
+        });
         if (!cancelled) {
+          setCategoryName(catName);
+          setSubcategoryName(subName);
+          setRelatedProducts(relatedRows);
+        }
+      } catch {
+        if (!cancelled && !cached) {
           setLoadError("Could not load this page. Please try again.");
           setLoading(false);
         }

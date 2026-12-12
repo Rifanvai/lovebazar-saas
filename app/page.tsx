@@ -67,7 +67,56 @@ export default function DarazCloneHomepage() {
   const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState("");
   const [collected, setCollected] = useState(false);
-  const [loginBar, setLoginBar] = useState(true);
+  /* Floating login bar: guests only. Md's fix (2026-12-12): the bar
+   * kept appearing even after login because it never checked the
+   * auth session, and dismissal was not remembered. It now starts
+   * hidden, shows only when there is NO Supabase session and the
+   * guest has not dismissed it before (localStorage), and hides
+   * immediately on sign-in via onAuthStateChange. */
+  const [loginBar, setLoginBar] = useState(false);
+  useEffect(() => {
+    let dismissed = false;
+    try {
+      dismissed =
+        window.localStorage.getItem("lb_login_bar_dismissed") === "1";
+    } catch {
+      /* storage unavailable — treat as not dismissed */
+    }
+    if (dismissed) return;
+    let sb: ReturnType<typeof createBrowserClient>;
+    try {
+      sb = createBrowserClient();
+    } catch {
+      setLoginBar(true);
+      return;
+    }
+    let cancelled = false;
+    sb.auth
+      .getSession()
+      .then(({ data }) => {
+        if (!cancelled) setLoginBar(!data.session);
+      })
+      .catch(() => {
+        if (!cancelled) setLoginBar(true);
+      });
+    const {
+      data: { subscription },
+    } = sb.auth.onAuthStateChange((_event, session) => {
+      if (!cancelled) setLoginBar(!session);
+    });
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
+  const dismissLoginBar = () => {
+    setLoginBar(false);
+    try {
+      window.localStorage.setItem("lb_login_bar_dismissed", "1");
+    } catch {
+      /* storage unavailable — dismissal lasts this visit only */
+    }
+  };
   const [countdown, setCountdown] = useState(15 * 3600 + 21 * 60 + 43);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatMessages, setChatMessages] = useState<{ from: "me" | "support"; text: string }[]>([
@@ -667,7 +716,7 @@ export default function DarazCloneHomepage() {
               >
                 LOG IN NOW
               </a>
-              <button onClick={() => setLoginBar(false)} className="px-1 text-[16px] leading-none text-white" aria-label="Dismiss">
+              <button onClick={dismissLoginBar} className="px-1 text-[16px] leading-none text-white" aria-label="Dismiss">
                 ×
               </button>
             </span>
