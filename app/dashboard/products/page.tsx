@@ -10,8 +10,8 @@
  * import/export.
  *
  * M2 (Product System): the Add/Edit form is the new 6-section form —
- * (1) Basic Information, (2) Images & Video, (3) Pricing & Inventory,
- * (4) Variants & Specifications, (5) Delivery & Policies, (6) SEO
+ * (1) Product Information, (2) Images & Video, (3) Pricing & Stock,
+ * (4) Variants & Specifications, (5) Delivery Charge, (6) SEO
  * Settings. Sections 1–2 are fully rebuilt (prompt §3A/§3B); section 4
  * is fully rebuilt in M5 (variant axes + combos on lib/variants.ts,
  * prompt §3E/§3F); section 5 is fully rebuilt in M6 (delivery details,
@@ -50,7 +50,7 @@ import {
   ArrowUp,
   Check,
   CheckCircle2,
-  ChevronDown,
+  ArrowLeft,
   Copy,
   Download,
   Edit,
@@ -116,7 +116,7 @@ type VariantAxis = { name: string; values: string[] };
 
 /** Preset option axes (prompt §3E). "Other" is the custom-axis
  * input below the presets — the seller types the axis name. */
-const PRESET_VARIANT_AXES = ["Size", "Color", "Material", "Model", "Package"];
+const PRESET_VARIANT_AXES = ["Color", "Size", "Package", "Model", "Material"];
 
 /** M5 (§3E): axis names are case-normalized — first letter capital,
  * rest as typed ("storage" → "Storage"). */
@@ -160,13 +160,13 @@ type FormState = {
   title: string;
   slug: string;
   /** M6 (Product System §3I): SEO fields. The slug input moved here
-   * from Basic Information in M6; seo_title is capped at 70 chars,
+   * from Product Information in M6; seo_title is capped at 70 chars,
    * meta_description at 160, seo_keywords at 500. */
   seoTitle: string;
   metaDescription: string;
   seoKeywords: string;
   /** Optional seller stock-keeping code (migration 0010). M2 moves it
-   * into Pricing & Inventory (§3D) — it lives there from M2. */
+   * into Pricing & Stock (§3D) — it lives there from M2. */
   sku: string;
   categoryId: string;
   /** Subcategory: the id of a CHILD category of categoryId (migration
@@ -214,7 +214,7 @@ type FormState = {
    * Saved as weight_kg / package_*_cm / processing_time /
    * delivery_info / return_policy / return_period / refund_policy /
    * replacement_policy / warranty_duration / warranty_details
-   * (migration 0023). No shipping class exists on the platform. */
+   * (migration 0023). */
   weightKg: string;
   packageLengthCm: string;
   packageWidthCm: string;
@@ -565,14 +565,10 @@ function friendlySaveError(error?: string): string {
 }
 
 /* ------------------------------------------------------------------ */
-/* Add Product accordion                                               */
-/*                                                                     */
-/* The form opens with ONLY Basic Information expanded; every section  */
-/* below it starts collapsed and shows a one-line summary of what is   */
-/* inside. Tapping a header opens/closes that section. Collapsing      */
-/* never removes anything — every field stays in the form and the      */
-/* save validates ALL sections, including collapsed ones.              */
-/*                                                                     */
+/* Add Product premium open-card form                                  */
+/* Every section is visible as a white card on a light-grey page, in   */
+/* the owner-approved demo order. The save validates ALL sections.     */
+/* ------------------------------------------------------------------ */
 /* M2 (Product System §4): the new 6-section structure. Section 3
  * still renders the OLD pricing UI under the new heading (M4 replaces
  * it); section 4 was rebuilt in M5 (variant axes + combos, prompt
@@ -580,14 +576,14 @@ function friendlySaveError(error?: string): string {
  * prompt §3G/§3H; SEO + publishing, prompt §3I/§3J).
  * ------------------------------------------------------------------ */
 
-type FormSectionId = "basic" | "media" | "pricing" | "variants" | "delivery" | "seo" | "landing";
+type FormSectionId = "basic" | "media" | "pricing" | "variants" | "details" | "delivery" | "seo" | "landing";
 
 /** Which section holds the first failing field, so a save error can
  * auto-open that section instead of failing silently inside a
  * collapsed one. Mirrors validateProductInput's checks. */
 function firstErrorSection(input: ProductFormInput): FormSectionId | null {
   if (!input.title.trim()) return "basic";
-  /* M6 (§3I): the slug input moved from Basic Information to SEO
+  /* M6 (§3I): the slug input moved from Product Information to SEO
    * Settings, so a bad slug opens that section now. */
   if (!input.slug || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug)) return "seo";
   if (!input.description.trim()) return "basic";
@@ -626,7 +622,7 @@ function firstErrorSection(input: ProductFormInput): FormSectionId | null {
   if (input.video_url !== null && input.video_url.trim() !== "" && !/^https?:\/\//i.test(input.video_url.trim()))
     return "media";
   /* M6 (§3G/§3H): a bad weight / dimension or an over-long policy /
-   * warranty text belongs to Delivery & Policies. */
+   * warranty text belongs to Delivery Charge. */
   if (
     [input.weight_kg, input.package_length_cm, input.package_width_cm, input.package_height_cm].some(
       (v) => v !== null && v !== undefined && (!Number.isFinite(v) || v < 0)
@@ -641,11 +637,15 @@ function firstErrorSection(input: ProductFormInput): FormSectionId | null {
       input.return_period,
       input.refund_policy,
       input.replacement_policy,
-      input.warranty_duration,
-      input.warranty_details,
     ].some((v) => v !== undefined && v.length > 500)
   )
     return "delivery";
+  if (
+    [input.warranty_duration, input.warranty_details].some(
+      (v) => v !== undefined && v.length > 500
+    )
+  )
+    return "details";
   /* M6 (§3I): an over-long SEO field belongs to SEO Settings. */
   if (
     (input.seo_title !== undefined && input.seo_title.length > 70) ||
@@ -666,69 +666,40 @@ function isVideoFileUrl(value: string): boolean {
  * (presentation upgrade 2026-12-12): larger tap targets and text
  * than the dashboard-wide inputCls, clear focus ring. */
 const proInput =
-  "h-12 w-full rounded-xl border border-gray-300 bg-white px-3.5 text-[14px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+  "h-12 w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 text-[14px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
 const proTextarea =
-  "w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+  "w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
 
 function FormSection({
-  step,
+  id,
   title,
   subtitle,
   optional,
-  summary,
-  open,
-  onToggle,
   children,
 }: {
-  step: number;
+  id: FormSectionId;
   title: string;
   subtitle: string;
   optional?: boolean;
-  summary: string;
-  open: boolean;
-  onToggle: () => void;
   children: ReactNode;
 }) {
   return (
     <section
-      className={cn(
-        "overflow-hidden rounded-2xl border bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)] transition-colors",
-        open ? "border-[#F85606]/40" : "border-gray-200"
-      )}
+      id={`product-form-${id}`}
+      className="scroll-mt-4 rounded-[18px] border border-gray-200 bg-white p-4 shadow-[0_2px_10px_rgba(16,24,40,0.06)] sm:p-5"
     >
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={open}
-        className="flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-orange-50/40"
-      >
-        <span
-          className={cn(
-            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold",
-            open ? "bg-[#F85606] text-white" : "bg-orange-50 text-[#F85606]"
+      <div className="mb-4">
+        <h3 className="flex flex-wrap items-center gap-2 text-[19px] font-extrabold tracking-tight text-gray-900">
+          {title}
+          {optional && (
+            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500">
+              Optional
+            </span>
           )}
-        >
-          {step}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold tracking-tight text-gray-900">
-            {title}
-            {optional && (
-              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500">
-                Optional
-              </span>
-            )}
-          </span>
-          <span className="mt-0.5 block truncate text-[12px] text-gray-500">
-            {!open && summary ? summary : subtitle}
-          </span>
-        </span>
-        <ChevronDown
-          size={20}
-          className={cn("shrink-0 text-gray-400 transition-transform", open && "rotate-180")}
-        />
-      </button>
-      {open && <div className="border-t border-gray-100 px-4 py-4">{children}</div>}
+        </h3>
+        <p className="mt-0.5 text-[13px] leading-relaxed text-gray-500">{subtitle}</p>
+      </div>
+      {children}
     </section>
   );
 }
@@ -756,7 +727,7 @@ function ChipInput({
     if (fresh.length > 0) onChange([...values, ...fresh]);
   };
   return (
-    <div className="flex min-h-[48px] flex-wrap items-center gap-1.5 rounded-xl border border-gray-300 bg-white px-2.5 py-2 transition focus-within:border-[#F85606] focus-within:ring-4 focus-within:ring-[#F85606]/10">
+    <div className="flex min-h-[48px] flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-2 transition focus-within:border-[#F85606] focus-within:ring-4 focus-within:ring-[#F85606]/10">
       {values.map((v) => (
         <span
           key={v}
@@ -862,21 +833,15 @@ export default function ProductsPage() {
    * typed (e.g. "Storage"). ---- */
   const [newAxisName, setNewAxisName] = useState("");
 
-  /* ---- Add Product accordion: only Basic Information starts open;
-   * every section below it starts collapsed. Collapsing never removes
-   * a field — the save still validates all sections. ---- */
-  const [openSections, setOpenSections] = useState<Set<FormSectionId>>(new Set(["basic"]));
-  const toggleSection = (id: FormSectionId) =>
-    setOpenSections((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  const openSection = (id: FormSectionId) =>
-    setOpenSections((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
-  const resetSections = () => setOpenSections(new Set(["basic"]));
-
+  /* Premium open-card form: every section is visible. A save error
+   * scrolls to the section containing the first problem. */
+  const saveAsRef = useRef<boolean | null>(null);
+  const openSection = (id: FormSectionId) => {
+    document
+      .getElementById(`product-form-${id}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const resetSections = () => {};
   const [csvOpen, setCsvOpen] = useState(false);
   const [csvMsg, setCsvMsg] = useState<string | null>(null);
   const [csvMsgWarn, setCsvMsgWarn] = useState(false);
@@ -896,11 +861,8 @@ export default function ProductsPage() {
    * product, so this is false until the seller defines an axis. */
   const hasVariants = hasRealVariants(form.variants);
 
-  /* ---- Collapsed-section summaries (one line each) --------------- */
+  /* ---- Form helpers ---------------------------------------------- */
   const filledImages = form.images.filter((s) => s.trim() !== "");
-  const filledSpecs = form.specifications.filter(
-    (s) => s.key.trim() !== "" || s.value.trim() !== ""
-  );
   /* M2 (§3A): only TOP-level categories (parent_id null) are offered
    * as the Category; children of the chosen one are the Subcategory
    * options. Until migration 0023 runs every category is top-level. */
@@ -912,15 +874,6 @@ export default function ProductsPage() {
     () => (form.categoryId ? d.categories.filter((c) => c.parent_id === form.categoryId) : []),
     [d.categories, form.categoryId]
   );
-  const basicSummary = [
-    form.title.trim() || null,
-    form.brand.trim() || null,
-    form.categoryId
-      ? (d.categories.find((c) => c.id === form.categoryId)?.name ?? null)
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   /* M4 (Product System §3C): the discount is COMPUTED from
    * regular/sale, never stored. discountPct is the whole-number %
    * off, or null when there is no real sale; saleTooHigh is the live
@@ -943,53 +896,8 @@ export default function ProductsPage() {
       o >= r
     );
   }, [form.regular, form.offer]);
-  const pricingSummary = [
-    form.regular.trim() !== "" ? `Regular ৳${form.regular.trim()}` : null,
-    form.offer.trim() !== ""
-      ? `Sale ৳${form.offer.trim()}${discountPct !== null ? ` (−${discountPct}%)` : ""}`
-      : null,
-    form.buying.trim() !== "" ? "Buying cost set" : null,
-    hasVariants
-      ? `Stock ${variantTotal}`
-      : form.stock.trim() !== ""
-        ? `Stock ${form.stock.trim()}`
-        : null,
-    form.lowStockThreshold.trim() !== ""
-      ? `Low alert at ${form.lowStockThreshold.trim()}`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const mediaSummary = [
-    filledImages.length > 0 ? `${filledImages.length} photo${filledImages.length === 1 ? "" : "s"}` : null,
-    form.video.trim() !== "" ? "Video added" : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const specsSummary =
-    filledSpecs.length > 0
-      ? `${filledSpecs[0].key.trim() || "Spec"}: ${filledSpecs[0].value.trim()}${
-          filledSpecs.length > 1 ? ` +${filledSpecs.length - 1} more` : ""
-        }`
-      : "No specifications yet";
-  const deliverySummary = [
-    form.delIn.trim() !== "" ? `Inside ৳${form.delIn.trim()}` : null,
-    form.delOut.trim() !== "" ? `Outside ৳${form.delOut.trim()}` : null,
-    form.freeAbove.trim() !== "" ? `Free above ৳${form.freeAbove.trim()}` : null,
-    form.weightKg.trim() !== "" ? `Weight ${form.weightKg.trim()} kg` : null,
-    form.processingTime.trim() || null,
-    form.returnPeriod.trim() !== "" ? `Returns: ${form.returnPeriod.trim()}` : null,
-    form.warranty.trim() !== "" ? `Warranty: ${form.warranty.trim()}` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
   /* M5 (§3E): "2 options · 6 variants · Total stock 24", or "No
    * variants" when the seller defined no axes. */
-  const variantsSummary = hasVariants
-    ? `${form.variantAxes.length} option${form.variantAxes.length === 1 ? "" : "s"} · ${form.variants.length} variant${form.variants.length === 1 ? "" : "s"} · Total stock ${variantTotal}`
-    : "No variants";
-  const variantsSpecsSummary = `${variantsSummary} · ${specsSummary}`;
-  const seoSummary = form.slug ? `${d.storeUrl}/${form.slug}` : "Product link";
   /* ---- Landing Page Settings (Module 4) -------------------------- */
   /** The product being edited already has a primary landing page —
    * in that case the section shows its status card instead of the
@@ -1013,15 +921,6 @@ export default function ProductsPage() {
       d.landingPages.pages.find((lp) => lp.product_id === product.id && lp.is_primary) ?? null
     );
   }, [savedLp, d.products, d.landingPages.pages]);
-  const landingSummary = editingPrimaryLp
-    ? `Landing page: ${getLpTemplate(editingPrimaryLp.template).name} · ${
-        editingPrimaryLp.status === "published" ? "Published" : "Draft"
-      }`
-    : form.landingPage.enabled
-      ? `Landing page: ${getLpTemplate(form.landingPage.template).name} · ${
-          form.landingPage.publishAfterCreate ? "Publish after creation" : "Save as draft"
-        }`
-      : "No landing page yet";
   /* M6 (§3J): the Preview button opens the product's SAVED public
    * URL — the slug as stored, not the edited slug (an unsaved slug
    * change has no page yet). A new unsaved product has no preview
@@ -1318,7 +1217,7 @@ export default function ProductsPage() {
       title: form.title.trim(),
       slug: slugify(form.slug.trim()) || slugify(form.title.trim()),
       sku: form.sku.trim(),
-      /* M2 (§3A): the new Basic Information fields. */
+      /* M2 (§3A): the new Product Information fields. */
       short_description: form.shortDescription.trim(),
       brand: form.brand.trim(),
       product_type: form.productType.trim(),
@@ -1385,7 +1284,7 @@ export default function ProductsPage() {
       variants: form.variants
         .map((v) => normalizeVariantCombo(v))
         .filter((v): v is ProductVariant => v !== null),
-      is_active: form.isActive,
+      is_active: saveAsRef.current ?? form.isActive,
       /* Subcategory wins: the stored category_id points at the child
        * row when one is chosen, else at the top-level category. */
       category_id: form.subcategoryId || form.categoryId || null,
@@ -1429,8 +1328,7 @@ export default function ProductsPage() {
     });
     if (errors.length > 0) {
       setSaveBusy(false);
-      // Never fail silently inside a collapsed section — open the
-      // section that holds the first problem and show the error there.
+      // Scroll to the section that holds the first problem.
       const section = firstErrorSection(input);
       if (section) openSection(section);
       setSaveError(errors[0]);
@@ -1645,7 +1543,7 @@ export default function ProductsPage() {
       const categoryIdx = col("category", -1);
       const subcategoryIdx = col("subcategory", -1);
       const skuIdx = col("sku", -1);
-      /* M2 (§3A): the new Basic Information columns. */
+      /* M2 (§3A): the new Product Information columns. */
       const brandIdx = col("brand", -1);
       const shortDescIdx = col("short_description", -1);
       const productTypeIdx = col("product_type", -1);
@@ -1735,7 +1633,7 @@ export default function ProductsPage() {
         // SKU is optional: take it from the CSV when the column exists
         // and the cell has a value, otherwise keep the current value.
         const sku = (cell(cols, skuIdx) ?? "").trim() || existing?.sku || "";
-        /* M2 (§3A): the new Basic Information columns — same
+        /* M2 (§3A): the new Product Information columns — same
          * keep-current-value rule as the other optional columns. */
         const brand = (cell(cols, brandIdx) ?? "").trim() || existing?.brand || "";
         const shortDescription =
@@ -1816,7 +1714,7 @@ export default function ProductsPage() {
             title,
             slug,
             sku,
-            /* M2 (§3A): the new Basic Information columns from this
+            /* M2 (§3A): the new Product Information columns from this
              * row (or the product's current values). */
             short_description: shortDescription,
             brand,
@@ -2144,12 +2042,33 @@ export default function ProductsPage() {
 
       {/* Add / Edit product modal */}
       {modalOpen && (
-        <Modal
-          wide
-          title={editingId ? "Edit Product" : "Add Product"}
-          subtitle="Adding and editing products is free — 0 credits."
-          onClose={closeModal}
-        >
+        <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 sm:items-center sm:p-6">
+          <div className="flex h-[100dvh] w-full max-w-3xl flex-col overflow-hidden bg-gray-100 shadow-2xl sm:h-[94vh] sm:rounded-3xl">
+            <div className="flex shrink-0 items-center gap-3 bg-[#111827] px-4 py-3.5 text-white sm:px-5">
+              <button
+                type="button"
+                onClick={closeModal}
+                aria-label="Close"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/10"
+              >
+                <ArrowLeft size={22} />
+              </button>
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-[19px] font-extrabold tracking-tight">
+                  {editingId ? "Edit Product" : "Add Product"}
+                </h2>
+                <p className="truncate text-[12.5px] text-gray-400">Love Bazar Seller Center</p>
+              </div>
+              <span
+                className={cn(
+                  "shrink-0 rounded-full bg-[#1F2937] px-3.5 py-1.5 text-[12.5px] font-extrabold",
+                  form.isActive ? "text-emerald-400" : "text-amber-400"
+                )}
+              >
+                ● {form.isActive ? "Published" : "Draft"}
+              </span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 sm:px-5 sm:pt-5">
           {savedLinks ? (
             <div className="rounded-2xl bg-emerald-50 p-4" style={{ border: "1px solid #A7F3D0" }}>
               <p className="flex items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
@@ -2221,20 +2140,17 @@ export default function ProductsPage() {
               </BtnPrimary>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
-              {/* Basic Information — the only section open at first.
+            <form onSubmit={(e) => void handleSave(e)} className="space-y-4 [&_label>span>span:first-child]:text-[13px] [&_label>span>span:first-child]:font-extrabold [&_label>span>span:first-child]:text-gray-900">
+              {/* Product Information — the only section open at first.
                   M2 (§3A): fully rebuilt. M6 moved the slug input to
                   SEO Settings. SKU and stock moved to Pricing &
                   Inventory (§3D). */}
               <FormSection
-                step={1}
+                id="basic"
                 title="Product Information"
-                subtitle="Name, category, description and product details"
-                summary={basicSummary || "Title, category, description"}
-                open={openSections.has("basic")}
-                onToggle={() => toggleSection("basic")}
+                subtitle="Name, category and description customers see"
               >
-                <div className="space-y-3">
+                <div className="space-y-4">
                   <Field
                     label="Product Name *"
                     hint="Write a clear name with keywords — customers search by this name. The product link is set in SEO & Publishing below."
@@ -2247,24 +2163,6 @@ export default function ProductsPage() {
                       }}
                       placeholder="e.g. Women's Embroidered Kurti Dress — Maroon"
                       className={proInput}
-                    />
-                  </Field>
-                  <Field label="Short Description">
-                    <textarea
-                      value={form.shortDescription}
-                      onChange={(e) => setForm((f) => ({ ...f, shortDescription: e.target.value }))}
-                      rows={2}
-                      placeholder="One or two lines for product cards and search results…"
-                      className={proTextarea}
-                    />
-                  </Field>
-                  <Field label="Full Product Description *">
-                    <textarea
-                      value={form.description}
-                      onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
-                      rows={4}
-                      placeholder="Describe the product, its quality, and why customers will love it…"
-                      className={proTextarea}
                     />
                   </Field>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -2295,6 +2193,16 @@ export default function ProductsPage() {
                         ))}
                       </select>
                     </Field>
+                    <Field label="Brand">
+                      <input
+                        value={form.brand}
+                        onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
+                        placeholder="e.g. Samsung"
+                        className={proInput}
+                      />
+                    </Field>
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field
                       label="Subcategory"
                       hint={
@@ -2318,6 +2226,14 @@ export default function ProductsPage() {
                           </option>
                         ))}
                       </select>
+                    </Field>
+                    <Field label="Product Type">
+                      <input
+                        value={form.productType}
+                        onChange={(e) => setForm((f) => ({ ...f, productType: e.target.value }))}
+                        placeholder="e.g. Smartphone"
+                        className={proInput}
+                      />
                     </Field>
                   </div>
                   {/* Add a subcategory under the chosen category. */}
@@ -2349,60 +2265,21 @@ export default function ProductsPage() {
                     </button>
                   </div>
                   {subMsg && <p className="text-[12px] font-bold text-red-600">{subMsg}</p>}
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="Brand">
-                      <input
-                        value={form.brand}
-                        onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
-                        placeholder="e.g. Samsung"
-                        className={proInput}
-                      />
-                    </Field>
-                    <Field label="Product Type">
-                      <input
-                        value={form.productType}
-                        onChange={(e) => setForm((f) => ({ ...f, productType: e.target.value }))}
-                        placeholder="e.g. Smartphone"
-                        className={proInput}
-                      />
-                    </Field>
-                  </div>
-                  <div className="border-t border-gray-100 pt-3">
-                    <p className="text-[13px] font-extrabold text-gray-900">Product Details</p>
-                    <p className="mt-0.5 text-[12px] text-gray-500">
-                      Highlights, benefits and usage — shown on the product page.
-                    </p>
-                  </div>
-                  <Field label="Product Tags" hint="Press Enter or a comma to add a tag.">
-                    <ChipInput
-                      values={form.tags}
-                      onChange={(tags) => setForm((f) => ({ ...f, tags }))}
-                      placeholder="e.g. wireless, waterproof"
-                    />
-                  </Field>
-                  <Field label="Highlights" hint="Up to 4 short highlights shown on the product page (e.g. Digital Display, Lightweight Design).">
-                    <ChipInput
-                      values={form.features}
-                      onChange={(features) => setForm((f) => ({ ...f, features }))}
-                      placeholder="e.g. Digital Display"
-                    />
-                  </Field>
-                  <Field label="Benefits" hint="Press Enter or a comma to add a benefit.">
-                    <ChipInput
-                      values={form.bullets}
-                      onChange={(bullets) => setForm((f) => ({ ...f, bullets }))}
-                      placeholder="e.g. Free delivery inside Dhaka"
-                    />
-                  </Field>
-                  <Field
-                    label="Usage Instructions"
-                    hint="Optional — only when the product needs it."
-                  >
+                  <Field label="Short Description">
                     <textarea
-                      value={form.usageInstructions}
-                      onChange={(e) => setForm((f) => ({ ...f, usageInstructions: e.target.value }))}
+                      value={form.shortDescription}
+                      onChange={(e) => setForm((f) => ({ ...f, shortDescription: e.target.value }))}
                       rows={2}
-                      placeholder="How to use the product…"
+                      placeholder="One or two lines for product cards and search results…"
+                      className={proTextarea}
+                    />
+                  </Field>
+                  <Field label="Full Description (with keywords) *">
+                    <textarea
+                      value={form.description}
+                      onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
+                      rows={4}
+                      placeholder="Describe the product, its quality, and why customers will love it…"
                       className={proTextarea}
                     />
                   </Field>
@@ -2415,21 +2292,18 @@ export default function ProductsPage() {
                   remove, alt text per image (index-aligned), and one
                   optional video slot (upload or external link). */}
               <FormSection
-                step={2}
+                id="media"
                 title="Images & Video"
-                subtitle="Up to 5 images — the first image is the main photo"
-                summary={mediaSummary || "No photos yet"}
-                open={openSections.has("media")}
-                onToggle={() => toggleSection("media")}
+                subtitle="First image is the main image · max 5 images"
               >
                 <p className="text-[12px] text-gray-500">
                   The first image is the main photo — shown on product cards and the product
                   page. Up to {MAX_PRODUCT_IMAGES} images (1 main + {MAX_PRODUCT_IMAGES - 1} additional).
                 </p>
-                <div className="mt-3 space-y-2">
+                <div className="mt-3 grid grid-cols-1 gap-3 min-[480px]:grid-cols-2">
                   {form.images.length === 0 && (
-                    <p className="rounded-xl bg-gray-50 px-3 py-3 text-[12px] text-gray-500">
-                      No photos yet — upload an image or paste an image link below.
+                    <p className="rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-3 py-8 text-center text-[12.5px] font-semibold text-gray-500 min-[480px]:col-span-2">
+                      No photos yet — add your first product image below.
                     </p>
                   )}
                   {form.images.map((img, i) => {
@@ -2437,20 +2311,20 @@ export default function ProductsPage() {
                     const isMain = i === 0;
                     return (
                       <div key={i} className="rounded-2xl border border-gray-200 bg-white p-3 shadow-[0_1px_2px_rgba(16,24,40,0.05)]">
-                        <div className="flex gap-2">
+                        <div className="space-y-2.5">
                           {url !== "" ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={url}
                               alt={form.imageAlts[i]?.trim() || `Product image ${i + 1}`}
                               loading="lazy"
-                              className="h-24 w-24 shrink-0 rounded-xl border border-gray-200 bg-gray-50 object-cover"
+                              className={cn("h-40 w-full rounded-xl border bg-gray-50 object-cover", isMain ? "border-2 border-[#EA580C]" : "border-gray-200")}
                               onError={(e) => {
                                 e.currentTarget.style.display = "none";
                               }}
                             />
                           ) : (
-                            <span className="flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400">
+                            <span className="flex h-40 w-full flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400">
                               <ImageIcon size={24} /><span className="text-[10px] font-bold">No image</span>
                             </span>
                           )}
@@ -2461,7 +2335,7 @@ export default function ProductsPage() {
                                 isMain ? "bg-[#F85606] text-white" : "bg-gray-100 text-gray-600",
                               )}
                             >
-                              {isMain ? "Main image" : `Image ${i + 1}`}
+                              {isMain ? "MAIN" : `Image ${i + 1}`}
                             </span>
                             <input
                               value={img}
@@ -2481,7 +2355,6 @@ export default function ProductsPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <MediaUploadButton
                                 kind="image"
-                                compact
                                 vendorId={d.vendor?.id}
                                 label={url !== "" ? "Change picture" : "Add picture"}
                                 onUploaded={(newUrl) => updateImageAt(i, newUrl)}
@@ -2528,10 +2401,11 @@ export default function ProductsPage() {
                     );
                   })}
                 </div>
-                <div className="mt-3 flex flex-wrap items-center gap-2">
+                <div className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-5">
                   {filledImages.length < MAX_PRODUCT_IMAGES ? (
                     <MediaUploadButton
                       kind="image"
+                      label="+ Add Image"
                       vendorId={d.vendor?.id}
                       onUploaded={(url) => addUploadedImage(url)}
                     />
@@ -2632,29 +2506,17 @@ export default function ProductsPage() {
                 </div>
               </FormSection>
 
-              {/* Pricing & Inventory — M4 (prompt §3C/§3D): regular /
+              {/* Pricing & Stock — M4 (prompt §3C/§3D): regular /
                   sale with live auto-discount, offer note, buying cost
                   (seller-private), SKU, stock, derived availability,
                   per-product low-stock threshold. */}
               <FormSection
-                step={3}
+                id="pricing"
                 title="Pricing & Stock"
-                subtitle="Prices, stock quantity and SKU"
-                summary={pricingSummary || "Set your prices and stock"}
-                open={openSections.has("pricing")}
-                onToggle={() => toggleSection("pricing")}
+                subtitle="Sale price, regular price and available stock"
               >
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <Field label="Regular Price (Tk) *">
-                    <input
-                      type="number"
-                      min={1}
-                      value={form.regular}
-                      onChange={(e) => setForm((f) => ({ ...f, regular: e.target.value }))}
-                      placeholder="e.g. 2,200"
-                      className={proInput}
-                    />
-                  </Field>
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field
                     label="Sale Price (Tk)"
                     hint="Optional — leave empty for no sale."
@@ -2680,6 +2542,24 @@ export default function ProductsPage() {
                       </span>
                     )}
                   </Field>
+                  <Field label="Regular Price (Tk) *">
+                    <input
+                      type="number"
+                      min={1}
+                      value={form.regular}
+                      onChange={(e) => setForm((f) => ({ ...f, regular: e.target.value }))}
+                      placeholder="e.g. 2,200"
+                      className={proInput}
+                    />
+                  </Field>
+                  </div>
+                  {discountPct !== null && (
+                    <p className="rounded-xl bg-emerald-50 px-4 py-3 text-[13px] font-extrabold text-emerald-700">
+                      {discountPct}% OFF · Customers save Tk{" "}
+                      {Math.max(0, (parseFloat(form.regular) || 0) - (parseFloat(form.offer) || 0)).toLocaleString("en-IN")}
+                    </p>
+                  )}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Field
                     label="Buying Cost (Tk) — private"
                     hint="Only you can see this — customers never see it."
@@ -2690,32 +2570,6 @@ export default function ProductsPage() {
                       value={form.buying}
                       onChange={(e) => setForm((f) => ({ ...f, buying: e.target.value }))}
                       placeholder="e.g. 800"
-                      className={proInput}
-                    />
-                  </Field>
-                </div>
-                <div className="mt-2.5">
-                  <Field
-                    label="Offer Information (Optional)"
-                    hint="Short offer note, e.g. “Buy 2 Get 1 Free”. Shown on the product page under the price."
-                  >
-                    <input
-                      value={form.offerInfo}
-                      onChange={(e) => setForm((f) => ({ ...f, offerInfo: e.target.value }))}
-                      placeholder="e.g. Buy 2 Get 1 Free"
-                      className={proInput}
-                    />
-                  </Field>
-                </div>
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                  <Field
-                    label="SKU (Optional)"
-                    hint="Your own stock-keeping code, e.g. CAM-001. Shown on the product page only when filled."
-                  >
-                    <input
-                      value={form.sku}
-                      onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
-                      placeholder="e.g. CAM-001"
                       className={proInput}
                     />
                   </Field>
@@ -2733,8 +2587,19 @@ export default function ProductsPage() {
                       className={cn(proInput, hasVariants && "bg-gray-50 text-gray-500")}
                     />
                   </Field>
-                </div>
-                <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field
+                    label="SKU (Optional)"
+                    hint="Your own stock-keeping code, e.g. CAM-001. Shown on the product page only when filled."
+                  >
+                    <input
+                      value={form.sku}
+                      onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
+                      placeholder="e.g. CAM-001"
+                      className={proInput}
+                    />
+                  </Field>
                   <Field label="Stock Availability">
                     {/* Derived, read-only — computed from stock, never
                         stored. With variants it follows the summed
@@ -2751,6 +2616,18 @@ export default function ProductsPage() {
                         ? "In Stock"
                         : "Out of Stock"}
                     </p>
+                  </Field>
+                  </div>
+                  <Field
+                    label="Offer Information (Optional)"
+                    hint="Short offer note, e.g. “Buy 2 Get 1 Free”. Shown on the product page under the price."
+                  >
+                    <input
+                      value={form.offerInfo}
+                      onChange={(e) => setForm((f) => ({ ...f, offerInfo: e.target.value }))}
+                      placeholder="e.g. Buy 2 Get 1 Free"
+                      className={proInput}
+                    />
                   </Field>
                   <Field
                     label="Low Stock Alert (Optional)"
@@ -2772,21 +2649,18 @@ export default function ProductsPage() {
               {/* M5 (Product System §3E/§3F): variant axes + per-combo
                   grid, then the specifications editor below it. */}
               <FormSection
-                step={4}
+                id="variants"
                 title="Variant Options"
-                subtitle="Color, size and package — each with its own picture, stock and price"
+                subtitle="Color and size customers can choose"
                 optional
-                summary={variantsSpecsSummary}
-                open={openSections.has("variants")}
-                onToggle={() => toggleSection("variants")}
               >
                 <div className="space-y-3">
                   <p className="text-[13px] leading-relaxed text-gray-500">
                     Add the options this product comes in — Color, Size, Package,
                     Model, or your own custom option. Every combination gets its
                     own <span className="font-bold text-gray-700">picture, stock, price and SKU</span>.
-                    Set a separate picture for each colour: when the customer taps
-                    Buy Now, each colour shows with its own picture and each size
+                    Set a separate picture for each color: when the customer taps
+                    Buy Now, each color shows with its own picture and each size
                     shows as a button. Leave this empty if the product has no
                     variants — it keeps one price and one stock level.
                   </p>
@@ -2803,15 +2677,15 @@ export default function ProductsPage() {
                           className={cn(
                             "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition",
                             added
-                              ? "bg-[#F85606] text-white"
-                              : "border border-dashed border-gray-300 bg-white text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
+                              ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
+                              : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
                           )}
                         >
                           {added ? <Check size={14} /> : "+"} {name}
                         </button>
                       );
                     })}
-                    <span className="flex items-center gap-1.5">
+                    <span className="flex flex-wrap items-center gap-1.5">
                       <input
                         value={newAxisName}
                         onChange={(e) => setNewAxisName(e.target.value)}
@@ -2824,7 +2698,7 @@ export default function ProductsPage() {
                         }}
                         placeholder="Custom option — e.g. Storage"
                         aria-label="Custom option name"
-                        className={cn(proInput, "h-11 w-48 px-3 text-[13px]")}
+                        className={cn(proInput, "h-11 w-44 px-3 text-[13px]")}
                       />
                       <button
                         type="button"
@@ -2833,20 +2707,21 @@ export default function ProductsPage() {
                           addVariantAxis(newAxisName);
                           setNewAxisName("");
                         }}
-                        className="min-h-[44px] rounded-full bg-gray-900 px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-gray-800 disabled:opacity-40"
+                        className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full bg-gray-900 px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-gray-800 disabled:opacity-40"
                       >
                         + Add Option
                       </button>
                     </span>
                   </div>
                   {/* One chip input per axis. */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {form.variantAxes.map((axis) => (
                     <div
                       key={axis.name}
                       className="rounded-2xl border border-gray-200 bg-gray-50/70 p-3.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[14px] font-extrabold text-gray-900">{axis.name} <span className="text-[12px] font-semibold text-gray-400">— add every value this product comes in</span></p>
+                        <p className="text-[14px] font-extrabold text-gray-900">{axis.name === "Color" ? "Colors" : axis.name === "Size" ? "Sizes" : axis.name} <span className="text-[12px] font-semibold text-gray-400">— add every value this product comes in</span></p>
                         <button
                           type="button"
                           onClick={() => removeVariantAxis(axis.name)}
@@ -2864,17 +2739,21 @@ export default function ProductsPage() {
                         />
                       </div>
                       {axis.values.length === 0 && (
-                        <p className="mt-1.5 text-[12px] font-bold text-red-500">
-                          Add at least one value for this option — or remove the option.
+                        <p className="mt-1.5 text-[12px] font-semibold text-gray-400">
+                          Type a value and press Enter — e.g. {axis.name === "Color" ? "Maroon, Green" : axis.name === "Size" ? "M, L, XL" : "your values"}.
                         </p>
                       )}
                     </div>
                   ))}
+                  </div>
+                  <p className="text-[14px] font-extrabold text-gray-900">
+                    Stock, price &amp; picture per variant
+                  </p>
                   {/* Per-combination grid: one card per combo. */}
                   {form.variantAxes.length === 0 ? (
                     <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-[12px] text-gray-500">
                       No variants — this product has one price and one stock level
-                      (set in Pricing &amp; Inventory).
+                      (set in Pricing &amp; Stock).
                     </p>
                   ) : form.variantAxes.some((a) => a.values.length === 0) ? (
                     <p className="rounded-xl bg-gray-50 px-3 py-2.5 text-[12px] text-gray-500">
@@ -2889,8 +2768,8 @@ export default function ProductsPage() {
                           c.price !== null &&
                           c.price !== undefined &&
                           (!Number.isFinite(c.price) || c.price < 0);
-                        const colourValue =
-                          c.options.Color ?? c.options.Colour ?? c.options.color ?? null;
+                        const colorValue =
+                          c.options.Color ?? c.options.Color ?? c.options.color ?? null;
                         return (
                           <div
                             key={key}
@@ -2898,14 +2777,14 @@ export default function ProductsPage() {
                           >
                             <div className="flex items-start gap-3">
                               {/* The picture for THIS combination — for a
-                                  colour variant this is the colour's own
+                                  color variant this is the color's own
                                   picture, shown to the customer in the
                                   Buy Now panel. */}
                               {c.image ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img
                                   src={c.image}
-                                  alt={colourValue ? `${colourValue} colour picture` : `${key} picture`}
+                                  alt={colorValue ? `${colorValue} color picture` : `${key} picture`}
                                   className="h-20 w-20 shrink-0 rounded-xl border-2 border-[#F85606]/50 bg-gray-50 object-cover"
                                 />
                               ) : (
@@ -2917,14 +2796,22 @@ export default function ProductsPage() {
                                 </span>
                               )}
                               <div className="min-w-0 flex-1">
-                                <p className="break-words text-[14px] font-extrabold text-gray-900">
-                                  {key}
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="break-words text-[14.5px] font-extrabold text-gray-900">
+                                    {key}
+                                  </p>
+                                  <p className="shrink-0 text-[14.5px] font-extrabold text-[#EA580C]">
+                                    Tk {(c.price ?? (parseFloat(form.offer) || parseFloat(form.regular) || 0)).toLocaleString("en-IN")}
+                                  </p>
+                                </div>
+                                <p className="text-[12px] font-semibold text-gray-500">
+                                  Stock {c.stock}
                                 </p>
                                 <p className="mt-0.5 text-[12px] leading-relaxed text-gray-500">
-                                  {colourValue
+                                  {colorValue
                                     ? c.image
-                                      ? `This is the ${colourValue} colour picture customers will see.`
-                                      : `Add the ${colourValue} colour picture — customers see it when they choose this colour.`
+                                      ? `This is the ${colorValue} color picture customers will see.`
+                                      : `Add the ${colorValue} color picture — customers see it when they choose this color.`
                                     : c.image
                                       ? "Picture for this variant."
                                       : "Add a picture for this variant (optional)."}
@@ -2932,7 +2819,6 @@ export default function ProductsPage() {
                                 <div className="mt-2">
                                   <MediaUploadButton
                                     kind="image"
-                                    compact
                                     vendorId={d.vendor?.id}
                                     label={c.image ? "Change picture" : "Add picture"}
                                     onUploaded={(url) => updateCombo(key, { image: url })}
@@ -3023,7 +2909,88 @@ export default function ProductsPage() {
                     </div>
                   )}
                 </div>
-                <div className="mt-4 border-t border-gray-100 pt-3">
+              </FormSection>
+              <FormSection
+                id="details"
+                title="Product Details"
+                subtitle="Highlights, benefits, warranty and specifications"
+              >
+                <div className="space-y-4">
+                  <Field label="Highlights" hint="Up to 4 short highlights shown on the product page (e.g. Digital Display, Lightweight Design).">
+                    <ChipInput
+                      values={form.features}
+                      onChange={(features) => setForm((f) => ({ ...f, features }))}
+                      placeholder="e.g. Digital Display"
+                    />
+                  </Field>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="Benefits" hint="Press Enter or a comma to add a benefit.">
+                    <ChipInput
+                      values={form.bullets}
+                      onChange={(bullets) => setForm((f) => ({ ...f, bullets }))}
+                      placeholder="e.g. Free delivery inside Dhaka"
+                    />
+                  </Field>
+                      <Field
+                        label="Warranty (Optional)"
+                        hint="Shown on the product page only when filled. Leave empty for no warranty."
+                      >
+                        <input
+                          value={form.warranty}
+                          maxLength={500}
+                          onChange={(e) => setForm((f) => ({ ...f, warranty: e.target.value }))}
+                          placeholder="e.g. 7-day replacement"
+                          className={proInput}
+                        />
+                      </Field>
+                  </div>
+                    
+
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <Field label="Warranty Duration">
+                          <input
+                            value={form.warrantyDuration}
+                            maxLength={500}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, warrantyDuration: e.target.value }))
+                            }
+                            placeholder="e.g. 1 year"
+                            className={proInput}
+                          />
+                        </Field>
+                        <Field label="Warranty Details">
+                          <input
+                            value={form.warrantyDetails}
+                            maxLength={500}
+                            onChange={(e) =>
+                              setForm((f) => ({ ...f, warrantyDetails: e.target.value }))
+                            }
+                            placeholder="e.g. Covers manufacturing defects only"
+                            className={proInput}
+                          />
+                        </Field>
+                      </div>
+                    
+                  <Field label="Product Tags" hint="Press Enter or a comma to add a tag.">
+                    <ChipInput
+                      values={form.tags}
+                      onChange={(tags) => setForm((f) => ({ ...f, tags }))}
+                      placeholder="e.g. wireless, waterproof"
+                    />
+                  </Field>
+                  <Field
+                    label="Usage Instructions"
+                    hint="Optional — only when the product needs it."
+                  >
+                    <textarea
+                      value={form.usageInstructions}
+                      onChange={(e) => setForm((f) => ({ ...f, usageInstructions: e.target.value }))}
+                      rows={2}
+                      placeholder="How to use the product…"
+                      className={proTextarea}
+                    />
+                  </Field>
+                <div className="border-t border-gray-100 pt-4">
                   <p className="text-[14px] font-extrabold text-gray-900">Specifications</p>
                   <p className="mt-0.5 text-[12px] text-gray-500">
                     Add label + value rows (e.g. Material — Cotton). They show in the
@@ -3067,24 +3034,22 @@ export default function ProductsPage() {
                     </button>
                   </div>
                 </div>
+                </div>
               </FormSection>
 
-              {/* Delivery & Policies — M6 rebuilt this section
+              {/* Delivery Charge — M6 rebuilt this section
                   (prompt §3G/§3H): weight, package dimensions,
                   processing time, delivery info, return / refund /
                   replacement policies, warranty + duration + details.
                   The per-product delivery charges are kept exactly as
                   they were — they are the only shipping settings. */}
               <FormSection
-                step={5}
-                title="Delivery & Policies"
-                subtitle="Delivery charges, return, refund and warranty"
-                summary={deliverySummary || "Set delivery charges"}
-                open={openSections.has("delivery")}
-                onToggle={() => toggleSection("delivery")}
+                id="delivery"
+                title="Delivery Charge"
+                subtitle="Cash on delivery, all over Bangladesh"
               >
                 <div className="space-y-3">
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Inside Dhaka (Tk)">
                       <input
                         type="number"
@@ -3196,10 +3161,6 @@ export default function ProductsPage() {
                         />
                       </Field>
                     </div>
-                    <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
-                      No shipping class — Love Bazar has no shipping-class system; the delivery
-                      charges above are the only shipping settings.
-                    </p>
                   </div>
                   {/* Return, refund & warranty (§3H): all optional.
                       Only the policies filled in here are shown on the
@@ -3207,7 +3168,7 @@ export default function ProductsPage() {
                       no warranty is stated — there is no separate
                       warranty toggle. */}
                   <div className="border-t border-gray-100 pt-3">
-                    <p className="text-[14px] font-extrabold text-gray-900">Return, Refund &amp; Warranty</p>
+                    <p className="text-[14px] font-extrabold text-gray-900">Return &amp; Refund</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
                       Only the policies you fill in are shown on the product page.
                     </p>
@@ -3263,66 +3224,25 @@ export default function ProductsPage() {
                         />
                       </Field>
                     </div>
-                    <div className="mt-2.5 space-y-2.5 border-t border-gray-100 pt-2.5">
-                      <Field
-                        label="Warranty (Optional)"
-                        hint="Shown on the product page only when filled. Leave empty for no warranty."
-                      >
-                        <input
-                          value={form.warranty}
-                          maxLength={500}
-                          onChange={(e) => setForm((f) => ({ ...f, warranty: e.target.value }))}
-                          placeholder="e.g. 7-day replacement"
-                          className={proInput}
-                        />
-                      </Field>
-                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                        <Field label="Warranty Duration">
-                          <input
-                            value={form.warrantyDuration}
-                            maxLength={500}
-                            onChange={(e) =>
-                              setForm((f) => ({ ...f, warrantyDuration: e.target.value }))
-                            }
-                            placeholder="e.g. 1 year"
-                            className={proInput}
-                          />
-                        </Field>
-                        <Field label="Warranty Details">
-                          <input
-                            value={form.warrantyDetails}
-                            maxLength={500}
-                            onChange={(e) =>
-                              setForm((f) => ({ ...f, warrantyDetails: e.target.value }))
-                            }
-                            placeholder="e.g. Covers manufacturing defects only"
-                            className={proInput}
-                          />
-                        </Field>
-                      </div>
-                    </div>
                   </div>
                 </div>
               </FormSection>
 
               {/* SEO Settings — M6 (prompt §3I/§3J): the slug input
-                  moved here from Basic Information, plus SEO title /
+                  moved here from Product Information, plus SEO title /
                   meta description / keywords, the public link + Copy
                   button, and the Publishing area (Draft / Published
                   + Preview). Search tags are the Tags from Basic
                   Information — there is no second tags input. Image
                   alt text lives per photo in Images & Video. */}
               <FormSection
-                step={6}
+                id="seo"
                 title="SEO & Publishing"
                 subtitle="Product link, search settings and draft / published"
-                summary={seoSummary}
-                open={openSections.has("seo")}
-                onToggle={() => toggleSection("seo")}
               >
                 <div className="space-y-3">
                   <Field
-                    label="Slug (auto-generated, editable)"
+                    label="Product Link (auto-generated, editable)"
                     hint={`Product link: ${d.storeUrl}/${form.slug || "your-product"}`}
                   >
                     <input
@@ -3331,7 +3251,7 @@ export default function ProductsPage() {
                         setForm((f) => ({ ...f, slug: e.target.value }));
                         setSlugTouched(true);
                       }}
-                      placeholder="dual-lens-mini-ptz-wifi-ip-camera"
+                      placeholder="e.g. embroidered-kurti-dress"
                       className={proInput}
                     />
                   </Field>
@@ -3343,7 +3263,7 @@ export default function ProductsPage() {
                       value={form.seoTitle}
                       maxLength={70}
                       onChange={(e) => setForm((f) => ({ ...f, seoTitle: e.target.value }))}
-                      placeholder="e.g. Dual Lens Mini PTZ WiFi IP Camera — Buy Online"
+                      placeholder="e.g. Embroidered Kurti Dress — Buy Online in Bangladesh"
                       className={proInput}
                     />
                   </Field>
@@ -3367,16 +3287,10 @@ export default function ProductsPage() {
                       value={form.seoKeywords}
                       maxLength={500}
                       onChange={(e) => setForm((f) => ({ ...f, seoKeywords: e.target.value }))}
-                      placeholder="e.g. ip camera, cctv, wifi camera"
+                      placeholder="e.g. kurti dress, women dress, kurti price in bangladesh"
                       className={proInput}
                     />
                   </Field>
-                  <p className="text-[11px] leading-relaxed text-gray-400">
-                    Search tags come from the Tags in Basic Information.
-                  </p>
-                  <p className="text-[11px] leading-relaxed text-gray-400">
-                    Image alt text is set per photo in Images &amp; Video.
-                  </p>
                   <div className="flex items-center gap-2 rounded-xl bg-gray-50 px-3 py-2.5">
                     <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
                       {d.storeUrl}/{form.slug || "your-product"}
@@ -3465,13 +3379,10 @@ export default function ProductsPage() {
                   Controls + save wiring exactly as the old form. */}
               {/* Landing Page Settings (Module 4, Optional) */}
               <FormSection
-                step={7}
+                id="landing"
                 title="Landing Page Settings"
                 subtitle="Optional landing page built from this product"
                 optional
-                summary={landingSummary}
-                open={openSections.has("landing")}
-                onToggle={() => toggleSection("landing")}
               >
                 {editingPrimaryLp ? (
                   /* This product already has a primary landing page:
@@ -3650,35 +3561,40 @@ export default function ProductsPage() {
                   {saveError}
                 </p>
               )}
-              {/* Sticky action bar — Save / Publish stays reachable on
-                  mobile however long the form is. Same submit, same
-                  behaviour; the Draft / Published choice lives in
-                  SEO & Publishing above. */}
-              <div className="sticky bottom-0 -mx-1 border-t border-gray-200 bg-white/95 px-1 py-3 backdrop-blur">
+              <div className="sticky bottom-0 -mx-3 border-t border-gray-200 bg-white px-3 py-3 sm:-mx-5 sm:px-5">
                 <div className="flex items-center gap-3">
-                  <span className="hidden min-w-0 flex-1 text-[12px] font-semibold leading-snug text-gray-500 min-[420px]:block">
-                    {form.isActive
-                      ? "Status: Published — live in your store. Free, 0 credits."
-                      : "Status: Draft — hidden from customers. Free, 0 credits."}
-                  </span>
-                  <BtnPrimary
+                  <button
                     type="submit"
                     disabled={saveBusy}
-                    className="min-h-[52px] flex-1 px-6 py-3.5 text-[15px] min-[420px]:flex-none"
+                    onClick={() => {
+                      saveAsRef.current = false;
+                      setForm((f) => ({ ...f, isActive: false }));
+                    }}
+                    className="min-h-[52px] flex-1 rounded-2xl border-2 border-[#EA580C] bg-white px-4 py-3 text-[15px] font-extrabold text-[#EA580C] transition hover:bg-orange-50 disabled:opacity-50"
                   >
-                    {saveBusy
-                      ? "Saving…"
-                      : editingId
-                        ? "Update Product (Free)"
-                        : form.isActive
-                          ? "Publish Product (Free)"
-                          : "Save Draft (Free)"}
-                  </BtnPrimary>
+                    {saveBusy ? "Saving…" : "Save Draft"}
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={saveBusy}
+                    onClick={() => {
+                      saveAsRef.current = true;
+                      setForm((f) => ({ ...f, isActive: true }));
+                    }}
+                    className="min-h-[52px] flex-1 rounded-2xl bg-[#EA580C] px-4 py-3 text-[15px] font-extrabold text-white shadow-sm transition hover:bg-[#C2410C] disabled:opacity-50"
+                  >
+                    {saveBusy ? "Saving…" : "Publish Product"}
+                  </button>
                 </div>
+                <p className="mt-1.5 text-center text-[11px] font-semibold text-gray-400">
+                  Adding and editing products is free — 0 credits.
+                </p>
               </div>
             </form>
           )}
-        </Modal>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* CSV modal */}
