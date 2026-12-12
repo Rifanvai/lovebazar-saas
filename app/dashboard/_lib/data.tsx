@@ -360,6 +360,12 @@ export type DashboardContextValue = {
   toggleReseller: (id: string) => Promise<void>;
   recoverLead: (lead: LeadRow) => Promise<void>;
   addCategory: (name: string) => Promise<string | null>;
+  /** Create a top-level category (or reuse the existing one with the
+   * same name) and return its id, so the Add Product form can select
+   * a preset category at once. */
+  addCategoryWithId: (
+    name: string
+  ) => Promise<{ id: string | null; error: string | null }>;
   /** M2 (Product System): create a subcategory under a top-level
    * category. Returns the new row's id so the form can select it at
    * once, or null on failure (the reason is toasted). */
@@ -3316,14 +3322,25 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     [showToast, tablesReady.coupons, tablesReady.leads, vendor]
   );
 
-  const addCategory = useCallback(
-    async (name: string): Promise<string | null> => {
-      if (!vendor) return "Store not loaded yet.";
+  /** Create a top-level category and return its id (real DB id when
+   * the categories table is ready) so callers like the Add Product
+   * form can select it at once. `error` is a seller-facing message;
+   * exactly one of id/error is set. An existing top-level category
+   * with the same slug is returned as-is (selecting a preset that
+   * already exists is not an error); a slug taken by a subcategory
+   * still errors, since it cannot be chosen as a top-level category. */
+  const createCategory = useCallback(
+    async (name: string): Promise<{ id: string | null; error: string | null }> => {
+      if (!vendor) return { id: null, error: "Store not loaded yet." };
       const clean = name.trim();
-      if (!clean) return "Enter a category name.";
+      if (!clean) return { id: null, error: "Enter a category name." };
       const slug = slugify(clean);
-      if (!slug) return "Use English letters for the category name.";
-      if (categories.some((c) => c.slug === slug)) return `Category "${clean}" already exists.`;
+      if (!slug) return { id: null, error: "Use English letters for the category name." };
+      const existing = categories.find((c) => c.slug === slug);
+      if (existing) {
+        if (!existing.parent_id) return { id: existing.id, error: null };
+        return { id: null, error: `Category "${clean}" already exists as a subcategory.` };
+      }
       const row: CategoryRow = { id: `cat-${Date.now()}`, name: clean, slug };
       setCategories((prev) => [row, ...prev]);
       if (tablesReady.categories) {
@@ -3345,6 +3362,8 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           if (realId) {
             setCategories((prev) => prev.map((c) => (c.id === row.id ? { ...c, id: realId } : c)));
           }
+          showToast(`Category "${clean}" added.`);
+          return { id: realId || row.id, error: null };
         } catch (err) {
           // Remove the optimistic row — it was never saved, so it must not
           // sit on screen as a phantom category that vanishes on refresh.
@@ -3352,13 +3371,35 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           showToast(
             `Category "${clean}" could not be saved: ${err instanceof Error ? err.message : "database error"}`
           );
-          return `Category "${clean}" could not be saved.`;
+          return { id: null, error: `Category "${clean}" could not be saved.` };
         }
       }
       showToast(`Category "${clean}" added.`);
-      return null;
+      return { id: row.id, error: null };
     },
     [categories, showToast, tablesReady.categories, vendor]
+  );
+
+  const addCategory = useCallback(
+    async (name: string): Promise<string | null> => {
+      /* Categories page contract unchanged: adding a name that
+       * already exists is reported, not silently accepted. */
+      const clean = name.trim();
+      if (clean && categories.some((c) => c.slug === slugify(clean)))
+        return `Category "${clean}" already exists.`;
+      const { error } = await createCategory(name);
+      return error;
+    },
+    [categories, createCategory]
+  );
+
+  /** Same create path as addCategory, but returns the new (or
+   * existing) category id so the Add Product form can select a
+   * preset category immediately after creating it. */
+  const addCategoryWithId = useCallback(
+    async (name: string): Promise<{ id: string | null; error: string | null }> =>
+      createCategory(name),
+    [createCategory]
   );
 
   /**
@@ -4023,6 +4064,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     toggleReseller,
     recoverLead,
     addCategory,
+    addCategoryWithId,
     addSubcategory,
     renameCategory,
     deleteCategory,

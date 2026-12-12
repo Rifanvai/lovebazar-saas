@@ -133,6 +133,27 @@ const PRESET_SIZE_GROUPS: { label: string; sizes: string[] }[] = [
   },
 ];
 
+/** Preset categories (owner request 2026-12-12): like preset sizes,
+ * common categories are already inside the form — a new store with
+ * no categories created yet still has real options to select, never
+ * an empty "Select a category" dropdown. Selecting a preset that
+ * the store does not have yet creates it through the normal
+ * category create path and selects it at once. */
+const PRESET_CATEGORIES = [
+  "Clothing",
+  "Footwear",
+  "Electronics",
+  "Accessories",
+  "Home Appliances",
+  "Beauty & Personal Care",
+  "Sports & Fitness",
+  "Toys & Games",
+  "Grocery",
+  "Health",
+  "Automotive",
+  "Other",
+];
+
 /** M5 (§3E): axis names are case-normalized — first letter capital,
  * rest as typed ("storage" → "Storage"). */
 function normalizeAxisName(raw: string): string {
@@ -844,6 +865,13 @@ export default function ProductsPage() {
   const [subBusy, setSubBusy] = useState(false);
   const [subMsg, setSubMsg] = useState<string | null>(null);
 
+  /* ---- Category presets: the custom category name being typed,
+   * the preset/custom name currently being created (chip busy
+   * state), and its error line. ---- */
+  const [newCatName, setNewCatName] = useState("");
+  const [catBusyName, setCatBusyName] = useState<string | null>(null);
+  const [catMsg, setCatMsg] = useState<string | null>(null);
+
   /* ---- Custom variant axis (M5 §3E): the "Other" axis name being
    * typed (e.g. "Storage"). ---- */
   const [newAxisName, setNewAxisName] = useState("");
@@ -889,6 +917,26 @@ export default function ProductsPage() {
     () => (form.categoryId ? d.categories.filter((c) => c.parent_id === form.categoryId) : []),
     [d.categories, form.categoryId]
   );
+  /* Category choices for the dropdown + chips: every preset (so a
+   * store with no categories yet still has options to select) merged
+   * with the store's own top-level categories, de-duplicated
+   * case-insensitively. `id` is null for a preset the store does not
+   * have yet — selecting it creates it first. Store categories that
+   * are not presets keep their own chips after the presets. */
+  const categoryChoices = useMemo(() => {
+    const byName = new Map(
+      topCategories.map((c) => [c.name.trim().toLowerCase(), c] as const)
+    );
+    const choices: { name: string; id: string | null }[] = PRESET_CATEGORIES.map(
+      (name) => ({ name, id: byName.get(name.toLowerCase())?.id ?? null })
+    );
+    const presetNames = new Set(PRESET_CATEGORIES.map((n) => n.toLowerCase()));
+    for (const c of topCategories) {
+      if (!presetNames.has(c.name.trim().toLowerCase()))
+        choices.push({ name: c.name, id: c.id });
+    }
+    return choices;
+  }, [topCategories]);
   /* Preset size groups, most relevant first for the chosen
    * category (Footwear → Shoes, Clothing → Clothing, Kids → Kids).
    * All groups stay visible — ordering only. */
@@ -1017,6 +1065,8 @@ export default function ProductsPage() {
     setSavedLp(null);
     setNewSubName("");
     setSubMsg(null);
+    setNewCatName("");
+    setCatMsg(null);
     resetSections();
     setModalOpen(true);
   }
@@ -1048,6 +1098,8 @@ export default function ProductsPage() {
     setSavedLp(null);
     setNewSubName("");
     setSubMsg(null);
+    setNewCatName("");
+    setCatMsg(null);
     resetSections();
     setModalOpen(true);
   }
@@ -1233,6 +1285,35 @@ export default function ProductsPage() {
     }
     setNewSubName("");
     setForm((f) => ({ ...f, subcategoryId: id }));
+  }
+
+  /* ---- Select / add category (presets + custom) ------------------- */
+  /** Select a category by name: an existing top-level category is
+   * selected at once; a preset (or custom name) the store does not
+   * have yet is created through the normal category create path and
+   * then selected. On failure the form is left exactly as it was
+   * and a clear error shows under the category field. */
+  async function selectCategoryByName(name: string) {
+    const clean = name.trim();
+    if (!clean || catBusyName) return;
+    const existing = topCategories.find(
+      (c) => c.name.trim().toLowerCase() === clean.toLowerCase()
+    );
+    if (existing) {
+      setCatMsg(null);
+      setForm((f) => ({ ...f, categoryId: existing.id, subcategoryId: "" }));
+      return;
+    }
+    setCatBusyName(clean);
+    setCatMsg(null);
+    const { id, error } = await d.addCategoryWithId(clean);
+    setCatBusyName(null);
+    if (!id) {
+      setCatMsg(error ?? `Could not add the category "${clean}" — try again.`);
+      return;
+    }
+    setNewCatName("");
+    setForm((f) => ({ ...f, categoryId: id, subcategoryId: "" }));
   }
 
   /* ---- Slug uniqueness (DB check before saving) ------------------- */
@@ -2239,14 +2320,25 @@ export default function ProductsPage() {
                             void d.refresh({ silent: true });
                           }
                         }}
-                        onChange={(e) =>
-                          setForm((f) => ({ ...f, categoryId: e.target.value, subcategoryId: "" }))
-                        }
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          /* A preset the store does not have yet is
+                             created, then selected. */
+                          if (v.startsWith("preset:")) {
+                            void selectCategoryByName(v.slice("preset:".length));
+                            return;
+                          }
+                          setCatMsg(null);
+                          setForm((f) => ({ ...f, categoryId: v, subcategoryId: "" }));
+                        }}
                         className={proInput}
                       >
                         <option value="">Select a category</option>
-                        {topCategories.map((c) => (
-                          <option key={c.id} value={c.id}>
+                        {categoryChoices.map((c) => (
+                          <option
+                            key={c.name}
+                            value={c.id ?? `preset:${c.name}`}
+                          >
                             {c.name}
                           </option>
                         ))}
@@ -2260,6 +2352,70 @@ export default function ProductsPage() {
                         className={proInput}
                       />
                     </Field>
+                  </div>
+                  {/* Preset categories: tap to select, like preset
+                      sizes — a new store always has categories to
+                      choose from. Selecting one the store does not
+                      have yet creates it and selects it. */}
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50/70 p-3.5">
+                    <p className="text-[14px] font-extrabold text-gray-900">
+                      Select Category{" "}
+                      <span className="text-[12px] font-semibold text-gray-400">
+                        — tap a category to choose it
+                      </span>
+                    </p>
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      {categoryChoices.map((c) => {
+                        const selected = c.id !== null && form.categoryId === c.id;
+                        const busy = catBusyName === c.name;
+                        return (
+                          <button
+                            key={c.name}
+                            type="button"
+                            aria-pressed={selected}
+                            disabled={catBusyName !== null}
+                            onClick={() => void selectCategoryByName(c.name)}
+                            className={cn(
+                              "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition disabled:opacity-60",
+                              selected
+                                ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
+                                : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
+                            )}
+                          >
+                            {selected && <Check size={14} />}
+                            {busy ? "Adding…" : c.name}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {/* Custom category, created and selected at once. */}
+                    <div className="mt-3 flex items-center gap-2">
+                      <input
+                        value={newCatName}
+                        onChange={(e) => setNewCatName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void selectCategoryByName(newCatName);
+                          }
+                        }}
+                        disabled={catBusyName !== null}
+                        placeholder="New category name, e.g. Baby Products"
+                        aria-label="New category name"
+                        className={cn(proInput, "h-11 bg-white")}
+                      />
+                      <button
+                        type="button"
+                        disabled={catBusyName !== null || !newCatName.trim()}
+                        onClick={() => void selectCategoryByName(newCatName)}
+                        className="min-h-[44px] shrink-0 whitespace-nowrap rounded-full bg-gray-900 px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-gray-800 disabled:opacity-40"
+                      >
+                        + Add Category
+                      </button>
+                    </div>
+                    {catMsg && (
+                      <p className="mt-2 text-[12px] font-bold text-red-600">{catMsg}</p>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field
