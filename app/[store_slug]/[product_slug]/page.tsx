@@ -516,6 +516,12 @@ export default function ProductLandingPage() {
   const [variantOpen, setVariantOpen] = useState(true);
   const [reviewsAll, setReviewsAll] = useState(false);
   const [relatedAll, setRelatedAll] = useState(false);
+  /* Md (2026-12-12): the checkout/order form must NOT be visible
+   * all the time on the normal product page — it appears only when
+   * the customer taps Buy Now or Add to Cart (scrollToForm reveals
+   * it), and stays visible after that. LP mode ignores this state:
+   * the landing-page renderer hosts the form visibly as before. */
+  const [checkoutRevealed, setCheckoutRevealed] = useState(false);
   const [qty, setQty] = useState(1);
   /* M7 (§5D): one selected value per variant axis, generalised from
    * the old size/color-only state. {} = nothing chosen yet. */
@@ -1776,6 +1782,18 @@ export default function ProductLandingPage() {
      * for the sticky header button and the landing-page renderer's
      * Order Now buttons. */
     sendLpEvent("cta_click");
+    /* Md (2026-12-12): reveal the hidden checkout form first (normal
+     * product page), then scroll it into view once it has rendered.
+     * In LP mode the form is already visible, so this only scrolls. */
+    if (!checkoutRevealed) {
+      setCheckoutRevealed(true);
+      window.setTimeout(() => {
+        document
+          .getElementById("order-form")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+      return;
+    }
     document.getElementById("order-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
@@ -4079,7 +4097,10 @@ export default function ProductLandingPage() {
           </section>
         )}
 
-        {!lpMode && purchaseSlot}
+        {/* Checkout/order form: hidden until the customer taps
+            Buy Now or Add to Cart (Md, 2026-12-12). LP mode hosts
+            the same slot visibly inside the renderer above. */}
+        {!lpMode && checkoutRevealed && purchaseSlot}
       </main>
 
       {/* Sticky bottom bar (non-LP only) — the reference page's fixed
