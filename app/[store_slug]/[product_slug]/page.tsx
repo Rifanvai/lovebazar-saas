@@ -532,6 +532,17 @@ export default function ProductLandingPage() {
    * account; seller replies from the dashboard). Message only,
    * no calling option on this page. */
   const [sellerChatOpen, setSellerChatOpen] = useState(false);
+  /* Md (2026-12-12): Daraz-style variant panel — tapping Buy Now or
+   * Add to Cart opens a bottom sheet (Color Family image tiles,
+   * Size/Package pills, Quantity stepper, Buy Now total button);
+   * the Order Summary Edit option reopens the same panel. The panel
+   * is the ONLY place colour selection + quantity live outside the
+   * order form (Md's order supersedes the master prompt's two
+   * removals inside this panel only — the page body is unchanged).
+   * null = closed; the value is which entry opened it. */
+  const [variantPanel, setVariantPanel] = useState<
+    null | "buy" | "cart" | "edit"
+  >(null);
   const [qty, setQty] = useState(1);
   /* M7 (§5D): one selected value per variant axis, generalised from
    * the old size/color-only state. {} = nothing chosen yet. */
@@ -1434,36 +1445,81 @@ export default function ProductLandingPage() {
       );
     });
   }
-  function pickOption(axis: string, value: string) {
-    const next = { ...selection };
-    if (next[axis] === value) delete next[axis];
-    else next[axis] = value;
-    /* MASTER (no colour UI): the Colour axis is never shown on the
-     * public page, but variant matching is exact-set — so whenever
-     * a visible option changes, the hidden colour is re-derived
-     * from the first in-stock combo matching the visible choices.
-     * LP mode keeps its own visible colour pills, so no derivation
-     * there. When no in-stock combo matches, the previous colour
-     * stays and the out-of-stock messaging below takes over. */
-    if (!lpMode) {
-      for (const ca of colorAxes) {
-        const match = variants.find(
-          (v) =>
-            v.stock > 0 &&
-            typeof v.options[ca] === "string" &&
-            v.options[ca] !== "" &&
-            Object.entries(next).every(
-              ([a, val]) => a === ca || v.options[a] === val
-            )
-        );
-        if (match) next[ca] = match.options[ca] as string;
+  /* Md (2026-12-12, variant panel): when one axis changes, adopt the
+   * first IN-STOCK combination carrying the new value, preferring
+   * the combination that keeps the most of the customer's other
+   * choices. This replaces the old hidden-colour re-derivation:
+   * colour is now chosen by the customer in the Buy Now panel, so
+   * picking a Size must never silently override their colour when
+   * that colour+size combination exists — other axes only move
+   * when the chosen combination itself has no stock. When no
+   * in-stock combination carries the value, the plain selection is
+   * kept and the out-of-stock messaging takes over. */
+  function adoptCombo(
+    axis: string,
+    value: string,
+    base: Record<string, string>
+  ): Record<string, string> {
+    let best: VariantCombo | undefined;
+    let bestScore = -1;
+    for (const v of variants) {
+      if (v.options[axis] !== value || v.stock <= 0) continue;
+      const score = Object.entries(base).filter(
+        ([a, val]) => a !== axis && v.options[a] === val
+      ).length;
+      if (score > bestScore) {
+        best = v;
+        bestScore = score;
       }
     }
-    setSelection(next);
+    return best ? { ...best.options } : { ...base, [axis]: value };
+  }
+  function clampQtyToSelection(next: Record<string, string>) {
     const matched = matchVariantCombo(variants, next);
     if (matched && matched.stock > 0) {
       setQty((q) => Math.min(q, Math.max(1, matched.stock)));
     }
+  }
+  function pickOption(axis: string, value: string) {
+    if (selection[axis] === value) {
+      const next = { ...selection };
+      delete next[axis];
+      setSelection(next);
+      return;
+    }
+    const next = hasRealVariants
+      ? adoptCombo(axis, value, selection)
+      : { ...selection, [axis]: value };
+    setSelection(next);
+    clampQtyToSelection(next);
+  }
+  /* Variant panel pick (Md, 2026-12-12): like Daraz, tapping the
+   * already-selected colour/size in the panel does NOT deselect it —
+   * the panel always carries a complete selection. Changing the
+   * variant changes the subtotal, so an applied coupon (validated
+   * against the old subtotal) is cleared, same rule as changeQty. */
+  function panelPick(axis: string, value: string) {
+    if (selection[axis] === value) return;
+    if (couponDiscount !== null) clearCoupon();
+    const next = adoptCombo(axis, value, selection);
+    setSelection(next);
+    clampQtyToSelection(next);
+  }
+  /* Panel option availability: a colour/size is only disabled when
+   * NO in-stock combination carries it at all — picking it adopts a
+   * valid combination (adoptCombo), so every size and colour the
+   * seller configured stays tappable while any stock exists. */
+  function panelValueHasStock(axis: string, value: string): boolean {
+    return variants.some((v) => v.options[axis] === value && v.stock > 0);
+  }
+  /* Colour tile image: the seller's own image for that colour (first
+   * combination of the colour that has one), else the product's
+   * main image — never an invented image. */
+  function colorTileImage(axis: string, value: string): string {
+    const withImage = variants.find(
+      (v) => v.options[axis] === value && v.image?.trim()
+    );
+    return withImage?.image?.trim() || images[0] || "";
   }
 
   /* ---- Review form: POSTs to /api/reviews (stored as 'pending') ---- */
@@ -1564,20 +1620,36 @@ export default function ProductLandingPage() {
    * Material, Model, then A–Z). */
   const axes = useMemo(() => variantAxesOf(variants), [variants]);
   const allAxesSelected = axes.every((a) => Boolean(selection[a]?.trim()));
-  /* MASTER (no colour UI): the public page shows one pill row per
+  /* MASTER + Md (2026-12-12): the page BODY shows one pill row per
    * NON-colour axis only ("Select Package" / "Select Size" /
-   * "Select Model"). The Colour axis stays in the data + selection
-   * (auto-derived in pickOption) but is never displayed. */
+   * "Select Model") — colour selection lives in the Buy Now variant
+   * panel (Color Family tiles), never as a body section. */
   const displayAxes = useMemo(
     () => axes.filter((a) => !isColorAxisName(a)),
     [axes]
   );
   const colorAxes = useMemo(() => axes.filter(isColorAxisName), [axes]);
+  /* Panel section order (Daraz reference): Color Family first, then
+   * Size, then every other axis (Package / Model / custom) as pills. */
+  const panelAxes = useMemo(
+    () => [
+      ...colorAxes,
+      ...axes.filter((a) => a === "Size"),
+      ...axes.filter((a) => a !== "Size" && !colorAxes.includes(a)),
+    ],
+    [axes, colorAxes]
+  );
+  /* Selected-values line in the panel header, Daraz-style
+   * ("Beige, M" — values only, colour first). */
+  const panelSelectedText = panelAxes
+    .map((a) => selection[a]?.trim())
+    .filter(Boolean)
+    .join(", ");
   const visibleAxesSelected = displayAxes.every((a) =>
     Boolean(selection[a]?.trim())
   );
-  /* Whether ANY in-stock combo matches the VISIBLE selection —
-   * the honest out-of-stock test when the colour is hidden. */
+  /* Whether ANY in-stock combo matches the BODY-visible selection —
+   * the honest out-of-stock test for the body pill rows. */
   const visibleMatchExists = useMemo(
     () =>
       !hasRealVariants ||
@@ -1602,7 +1674,7 @@ export default function ProductLandingPage() {
   const variantOutOfStock =
     hasRealVariants && allAxesSelected && (selectedVariant?.stock ?? 0) <= 0;
   /* MASTER: the variant is unorderable when no in-stock combination
-   * matches the visible selection either (hidden colour). */
+   * matches the body-visible selection either. */
   const variantNoStock =
     variantOutOfStock ||
     (hasRealVariants && visibleAxesSelected && !visibleMatchExists);
@@ -2945,8 +3017,25 @@ export default function ProductLandingPage() {
                   <h3 className="text-base font-extrabold text-gray-900">
                     Order Summary
                   </h3>
-                  <span className="shrink-0 rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-700">
-                    1 product
+                  <span className="flex shrink-0 items-center gap-2">
+                    {/* Md (2026-12-12): Edit from the Order Summary —
+                        reopens the variant panel so the customer can
+                        change colour / size / quantity here; the
+                        summary lines + total update from the same
+                        selection state. LP mode keeps its in-form
+                        pickers, so no Edit entry there. */}
+                    {!lpMode && (
+                      <button
+                        type="button"
+                        onClick={() => setVariantPanel("edit")}
+                        className="rounded-full border border-[#F85606] px-3 py-1 text-xs font-bold text-[#F85606]"
+                      >
+                        Edit
+                      </button>
+                    )}
+                    <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-700">
+                      1 product
+                    </span>
                   </span>
                 </div>
 
@@ -2954,7 +3043,7 @@ export default function ProductLandingPage() {
                 <div className="mt-4 flex gap-3 border-b border-gray-100 pb-4">
                   {images.length > 0 ? (
                     <img
-                      src={images[0]}
+                      src={displayedImage || images[0]}
                       alt={product.title}
                       className="h-16 w-16 shrink-0 rounded-lg border border-gray-100 object-cover"
                     />
@@ -3612,13 +3701,14 @@ export default function ProductLandingPage() {
             {/* Choose Your Variant — PACKAGE pills (Standard selected
                 with orange border + check / Premium / Gift Box —
                 whichever the product actually has) plus any other
-                genuinely configured axes (Size, Model), same pill
-                style, one row per axis. NO colour selection: the
-                Colour axis is never shown (see pickOption — it is
-                auto-derived from the first in-stock combo). Hidden
-                entirely when the product has no variants. NO
-                quantity selector and NO Total Price row on this page
-                — quantity lives in the order form below. */}
+                genuinely configured non-colour axes (Size, Model),
+                same pill style, one row per axis. Colour selection
+                is NOT a body section (Md, 2026-12-12): colours are
+                chosen in the Buy Now variant panel (Color Family
+                tiles). Hidden entirely when the product has no
+                variants. NO quantity selector and NO Total Price row
+                on the page body — quantity lives in the panel + the
+                order form below. */}
             {hasRealVariants && displayAxes.length > 0 && (
               <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
                 <button
@@ -4158,15 +4248,17 @@ export default function ProductLandingPage() {
 
       {/* Sticky bottom bar (non-LP only) — the reference page's fixed
           bar: Store | Chat | Add to Cart (yellow) | Buy Now (orange).
-          BOTH buttons open the REAL COD order form (#order-form via
-          scrollToForm): there is NO real cart system in the codebase
-          (no cart store, no /api/cart — the homepage "+ Cart" and the
-          demo page's cart are local demo UI only), and Md forbade
-          changing the checkout, so no cart is built here. Chat opens
-          the real pre-order seller chat (Md, 2026-12-12: message
-          only, no calling). When the product (or the chosen variant)
-          is out of stock both are disabled and Buy Now reads
-          "Out of Stock". The bar respects the mobile safe area
+          BOTH buttons open the Daraz-style variant panel first (Md,
+          2026-12-12: "বাই নাও চাপলে দেখাবে" — colour/size/quantity
+          selection appears on Buy Now, not as a page section);
+          confirming in the panel reveals the REAL COD order form
+          (#order-form via scrollToForm): there is NO real cart
+          system in the codebase, and Md forbade changing the
+          checkout, so no cart is built here. Chat opens the real
+          pre-order seller chat (message only, no calling). When the
+          product (or the chosen variant) is out of stock both are
+          disabled and Buy Now reads "Out of Stock" — no panel. The
+          bar respects the mobile safe area
           (env(safe-area-inset-bottom)) and the page has pb-36 so it
           never covers product info. */}
       {!lpMode && (
@@ -4198,8 +4290,21 @@ export default function ProductLandingPage() {
             </button>
             <button
               type="button"
-              onClick={scrollToForm}
-              disabled={stickyOutOfStock}
+              onClick={() => {
+                /* Panel open: the same bottom-bar buttons confirm
+                   (Md: no extra Buy Now inside the panel) — close
+                   the panel and reveal/scroll to the order form
+                   with the chosen variant + quantity. */
+                if (variantPanel !== null) {
+                  setVariantPanel(null);
+                  scrollToForm();
+                } else {
+                  setVariantPanel("cart");
+                }
+              }}
+              disabled={
+                stickyOutOfStock || (variantPanel !== null && variantInvalid)
+              }
               className="h-[42px] min-w-0 flex-1 whitespace-nowrap rounded-full text-[13px] font-bold text-[#111] disabled:opacity-40"
               style={{ backgroundColor: YELLOW }}
             >
@@ -4207,13 +4312,237 @@ export default function ProductLandingPage() {
             </button>
             <button
               type="button"
-              onClick={scrollToForm}
-              disabled={stickyOutOfStock}
+              onClick={() => {
+                if (variantPanel !== null) {
+                  setVariantPanel(null);
+                  scrollToForm();
+                } else {
+                  setVariantPanel("buy");
+                }
+              }}
+              disabled={
+                stickyOutOfStock || (variantPanel !== null && variantInvalid)
+              }
               className="h-[42px] min-w-0 flex-[1.3] whitespace-nowrap rounded-full text-[13px] font-bold text-white disabled:opacity-40"
               style={{ backgroundColor: BRAND }}
             >
               {stickyOutOfStock ? "Out of Stock" : "Buy Now"}
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Variant panel (Md, 2026-12-12 — Daraz reference): bottom
+          sheet opened by Buy Now / Add to Cart, and reopened by the
+          Order Summary Edit option. Header: thumbnail + price +
+          strikethrough old price + selected colour/size text.
+          Color Family = image tile per colour (seller's colour
+          image, else main product image), selected tile orange
+          border + light pink background. Size / Package / other
+          axes = pills. Quantity stepper bounded by the chosen
+          variant's stock. The panel has NO Buy Now button of its
+          own (Md, 2026-12-12: "নিচে বাই নাও অপশন এমনিতেই থাকবে।
+          এক্সট্রা করে আর বাই নাও অপশন বসাবে না") — the fixed
+          bottom bar stays visible below the panel, and tapping its
+          Buy Now again confirms: panel closes, COD order form
+          reveals with the chosen variant + quantity (same selection
+          state the summary + submit already read). X dismisses
+          without ordering. Products with no variants show quantity
+          only. */}
+      {variantPanel !== null && !lpMode && (
+        <div
+          className="fixed inset-x-0 top-0 z-[80] bg-black/50"
+          style={{
+            bottom: "calc(62px + env(safe-area-inset-bottom))",
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Choose variant"
+          onClick={() => setVariantPanel(null)}
+        >
+          <div
+            className="absolute bottom-0 left-1/2 flex max-h-full w-full max-w-3xl -translate-x-1/2 flex-col rounded-t-3xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4 pt-4">
+              {/* Header */}
+              <div className="flex items-start gap-3">
+                {displayedImage ? (
+                  <img
+                    src={displayedImage}
+                    alt={product.title}
+                    className="h-[72px] w-[72px] shrink-0 rounded-lg border border-gray-100 object-cover"
+                  />
+                ) : (
+                  <div className="flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-lg bg-gray-100 text-xs text-gray-500">
+                    No image
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  {hasDiscount && (
+                    <p className="text-[13px] font-bold" style={{ color: BRAND }}>
+                      {fmt(savings)} off
+                    </p>
+                  )}
+                  <p
+                    className="text-[24px] font-extrabold leading-tight"
+                    style={{ color: BRAND }}
+                  >
+                    {fmt(unitPrice)}
+                  </p>
+                  {hasDiscount && (
+                    <p className="text-[13px] text-gray-400 line-through">
+                      {fmt(product.regular_price)}
+                    </p>
+                  )}
+                  <p className="mt-0.5 truncate text-[13px] text-gray-500">
+                    {panelSelectedText || product.title}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVariantPanel(null)}
+                  aria-label="Close"
+                  className="shrink-0 rounded-full p-1 text-[22px] leading-none text-gray-400"
+                >
+                  ×
+                </button>
+              </div>
+
+              {/* Axis sections: Color Family tiles, then pills */}
+              {hasRealVariants &&
+                panelAxes.map((axis) => {
+                  const isColor = colorAxes.includes(axis);
+                  return (
+                    <div key={axis} className="mt-4 border-t border-gray-100 pt-4">
+                      <p className="text-[16px] font-extrabold text-gray-900">
+                        {isColor ? "Color Family" : axis}
+                      </p>
+                      {isColor ? (
+                        <div className="mt-3 grid grid-cols-3 gap-2.5">
+                          {variantValuesOf(variants, axis).map((value) => {
+                            const selected = selection[axis] === value;
+                            const tileImg = colorTileImage(axis, value);
+                            return (
+                              <button
+                                key={value}
+                                type="button"
+                                disabled={!panelValueHasStock(axis, value)}
+                                onClick={() => panelPick(axis, value)}
+                                aria-pressed={selected}
+                                className={`overflow-hidden rounded-lg border text-left disabled:cursor-not-allowed disabled:opacity-40 ${
+                                  selected
+                                    ? "border-[#F85606] bg-[#FFF1E8]"
+                                    : "border-gray-200 bg-white"
+                                }`}
+                              >
+                                {tileImg ? (
+                                  <img
+                                    src={tileImg}
+                                    alt={value}
+                                    className="aspect-square w-full object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-xs text-gray-500">
+                                    {value}
+                                  </span>
+                                )}
+                                <span
+                                  className={`block truncate px-1 py-1.5 text-center text-[13px] ${
+                                    selected
+                                      ? "font-bold text-[#F85606]"
+                                      : "font-semibold text-gray-600"
+                                  }`}
+                                >
+                                  {value}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          {variantValuesOf(variants, axis).map((value) => {
+                            const selected = selection[axis] === value;
+                            return (
+                              <button
+                                key={value}
+                                type="button"
+                                disabled={!panelValueHasStock(axis, value)}
+                                onClick={() => panelPick(axis, value)}
+                                aria-pressed={selected}
+                                className={`min-w-[72px] rounded-md border px-4 py-2.5 text-[14px] disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                  selected
+                                    ? "border-[#F85606] bg-[#FFF1E8] font-bold text-[#F85606]"
+                                    : "border-gray-300 bg-white font-semibold text-gray-700"
+                                }`}
+                              >
+                                {value}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+              {/* Quantity */}
+              <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-4">
+                <span className="text-[16px] font-extrabold text-gray-900">
+                  Quantity
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    onClick={() => changeQty(Math.max(1, qty - 1))}
+                    disabled={qty <= 1}
+                    className="flex h-9 w-9 items-center justify-center rounded-md bg-gray-100 text-lg font-bold text-gray-700 disabled:opacity-40"
+                  >
+                    −
+                  </button>
+                  <span className="w-8 text-center text-[15px] font-extrabold">
+                    {qty}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    onClick={() => changeQty(Math.min(maxQty, qty + 1))}
+                    disabled={qty >= maxQty || !inStock}
+                    className="flex h-9 w-9 items-center justify-center rounded-md bg-gray-100 text-lg font-bold text-gray-700 disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </span>
+              </div>
+              {variantNoStock && (
+                <p className="mt-2 text-xs font-semibold text-red-600">
+                  This variant combination is out of stock — please choose another.
+                </p>
+              )}
+              {hasRealVariants && !allAxesSelected && (
+                <p className="mt-2 text-xs text-gray-500">
+                  Please choose {panelAxes.filter((a) => !selection[a]).join(", ")}.
+                </p>
+              )}
+              {/* Running total (display only — confirming is the
+                  bottom bar's Buy Now, per Md; no extra button). */}
+              <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-3">
+                <span className="text-[14px] font-bold text-gray-700">
+                  Total ({fmt(unitPrice)} × {qty})
+                </span>
+                <span
+                  className="text-[18px] font-extrabold"
+                  style={{ color: BRAND }}
+                >
+                  {fmt(subtotal)}
+                </span>
+              </div>
+              <p className="mt-1 text-right text-xs text-gray-500">
+                Tap Buy Now below to continue
+              </p>
+            </div>
           </div>
         </div>
       )}

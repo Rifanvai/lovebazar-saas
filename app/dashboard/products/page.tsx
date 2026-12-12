@@ -2732,8 +2732,12 @@ export default function ProductsPage() {
                   <p className="text-[12px] text-gray-500">
                     Add options like Size, Color or Package with their values — every
                     combination gets its own stock, price, SKU and image.
-                    A Package option (Standard / Premium / Gift Box) shows as
-                    package pills on the product page. Leave this empty when
+                    When the customer taps Buy Now, a panel shows all your
+                    colours as image tiles (set each colour combination&apos;s
+                    image below) and all your sizes as buttons, so add every
+                    size and colour the product comes in. A Package option
+                    (Standard / Premium / Gift Box) shows as package buttons
+                    in the same panel. Leave this empty when
                     the product has no variants: it keeps one price and one
                     stock level.
                   </p>
