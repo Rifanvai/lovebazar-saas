@@ -60,7 +60,7 @@ const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app";
 
 /** Fixed brand colours (D1): Daraz orange + dashboard navy. */
-const PRIMARY = "#F85606";
+const PRIMARY = "#2563EB";
 const NAVY = "#0A1B3D";
 
 /** How many products a homepage section shows at most. */
@@ -193,24 +193,24 @@ function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string;
       <a href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={img} alt={p.title} loading="lazy" className="aspect-[4/5] w-full object-cover" />
+          <img src={img} alt={p.title} loading="lazy" className="aspect-square w-full object-cover" />
         ) : (
-          <span className="flex aspect-[4/5] w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
+          <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
             No image
           </span>
         )}
       </a>
       <div className="flex flex-1 flex-col px-2.5 pb-2.5 pt-2 text-center">
-        <p className="text-lg font-extrabold leading-tight text-gray-900">Tk {price.toLocaleString("en-IN")}</p>
+        <p className="text-xl font-bold leading-tight text-gray-900">Tk {price.toLocaleString("en-IN")}</p>
         <a href={productLink}>
-          <h3 className="mt-0.5 line-clamp-2 min-h-[2.25rem] text-sm font-medium leading-snug text-gray-900">{p.title}</h3>
+          <h3 className="mt-0.5 line-clamp-2 min-h-[2.5rem] text-base font-normal leading-snug text-gray-900">{p.title}</h3>
         </a>
         {outOfStock ? (
           <button type="button" disabled className="mx-auto mt-2 cursor-not-allowed rounded-lg border border-gray-300 px-4 py-1.5 text-center text-[13px] font-bold text-gray-400">
             {STR[lang].outStock}
           </button>
         ) : (
-          <a href={productLink} className="mx-auto mt-2 rounded-lg bg-blue-600 px-4 py-1.5 text-center text-[13px] font-bold text-white transition hover:bg-blue-700">
+          <a href={productLink} className="mx-auto mt-2 rounded-md border border-blue-600 px-4 py-1.5 text-center text-[13px] font-bold text-blue-600 transition hover:bg-blue-600 hover:text-white">
             {STR[lang].addCart}
           </a>
         )}
@@ -552,19 +552,19 @@ function VendorStorefrontPageInner() {
   const gridCls = "grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4";
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
+    <main className="min-h-screen bg-[#f9fafb]">
       {/* ---------- 2. Header (RelaxPro-style, Md 2026-12-12) ----------
           White bar: store name bold left, globe EN + cart right;
           big rounded search bar with blue button below. Middle
           (categories/sections/products) unchanged. Cart: no real
           cart exists (COD-only) — honest toast, never invented. */}
-      <header className="rounded-2xl border border-gray-200 bg-white px-5 py-4 shadow-sm">
-        <div className="flex items-center gap-3">
+      <header className="border-b border-gray-200 bg-white">
+        <div className="mx-auto flex h-14 max-w-6xl items-center gap-3 px-4">
           {displayLogo && (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={displayLogo} alt={displayName} className="h-10 w-10 shrink-0 rounded-xl object-cover" />
           )}
-          <h1 className="min-w-0 flex-1 truncate text-xl font-extrabold tracking-tight text-gray-900 sm:text-2xl">
+          <h1 className="min-w-0 flex-1 truncate text-xl font-bold tracking-tight text-gray-900">
             {displayName}
           </h1>
           <button type="button" onClick={toggleLang} className="flex shrink-0 items-center gap-1.5 rounded-full px-1 py-1 text-sm font-bold text-gray-800 hover:bg-gray-100" aria-label={lang === "en" ? "বাংলায় দেখুন" : "View in English"}>
@@ -584,40 +584,48 @@ function VendorStorefrontPageInner() {
             </svg>
           </button>
         </div>
+      </header>
+      <div className="mx-auto max-w-6xl px-4 pb-10 pt-5">
         {/* Search — same live in-store filter, reference styling. */}
-        <label className="mt-4 flex items-center gap-2 rounded-2xl border border-gray-200 bg-white p-1.5 pl-5 shadow-sm focus-within:border-blue-500">
+        <label className="flex h-14 items-center gap-2 rounded-2xl border border-gray-200 bg-white p-1 pl-5 shadow-sm focus-within:border-blue-500">
           <span className="sr-only">Search products in this store</span>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={t.search}
-            className="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-none placeholder:text-gray-400"
+            className="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-none placeholder:text-base placeholder:text-gray-400"
           />
-          <span className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white" aria-hidden="true">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white" aria-hidden="true">
             <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" /></svg>
           </span>
         </label>
-      </header>
 
       {/* Category tiles (reference, Md 2026-12-12): All products tile
           first, blue border when selected; then category tiles with
           a real product image. No banner/thumbnail anywhere. */}
       <div className="mt-5 flex gap-3 overflow-x-auto pb-1" role="navigation" aria-label="Product categories">
         <a href={`/${vendor.store_slug}`} aria-current={!activeCategory ? "true" : undefined}
-          className={`relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-gray-100 to-gray-300 ${!activeCategory ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
-          <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/40 to-transparent px-2 pb-1.5 pt-6 text-center text-sm font-bold text-white">{t.allProducts}</span>
+          className={`relative h-[120px] w-[120px] shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-gray-200 via-gray-300 to-gray-400 ${!activeCategory ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
+          <span className="absolute inset-0 flex items-center justify-center pb-5 text-gray-500" aria-hidden="true">
+            <svg className="h-9 w-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m5 19 5-5 3 3 3-3 3 3" /></svg>
+          </span>
+          <span className="absolute inset-x-0 bottom-0 px-2 pb-1.5 text-left text-sm font-bold text-white">{t.allProducts}</span>
         </a>
         {categoriesWithProducts.map(({ c }) => {
           const isActive = activeCategory?.id === c.id;
           const tileImg = products.find((pr) => pr.category_id === c.id && pr.images?.[0])?.images?.[0];
           return (
             <a key={c.id} href={`/${vendor.store_slug}?category=${c.slug}`} aria-current={isActive ? "true" : undefined}
-              className={`relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-gray-100 ${isActive ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
-              {tileImg && (
+              className={`relative h-[120px] w-[120px] shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-gray-200 via-gray-300 to-gray-400 ${isActive ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
+              {tileImg ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={tileImg} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+                <img src={tileImg} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-70" />
+              ) : (
+                <span className="absolute inset-0 flex items-center justify-center pb-5 text-gray-500" aria-hidden="true">
+                  <svg className="h-9 w-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m5 19 5-5 3 3 3-3 3 3" /></svg>
+                </span>
               )}
-              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/50 to-transparent px-2 pb-1.5 pt-6 text-center text-sm font-bold text-white">{c.name}</span>
+              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/45 to-transparent px-2 pb-1.5 pt-6 text-left text-sm font-bold text-white">{c.name}</span>
             </a>
           );
         })}
@@ -628,14 +636,14 @@ function VendorStorefrontPageInner() {
           real discount exists) and stock/availability from the
           record. "Order Now" links to the product page's COD form —
           no Add to Cart (D2). Pagination: 12 per page. ---------- */}
-      <div id="products" className="mt-5 flex items-center gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-3.5 shadow-sm">
-        <h2 className="min-w-0 flex-1 truncate text-lg font-bold text-gray-900">
+      <div id="products" className="mt-5 flex h-16 items-center gap-2 rounded-2xl border border-gray-200 bg-white px-4 shadow-sm sm:gap-3 sm:px-5">
+        <h2 className="shrink-0 whitespace-nowrap text-base font-semibold text-gray-900 sm:text-lg">
           {activeCategory ? activeCategory.name : t.allProductsTitle}
         </h2>
-        <label className="flex shrink-0 items-center gap-2 text-[15px] text-gray-800">
+        <label className="ml-auto flex shrink-0 items-center gap-2 text-[15px] text-gray-800">
           {t.sortBy}
           <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}
-            className="rounded-xl border border-gray-300 bg-white px-3 py-2 text-[15px] font-medium text-gray-900 outline-none focus:border-blue-500">
+            className="w-[118px] rounded-xl border border-gray-300 bg-white px-2.5 py-2 text-[15px] font-medium text-gray-900 outline-none focus:border-blue-500 sm:w-auto sm:px-3">
             <option value="default">{t.def}</option>
             <option value="price-asc">{t.lowHigh}</option>
             <option value="price-desc">{t.highLow}</option>
@@ -755,7 +763,9 @@ function VendorStorefrontPageInner() {
           Real data only: address/email/phone shown only when the
           seller set them. Policy items open honest in-page text —
           no dead links. ---------- */}
-      <footer className="mt-12 rounded-t-2xl border border-gray-200 bg-white px-6 pb-6 pt-8">
+      </div>
+      <footer className="border-t border-gray-200 bg-white">
+        <div className="mx-auto max-w-6xl px-4 pb-6 pt-8">
         <p className="text-xl font-extrabold text-gray-900">{displayName}</p>
         <div className="mt-4 space-y-2.5 text-[15px] text-gray-600">
           {(vendor.business_address ?? "").trim() && (
@@ -787,6 +797,7 @@ function VendorStorefrontPageInner() {
         </div>
         <div className="mt-8 border-t border-gray-200 pt-5">
           <p className="text-sm text-gray-600">© {t.poweredBy} {displayName} | {new Date().getFullYear()}</p>
+        </div>
         </div>
       </footer>
 

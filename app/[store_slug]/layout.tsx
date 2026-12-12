@@ -28,9 +28,12 @@
  * is unaffected.
  */
 
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { createClient } from "@supabase/supabase-js";
+
+/** Store top white like reference (Md 2026-12-12): no orange browser bar. */
+export const viewport: Viewport = { themeColor: "#ffffff" };
 
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app";
