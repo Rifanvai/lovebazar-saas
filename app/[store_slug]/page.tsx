@@ -1,4 +1,5 @@
 "use client";
+import { ProductGridSkeleton, Skeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Universal Storefront (Module M1).
@@ -589,8 +590,16 @@ function VendorStorefrontPageInner() {
   /* ---------- States ---------- */
   if (loading) {
     return (
-      <main className="mx-auto max-w-6xl px-4 py-10">
-        <p className="text-center text-sm text-gray-500">Loading store…</p>
+      <main className="mx-auto max-w-6xl px-4 py-6">
+        <div aria-hidden="true" className="mb-5 flex items-center gap-3">
+          <Skeleton className="h-14 w-14 shrink-0 rounded-2xl" />
+          <div className="flex-1 space-y-2">
+            <Skeleton className="h-5 w-44 max-w-full rounded" />
+            <Skeleton className="h-3.5 w-64 max-w-full rounded" />
+          </div>
+        </div>
+        <Skeleton className="mb-5 h-36 w-full rounded-2xl sm:h-44" />
+        <ProductGridSkeleton count={8} />
       </main>
     );
   }
@@ -990,8 +999,16 @@ export default function VendorStorefrontPage() {
   return (
     <Suspense
       fallback={
-        <main className="mx-auto max-w-6xl px-4 py-10">
-          <p className="text-center text-sm text-gray-500">Loading store…</p>
+        <main className="mx-auto max-w-6xl px-4 py-6">
+          <div aria-hidden="true" className="mb-5 flex items-center gap-3">
+            <Skeleton className="h-14 w-14 shrink-0 rounded-2xl" />
+            <div className="flex-1 space-y-2">
+              <Skeleton className="h-5 w-44 max-w-full rounded" />
+              <Skeleton className="h-3.5 w-64 max-w-full rounded" />
+            </div>
+          </div>
+          <Skeleton className="mb-5 h-36 w-full rounded-2xl sm:h-44" />
+          <ProductGridSkeleton count={8} />
         </main>
       }
     >

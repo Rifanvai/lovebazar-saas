@@ -1,4 +1,5 @@
 "use client";
+import { ProductGridSkeleton } from "@/components/skeleton";
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -41,6 +42,14 @@ export default function DarazCloneHomepage() {
   const [query, setQuery] = useState("");
   const [phIdx, setPhIdx] = useState(0);
   const [tab, setTab] = useState<TabKey>("foryou");
+  /* Quick-action strip filter (Fashion / Beauty / Official Mobile /
+   * Best Choice): a real category/keyword filter over the same
+   * real grid, cleared by tapping a filter tab or searching. */
+  const [quick, setQuick] = useState<string | null>(null);
+  /* Voucher Max: product id -> a real applicable voucher exists
+   * (checked through /api/coupons/available, same rules as
+   * checkout). null = not checked yet. */
+  const [voucherMap, setVoucherMap] = useState<Record<string, boolean> | null>(null);
   /* Real store products for the Daraz-model feed. Loaded once on
    * mount through the public read path (lib/real-products.ts); an
    * empty array on any failure. realLoaded separates "still
@@ -64,6 +73,29 @@ export default function DarazCloneHomepage() {
       cancelled = true;
     };
   }, []);
+  useEffect(() => {
+    if (tab !== "voucher" || voucherMap !== null || realProducts.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const entries = await Promise.all(
+        realProducts.map(async (r) => {
+          try {
+            const res = await fetch(
+              `/api/coupons/available?vendor_id=${encodeURIComponent(r.vendorId)}&subtotal=${r.price}`
+            );
+            const data = (await res.json()) as { available?: boolean };
+            return [r.id, data.available === true] as const;
+          } catch {
+            return [r.id, false] as const;
+          }
+        })
+      );
+      if (!cancelled) setVoucherMap(Object.fromEntries(entries));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, voucherMap, realProducts]);
   const [cart, setCart] = useState<RealProduct[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState("");
@@ -159,18 +191,59 @@ export default function DarazCloneHomepage() {
   const q = query.trim().toLowerCase();
 
   /** Real store products, newest first. The filter tabs filter this
-   * real grid: For You and Fast Delivery show every real product;
-   * Voucher Max and Daily Deals show real products with a real
-   * discount. Search finds real products whatever tab is active,
+   * real grid: For You shows every real product; Daily Deals only
+   * real discounts (biggest first); Voucher Max only products with
+   * a real applicable voucher; Fast Delivery sorts by the real
+   * inside-Dhaka delivery charge (free first). Search finds real
+   * products whatever tab is active,
    * because a search must find them (products cannot live only
    * inside stores). */
   const realFiltered = useMemo(() => {
     if (q) return realProducts.filter((r) => matchesRealProduct(r, q));
-    if (tab === "voucher" || tab === "daily") {
-      return realProducts.filter((r) => r.discount > 0);
+    if (quick) {
+      if (quick === "Best Choice") {
+        return [...realProducts].sort(
+          (a, b) =>
+            b.sold - a.sold ||
+            (b.rating?.avg ?? 0) - (a.rating?.avg ?? 0) ||
+            b.discount - a.discount
+        );
+      }
+      const needle =
+        quick === "Fashion"
+          ? ["fashion", "clothing", "dress", "kurti", "saree", "panjabi", "t-shirt"]
+          : quick === "Beauty"
+            ? ["beauty", "skincare", "cosmetic", "serum"]
+            : ["mobile", "phone", "electronics", "earbuds", "speaker", "watch"];
+      return realProducts.filter((r) =>
+        needle.some((n) => matchesRealProduct(r, n))
+      );
+    }
+    if (tab === "daily") {
+      // Real strikethrough discount only, biggest discount first.
+      return realProducts
+        .filter((r) => r.discount > 0 && r.oldPrice !== null)
+        .sort((a, b) => b.discount - a.discount);
+    }
+    if (tab === "voucher") {
+      // Only products with a real applicable voucher (checked via
+      // the coupons API). Never a discount dressed up as a voucher.
+      if (voucherMap === null) return [];
+      return realProducts.filter((r) => voucherMap[r.id] === true);
+    }
+    if (tab === "fast") {
+      // Real delivery signal only: lowest inside-Dhaka delivery
+      // charge first (free delivery first of all). No invented
+      // delivery times; the card shows the real charge.
+      const charge = (r: RealProduct) =>
+        r.deliveryInside === 0 ||
+        (r.freeDeliveryAbove !== null && r.price >= r.freeDeliveryAbove)
+          ? 0
+          : (r.deliveryInside ?? Number.POSITIVE_INFINITY);
+      return [...realProducts].sort((a, b) => charge(a) - charge(b));
     }
     return realProducts;
-  }, [q, tab, realProducts]);
+  }, [q, tab, quick, voucherMap, realProducts]);
 
   const totalFound = realFiltered.length;
 
@@ -191,6 +264,17 @@ export default function DarazCloneHomepage() {
 
   const cartTotal = cart.reduce((s, p) => s + p.price, 0);
 
+  const onQuickAction = (label: string) => {
+    setQuery("");
+    if (label === "Mega Deals" || label === "12.12") {
+      setQuick(null);
+      setTab("daily");
+    } else {
+      setQuick(label);
+    }
+    feedRef.current?.scrollIntoView({ behavior: "smooth" });
+  };
+
   const collectVouchers = () => {
     if (collected) return;
     setCollected(true);
@@ -200,6 +284,7 @@ export default function DarazCloneHomepage() {
   const isSearching = query.trim().length > 0;
 
   const goToDeals = () => {
+    setQuick(null);
     setTab("daily");
     setQuery("");
     feedRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -238,7 +323,13 @@ export default function DarazCloneHomepage() {
     href: `/${r.storeSlug}/${r.slug}`,
     img: r.img,
     aspect: "aspect-square",
-    badges: [],
+    badges: [
+      ...(voucherMap?.[r.id] ? (["VOUCHER MAX"] as const) : []),
+      ...(r.deliveryInside === 0 ||
+      (r.freeDeliveryAbove !== null && r.price >= r.freeDeliveryAbove)
+        ? (["FREE DELIVERY"] as const)
+        : []),
+    ],
     title: r.title,
     coinTag: false,
     price: r.price,
@@ -251,7 +342,15 @@ export default function DarazCloneHomepage() {
         ? `${r.sold} Sold`
         : null,
     metaStar: r.rating !== null && r.rating.count > 0,
-    storeLine: `Sold by ${r.storeName}`,
+    storeLine:
+      !quick && tab === "fast"
+        ? r.deliveryInside === 0 ||
+          (r.freeDeliveryAbove !== null && r.price >= r.freeDeliveryAbove)
+          ? "Free delivery inside Dhaka"
+          : r.deliveryInside !== null
+            ? `Delivery inside Dhaka ${formatTaka(r.deliveryInside)}`
+            : `Sold by ${r.storeName}`
+        : `Sold by ${r.storeName}`,
   });
 
   const feedCard = (f: FeedCard, idx = 0) => (
@@ -389,7 +488,7 @@ export default function DarazCloneHomepage() {
         {/* ===== Section C: Quick-Action Icon Strip ===== */}
         <div className="flex gap-1 overflow-x-auto bg-white px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {QUICK_ACTIONS.map((a) => (
-            <button key={a.label} className="flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center">
+            <button key={a.label} onClick={() => onQuickAction(a.label)} className={`flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center ${quick === a.label ? "bg-pink-50" : ""}`}>
               <span
                 className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
                 style={{
@@ -612,9 +711,9 @@ export default function DarazCloneHomepage() {
           {TABS.map((t) => (
             <button
               key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${tab === t.key ? "border-b-2" : "text-gray-500"}`}
-              style={tab === t.key ? { color: PINK, borderColor: PINK } : undefined}
+              onClick={() => { setQuick(null); setTab(t.key); }}
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${!quick && tab === t.key ? "border-b-2" : "text-gray-500"}`}
+              style={!quick && tab === t.key ? { color: PINK, borderColor: PINK } : undefined}
             >
               {t.label}
             </button>
@@ -623,9 +722,9 @@ export default function DarazCloneHomepage() {
 
         <main className="columns-2 gap-2 px-[10px] pb-[110px] pt-2" style={{ backgroundColor: CANVAS }}>
           {!realLoaded && (
-            <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
-              Loading products…
-            </p>
+            <div className="mb-2 [column-span:all]">
+              <ProductGridSkeleton count={8} />
+            </div>
           )}
           {realLoaded && totalFound === 0 && isSearching && (
             <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
@@ -634,7 +733,15 @@ export default function DarazCloneHomepage() {
           )}
           {realLoaded && totalFound === 0 && !isSearching && realProducts.length > 0 && (
             <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
-              No products in this tab yet.
+              {quick
+                ? `No ${quick} products yet.`
+                : tab === "voucher"
+                  ? voucherMap === null
+                    ? "Checking vouchers…"
+                    : "No voucher products yet."
+                  : tab === "daily"
+                    ? "No deals with a discount yet."
+                    : "No products in this tab yet."}
             </p>
           )}
           {realLoaded && totalFound === 0 && !isSearching && realProducts.length === 0 && (

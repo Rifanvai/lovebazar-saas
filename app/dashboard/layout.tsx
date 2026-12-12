@@ -256,12 +256,12 @@ function Shell({ children }: { children: React.ReactNode }) {
   /* M7 (§15/D11): initial load shows a skeleton dashboard shell
      (sidebar + header + content blocks built from the shared
      Skeleton/SkeletonCard in _lib/ui.tsx) — neutral grey pulse
-     blocks, no fake numbers or text. The "Loading your dashboard…"
-     text stays for screen readers only. */
+     blocks, no fake numbers or text. Screen readers get a status
+     label only — no visible loading text (owner rule). */
   if (d.loading) {
     return (
       <div className="min-h-screen" style={{ backgroundColor: TOKENS.pageBg }}>
-        <p className="sr-only">Loading your dashboard…</p>
+        <p className="sr-only" role="status">Dashboard</p>
         <div className="flex">
           {/* Sidebar skeleton (desktop only — the mobile drawer is hidden until opened) */}
           <div className="hidden w-[260px] shrink-0 flex-col gap-3 p-4 lg:flex" aria-hidden="true">

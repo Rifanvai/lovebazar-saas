@@ -3706,7 +3706,6 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
     (order: OrderRow) => {
       setChatOrder(order);
       setChatMsgs([
-        { from: "system", text: "Loading messages…", at: "now" },
       ]);
       void loadChatMsgs(order);
     },

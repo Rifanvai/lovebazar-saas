@@ -14,6 +14,7 @@
  * never fake numbers.
  */
 "use client";
+import { LinesSkeleton, ListSkeleton } from "@/components/skeleton";
 
 import { Fragment, useRef, useState } from "react";
 import Link from "next/link";
@@ -85,7 +86,7 @@ function LpStatusPill({ visibility }: { visibility: LpVisibility }) {
  * honest "no visits yet" line, never invented numbers. */
 function LpStatsPanel({ stats, loading }: { stats: LpStats | undefined; loading: boolean }) {
   if (loading && !stats) {
-    return <p className="text-[12px] text-gray-500">Loading stats…</p>;
+    return <LinesSkeleton lines={2} />;
   }
   if (!stats) {
     return <p className="text-[12px] text-gray-500">Stats could not be loaded. Try again.</p>;
@@ -331,9 +332,7 @@ export default function LandingPagesPage() {
           title="Product Landing Pages"
           subtitle="One primary landing page per product, plus extra campaign pages when you need them."
         />
-        <Card className="px-4 py-10 text-center text-[13px] font-semibold text-gray-500">
-          Loading your landing pages…
-        </Card>
+        <ListSkeleton rows={4} />
       </div>
     );
   }

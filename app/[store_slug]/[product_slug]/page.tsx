@@ -1,4 +1,5 @@
 "use client";
+import { ChatSkeleton, LinesSkeleton, Skeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Part 3: Customer-Facing Single-Product Landing Page
@@ -2190,16 +2191,40 @@ export default function ProductLandingPage() {
     }
   }
 
-  /* ---- Loading state ---- */
+  /* ---- Skeleton state (no loading text — owner rule) ---- */
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-white px-4">
-        <div className="text-center">
-          <div
-            className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-gray-200"
-            style={{ borderTopColor: BRAND }}
-          />
-          <p className="text-sm text-gray-600">Loading product...</p>
+      <div className="min-h-screen bg-white pb-24" aria-hidden="true">
+        <div className="mx-auto max-w-6xl px-3 pt-3 sm:px-4">
+          <Skeleton className="mb-3 h-10 w-full rounded-full" />
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div>
+              <Skeleton className="aspect-square w-full rounded-2xl" />
+              <div className="mt-2 flex gap-2">
+                <Skeleton className="h-16 w-16 rounded-xl" />
+                <Skeleton className="h-16 w-16 rounded-xl" />
+                <Skeleton className="h-16 w-16 rounded-xl" />
+                <Skeleton className="h-16 w-16 rounded-xl" />
+              </div>
+            </div>
+            <div className="space-y-3">
+              <Skeleton className="h-8 w-40 rounded" />
+              <Skeleton className="h-5 w-full rounded" />
+              <Skeleton className="h-5 w-3/4 rounded" />
+              <Skeleton className="h-4 w-1/2 rounded" />
+              <Skeleton className="h-24 w-full rounded-2xl" />
+              <Skeleton className="h-24 w-full rounded-2xl" />
+              <Skeleton className="h-16 w-full rounded-2xl" />
+            </div>
+          </div>
+        </div>
+        <div className="fixed inset-x-0 bottom-0 border-t border-gray-100 bg-white px-3 py-2.5">
+          <div className="mx-auto flex max-w-6xl gap-2">
+            <Skeleton className="h-11 w-14 rounded-xl" />
+            <Skeleton className="h-11 w-14 rounded-xl" />
+            <Skeleton className="h-11 flex-1 rounded-xl" />
+            <Skeleton className="h-11 flex-1 rounded-xl" />
+          </div>
         </div>
       </div>
     );
@@ -2347,7 +2372,7 @@ export default function ProductLandingPage() {
               {orderNumber}.
             </p>
             {chatLoading ? (
-              <p className="mt-4 text-sm text-gray-500">Loading messages...</p>
+              <div className="mt-4"><ChatSkeleton /></div>
             ) : orderMessages.length === 0 ? (
               <p className="mt-4 rounded-xl bg-gray-50 px-3 py-3 text-sm text-gray-500">
                 No messages yet
@@ -4029,7 +4054,7 @@ export default function ProductLandingPage() {
             )}
           </div>
           {reviewsLoading ? (
-            <p className="mt-2 text-sm text-gray-500">Loading reviews...</p>
+            <div className="mt-2"><LinesSkeleton lines={3} /></div>
           ) : approvedReviews.length === 0 ? (
             <p className="mt-2 text-sm text-gray-600">Be the first to review this product.</p>
           ) : (

@@ -1,4 +1,5 @@
 "use client";
+import { ListSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar Seller Dashboard — Orders page.
@@ -2858,8 +2859,8 @@ export default function OrdersPage() {
   return (
     <Suspense
       fallback={
-        <div className="py-10 text-center text-[13px] font-semibold text-gray-500">
-          Loading orders…
+        <div className="space-y-3 py-2">
+          <ListSkeleton rows={5} />
         </div>
       }
     >

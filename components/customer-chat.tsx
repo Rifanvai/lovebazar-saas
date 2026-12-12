@@ -1,4 +1,5 @@
 "use client";
+import { ChatSkeleton, ListSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar — customer chat panels (pre-order seller messaging).
@@ -208,9 +209,7 @@ function ThreadView({
       )}
       <div ref={scrollRef} className="flex-1 space-y-2 overflow-y-auto bg-gray-50 px-4 py-3">
         {loading ? (
-          <p className="py-8 text-center text-[13px] text-gray-500">
-            Loading messages…
-          </p>
+          <ChatSkeleton />
         ) : messages.length === 0 ? (
           <p className="py-8 text-center text-[13px] text-gray-500">
             No messages yet. Say hello to the seller.
@@ -357,7 +356,7 @@ export function ProductChatPanel({
       onClose={onClose}
     >
       {!checked ? (
-        <p className="py-10 text-center text-[13px] text-gray-500">Loading…</p>
+        <div className="px-4 py-6"><ListSkeleton rows={3} /></div>
       ) : saved ? (
         <ThreadView
           token={saved.token}
@@ -506,9 +505,7 @@ export function CustomerInboxPanel({ onClose }: { onClose: () => void }) {
     <Sheet title="Messages" subtitle="Your chats with sellers" onClose={onClose}>
       <div className="flex-1 overflow-y-auto bg-gray-50 px-4 py-3">
         {loading ? (
-          <p className="py-10 text-center text-[13px] text-gray-500">
-            Loading messages…
-          </p>
+          <ChatSkeleton />
         ) : ordered.length === 0 ? (
           <div className="flex flex-col items-center px-4 py-12 text-center">
             <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">

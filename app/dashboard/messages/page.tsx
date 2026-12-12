@@ -1,4 +1,5 @@
 "use client";
+import { ChatSkeleton, ListSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar Seller Dashboard — Messages
@@ -252,9 +253,7 @@ export default function MessagesPage() {
       )}
 
       {loading ? (
-        <Card className="px-6 py-12 text-center text-[13px] text-gray-500">
-          Loading messages…
-        </Card>
+        <ListSkeleton rows={5} />
       ) : conversations.length === 0 ? (
         <EmptyState
           icon={<MessageCircle size={26} />}
@@ -380,9 +379,7 @@ export default function MessagesPage() {
                 className="flex-1 space-y-2 overflow-y-auto bg-gray-50 px-4 py-3"
               >
                 {threadLoading && messages.length === 0 ? (
-                  <p className="py-8 text-center text-[13px] text-gray-500">
-                    Loading conversation…
-                  </p>
+                  <ChatSkeleton />
                 ) : messages.length === 0 ? (
                   <p className="py-8 text-center text-[13px] text-gray-500">
                     No messages in this conversation yet.

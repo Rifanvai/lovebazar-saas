@@ -1,4 +1,5 @@
 "use client";
+import { CardSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar Seller Dashboard — Product Landing Page Editor (Module 5).
@@ -300,13 +301,11 @@ export default function LpEditorPage() {
   if (lp.loading && !page) {
     return (
       <div className="space-y-4 px-3 sm:px-0">
-        <PageHeader
-          title="Edit Landing Page"
-          subtitle="Loading your landing page…"
-        />
-        <Card className="p-6 text-center text-[13px] text-gray-500">
-          Loading…
-        </Card>
+        <PageHeader title="Edit Landing Page" />
+        <div className="grid gap-4 lg:grid-cols-2">
+          <CardSkeleton className="min-h-[320px]" />
+          <CardSkeleton className="min-h-[320px]" />
+        </div>
       </div>
     );
   }

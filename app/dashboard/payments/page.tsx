@@ -1,4 +1,5 @@
 "use client";
+import { ListSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Payments & Earnings
@@ -299,7 +300,7 @@ export default function PaymentsPage() {
           </div>
         </div>
         {!txReady ? (
-          <p className="mt-5 text-[13px] text-gray-500">Loading transactions…</p>
+          <div className="mt-5"><ListSkeleton rows={4} /></div>
         ) : txRows.length === 0 ? (
           <div className="mt-4">
             <EmptyState

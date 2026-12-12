@@ -1,4 +1,5 @@
 "use client";
+import { LinesSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar Seller Dashboard — Product Landing Page Editor panels.
@@ -1042,7 +1043,7 @@ export function LpVersionsPanel({
         draft — it only goes live when you publish.
       </p>
       {loading ? (
-        <p className="mt-3 text-[12.5px] text-gray-500">Loading versions…</p>
+        <div className="mt-3"><LinesSkeleton lines={3} /></div>
       ) : versions.length === 0 ? (
         <p className="mt-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 p-3 text-center text-[12px] leading-relaxed text-gray-500">
           No versions yet — publish once to save your first version.

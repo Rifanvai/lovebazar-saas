@@ -1,4 +1,5 @@
 "use client";
+import { CardSkeleton, ChatSkeleton, ListSkeleton } from "@/components/skeleton";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -546,7 +547,7 @@ export default function AccountPage() {
         <main className="px-4 py-5">
           <h1 className="text-[20px] font-extrabold text-[#111827]">My Account</h1>
 
-          {loading && <p className="mt-8 text-center text-sm text-gray-500">Loading…</p>}
+          {loading && (<div className="mt-6 space-y-3"><CardSkeleton /><ListSkeleton rows={3} /></div>)}
 
           {/* ================= LOGGED IN ================= */}
           {!loading && email && (
@@ -1060,7 +1061,7 @@ export default function AccountPage() {
                       Chat is not available for this order — the order details did not include a chat reference. Please contact the seller through their store page.
                     </p>
                   ) : chatLoading ? (
-                    <p className="mt-2 text-[13px] text-gray-500">Loading messages…</p>
+                    <div className="mt-2"><ChatSkeleton /></div>
                   ) : (
                     <>
                       {chatMsgs.length === 0 && !chatError ? (

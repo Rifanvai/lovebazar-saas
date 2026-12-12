@@ -53,6 +53,12 @@ export type RealProduct = {
   rating: { avg: number; count: number } | null;
   brand: string | null;
   categoryName: string | null;
+  /** Seller id — used only to ask the coupons API about vouchers. */
+  vendorId: string;
+  /** Real delivery charge inside Dhaka (Tk), null when unset. */
+  deliveryInside: number | null;
+  /** Free delivery when order reaches this amount, null when unset. */
+  freeDeliveryAbove: number | null;
 };
 
 /** Newest first, capped so the homepage query stays cheap. */
@@ -70,6 +76,8 @@ type ProductRow = {
   category_id: string | null;
   vendor_id: string;
   created_at: string;
+  delivery_inside_dhaka: number | null;
+  free_delivery_above: number | null;
 };
 
 type StoreRow = {
@@ -105,7 +113,7 @@ export async function fetchRealProducts(
     const { data: products, error: pErr } = await client
       .from("products")
       .select(
-        "id,title,slug,regular_price,offer_price,stock_quantity,images,brand,category_id,vendor_id,created_at"
+        "id,title,slug,regular_price,offer_price,stock_quantity,images,brand,category_id,vendor_id,created_at,delivery_inside_dhaka,free_delivery_above"
       )
       .eq("is_active", true)
       .order("created_at", { ascending: false })
@@ -196,6 +204,15 @@ export async function fetchRealProducts(
         })(),
         brand: p.brand,
         categoryName: p.category_id ? (catMap.get(p.category_id) ?? null) : null,
+        vendorId: p.vendor_id,
+        deliveryInside:
+          p.delivery_inside_dhaka !== null && Number.isFinite(p.delivery_inside_dhaka)
+            ? Number(p.delivery_inside_dhaka)
+            : null,
+        freeDeliveryAbove:
+          p.free_delivery_above !== null && Number.isFinite(p.free_delivery_above)
+            ? Number(p.free_delivery_above)
+            : null,
       });
     }
     return out;

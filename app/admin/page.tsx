@@ -1,4 +1,5 @@
 "use client";
+import { CardSkeleton, ListSkeleton, ChatSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Part 5: Super Admin Panel (Platform Owner Control)
@@ -488,7 +489,7 @@ export default function AdminPage() {
             Platform Overview
           </h2>
           {loading && !stats ? (
-            <p className="mt-3 text-sm text-slate-500">Loading stats…</p>
+            <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4"><CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton /></div>
           ) : (
             <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
@@ -533,7 +534,7 @@ export default function AdminPage() {
             Credit Recharge Approval Queue
           </h2>
           {loading && queue.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-500">Loading queue…</p>
+            <div className="mt-3"><ListSkeleton rows={3} /></div>
           ) : queue.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold text-slate-800">
@@ -621,7 +622,7 @@ export default function AdminPage() {
         <section className="mt-8">
           <h2 className="text-lg font-bold text-slate-900">Support Tickets</h2>
           {loading && tickets.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-500">Loading tickets…</p>
+            <div className="mt-3"><ListSkeleton rows={3} /></div>
           ) : tickets.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold text-slate-800">
@@ -704,9 +705,7 @@ export default function AdminPage() {
                     {isOpen && openTicket && (
                       <div className="mt-4 border-t border-slate-200 pt-4">
                         {threadLoading ? (
-                          <p className="text-sm text-slate-500">
-                            Loading thread…
-                          </p>
+                          <ChatSkeleton />
                         ) : (
                           <div className="space-y-3">
                             {/* The ticket itself is the first message. */}
@@ -808,7 +807,7 @@ export default function AdminPage() {
           </div>
 
           {loading && vendors.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-500">Loading vendors…</p>
+            <div className="mt-3"><ListSkeleton rows={4} /></div>
           ) : filteredVendors.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold text-slate-800">No vendors found</p>
