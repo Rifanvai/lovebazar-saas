@@ -116,7 +116,7 @@ type VariantAxis = { name: string; values: string[] };
 
 /** Preset option axes (prompt §3E). "Other" is the custom-axis
  * input below the presets — the seller types the axis name. */
-const PRESET_VARIANT_AXES = ["Size", "Color", "Material", "Model"];
+const PRESET_VARIANT_AXES = ["Size", "Color", "Material", "Model", "Package"];
 
 /** M5 (§3E): axis names are case-normalized — first letter capital,
  * rest as typed ("storage" → "Storage"). */
@@ -2334,11 +2334,11 @@ export default function ProductsPage() {
                       placeholder="e.g. wireless, waterproof"
                     />
                   </Field>
-                  <Field label="Product Features" hint="Press Enter or a comma to add a feature.">
+                  <Field label="Product Highlights" hint="Up to 4 short highlights shown on the product page (e.g. Digital Display, Lightweight Design).">
                     <ChipInput
                       values={form.features}
                       onChange={(features) => setForm((f) => ({ ...f, features }))}
-                      placeholder="e.g. 5000mAh battery"
+                      placeholder="e.g. Digital Display"
                     />
                   </Field>
                   <Field label="Product Benefits" hint="Press Enter or a comma to add a benefit.">
@@ -2730,10 +2730,12 @@ export default function ProductsPage() {
               >
                 <div className="space-y-3">
                   <p className="text-[12px] text-gray-500">
-                    Add options like Size or Color with their values — every
+                    Add options like Size, Color or Package with their values — every
                     combination gets its own stock, price, SKU and image.
-                    Leave this empty when the product has no variants: it
-                    keeps one price and one stock level.
+                    A Package option (Standard / Premium / Gift Box) shows as
+                    package pills on the product page. Leave this empty when
+                    the product has no variants: it keeps one price and one
+                    stock level.
                   </p>
                   {/* Option axes: presets + a custom "Other" axis. */}
                   <div className="flex flex-wrap items-center gap-1.5">
