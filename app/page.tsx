@@ -161,8 +161,8 @@ export default function DarazCloneHomepage() {
   /** One card in the homepage feed: a real store product rendered
    * through the SAME homepage card design — same tokens, same
    * layout, same badges and price style. The card links to the
-   * product's store page (/[store_slug]/[product_slug]) and shows
-   * Order Now / Out of Stock. Never the storefront's card or
+   * product's store page (/[store_slug]/[product_slug]). No button
+   * under the card (Md's order 2026-12-12). Never the storefront's card or
    * sections: the homepage keeps its own design. */
   type FeedCard = {
     key: string;
@@ -184,7 +184,6 @@ export default function DarazCloneHomepage() {
     metaStar: boolean;
     /** Real products only: which store sells it. */
     storeLine?: string;
-    outOfStock: boolean;
   };
 
   const realToFeed = (r: RealProduct): FeedCard => ({
@@ -206,7 +205,6 @@ export default function DarazCloneHomepage() {
         : null,
     metaStar: r.rating !== null,
     storeLine: `Sold by ${r.storeName}`,
-    outOfStock: r.stock <= 0,
   });
 
   const feedCard = (f: FeedCard, idx = 0) => (
@@ -277,25 +275,6 @@ export default function DarazCloneHomepage() {
           </p>
         </div>
       </Link>
-      <div className="bg-white px-2 pb-2">
-        {f.outOfStock ? (
-          <button
-            type="button"
-            disabled
-            className="w-full cursor-not-allowed rounded-full bg-gray-400 py-1.5 text-[12px] font-bold text-white"
-          >
-            Out of Stock
-          </button>
-        ) : (
-          <Link
-            href={f.href}
-            className="block w-full rounded-full py-1.5 text-center text-[12px] font-bold text-white"
-            style={{ backgroundColor: ORANGE }}
-          >
-            Order Now
-          </Link>
-        )}
-      </div>
     </article>
   );
 

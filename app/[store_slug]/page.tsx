@@ -32,7 +32,7 @@
  * Fixed sections, in prompt §3 order: announcement bar, header
  * (logo / name / product count / search / My Account — NO cart,
  * D2 COD-only), nav + category chips, hero banner (or placeholder),
- * Shop by Category (zero-product categories hidden, D8), Featured
+ * Featured
  * (pinned, fallback to all, D7), New Arrivals (newest-first),
  * Best Sellers (real counts only, hidden at 0 sales, D6), All
  * Products grid with pagination (Order Now links to the product
@@ -498,8 +498,8 @@ function VendorStorefrontPageInner() {
   }, [products, activeCategory]);
 
   /** Categories that actually have products (D8) — used by the nav
-   * chips AND Shop by Category. Zero-product categories are hidden
-   * everywhere: a card/chip leading to an empty grid is a dead end. */
+   * chips. Zero-product categories are hidden everywhere: a chip
+   * leading to an empty grid is a dead end. */
   const categoriesWithProducts = useMemo(
     () =>
       categories
@@ -800,30 +800,6 @@ function VendorStorefrontPageInner() {
             Shop Now
           </a>
         </div>
-      )}
-
-      {/* ---------- 5. Shop by Category ----------
-          Real categories only, each with its real product count.
-          Zero-product categories hidden (D8); the whole section
-          hides when no category has products. ---------- */}
-      {categoriesWithProducts.length > 0 && (
-        <section className="mt-8">
-          <SectionHeading title="Shop by Category" />
-          <div className="grid gap-3 sm:grid-cols-3">
-            {categoriesWithProducts.map(({ c, count }) => (
-              <a
-                key={c.id}
-                href={`/${vendor.store_slug}?category=${c.slug}`}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm"
-              >
-                <span className="text-sm font-bold text-gray-900">{c.name}</span>
-                <span className="shrink-0 text-xs text-gray-500">
-                  {count} product{count === 1 ? "" : "s"}
-                </span>
-              </a>
-            ))}
-          </div>
-        </section>
       )}
 
       {/* ---------- 6. Featured Products (D7) ----------
