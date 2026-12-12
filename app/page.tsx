@@ -24,6 +24,8 @@ import type { TabKey } from "@/lib/daraz-products";
  * options stay exactly as they were; ONLY the demo/sample products
  * are gone — every product slot shows real seller products. */
 import {
+  allocateHomepageSections,
+  dedupeRealProducts,
   fetchRealProducts,
   matchesRealProduct,
   type RealProduct,
@@ -57,6 +59,26 @@ export default function DarazCloneHomepage() {
    * never flashes before the fetch lands. */
   const [realProducts, setRealProducts] = useState<RealProduct[]>([]);
   const [realLoaded, setRealLoaded] = useState(false);
+  /* Visit seed for homepage variety (Md, 2026-12-12: same product
+   * must not repeat, and each visit should look different). The
+   * seed is kept in sessionStorage with today's date: stable when
+   * navigating back within the visit, fresh on a new visit/day. */
+  const [visitSeed, setVisitSeed] = useState("love-bazar");
+  useEffect(() => {
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const saved = window.sessionStorage.getItem("lb_home_seed");
+      if (saved && saved.startsWith(`${today}:`)) {
+        setVisitSeed(saved);
+      } else {
+        const fresh = `${today}:${Math.random().toString(36).slice(2, 10)}`;
+        window.sessionStorage.setItem("lb_home_seed", fresh);
+        setVisitSeed(fresh);
+      }
+    } catch {
+      /* storage unavailable — the default seed still dedupes */
+    }
+  }, []);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -190,24 +212,41 @@ export default function DarazCloneHomepage() {
 
   const q = query.trim().toLowerCase();
 
-  /** Real store products, newest first. The filter tabs filter this
-   * real grid: For You shows every real product; Daily Deals only
-   * real discounts (biggest first); Voucher Max only products with
-   * a real applicable voucher; Fast Delivery sorts by the real
-   * inside-Dhaka delivery charge (free first). Search finds real
-   * products whatever tab is active,
-   * because a search must find them (products cannot live only
-   * inside stores). */
-  const realFiltered = useMemo(() => {
-    if (q) return realProducts.filter((r) => matchesRealProduct(r, q));
+  /** Homepage sections + feed, deduped across the whole page
+   * (Md, 2026-12-12): Daily Shera Deals, Flash Sale, Top Ranking
+   * and the feed each get DIFFERENT products — every product
+   * appears exactly once, first occurrence kept in section order.
+   * The visit seed rotates which products land where on each new
+   * visit/day, so the homepage looks different each time. */
+  const sections = useMemo(
+    () => allocateHomepageSections(realProducts, visitSeed),
+    [realProducts, visitSeed]
+  );
+  const dealProducts = sections.deals;
+  const flashProducts = sections.flash;
+  const rankingProducts = sections.ranking;
+
+  /** Real store products for the feed. The filter tabs filter this
+   * real grid: For You shows the deduped feed remainder in this
+   * visit's rotated order; Daily Deals only real discounts
+   * (biggest first); Voucher Max only products with a real
+   * applicable voucher; Fast Delivery sorts by the real
+   * inside-Dhaka delivery charge (free first). Tab/quick views
+   * exclude products already shown in the sections above, so no
+   * product repeats anywhere on the homepage. Search finds every
+   * matching real product whatever tab is active (the sections
+   * are hidden while searching), because a search must find them
+   * (products cannot live only inside stores). */
+  const realMatched = useMemo(() => {
+    if (q) return dedupeRealProducts(realProducts.filter((r) => matchesRealProduct(r, q)));
     if (quick) {
       if (quick === "Best Choice") {
-        return [...realProducts].sort(
+        return dedupeRealProducts([...realProducts].sort(
           (a, b) =>
             b.sold - a.sold ||
             (b.rating?.avg ?? 0) - (a.rating?.avg ?? 0) ||
             b.discount - a.discount
-        );
+        ));
       }
       const needle =
         quick === "Fashion"
@@ -215,21 +254,21 @@ export default function DarazCloneHomepage() {
           : quick === "Beauty"
             ? ["beauty", "skincare", "cosmetic", "serum"]
             : ["mobile", "phone", "electronics", "earbuds", "speaker", "watch"];
-      return realProducts.filter((r) =>
+      return dedupeRealProducts(realProducts.filter((r) =>
         needle.some((n) => matchesRealProduct(r, n))
-      );
+      ));
     }
     if (tab === "daily") {
       // Real strikethrough discount only, biggest discount first.
-      return realProducts
+      return dedupeRealProducts(realProducts
         .filter((r) => r.discount > 0 && r.oldPrice !== null)
-        .sort((a, b) => b.discount - a.discount);
+        .sort((a, b) => b.discount - a.discount));
     }
     if (tab === "voucher") {
       // Only products with a real applicable voucher (checked via
       // the coupons API). Never a discount dressed up as a voucher.
       if (voucherMap === null) return [];
-      return realProducts.filter((r) => voucherMap[r.id] === true);
+      return dedupeRealProducts(realProducts.filter((r) => voucherMap[r.id] === true));
     }
     if (tab === "fast") {
       // Real delivery signal only: lowest inside-Dhaka delivery
@@ -240,27 +279,24 @@ export default function DarazCloneHomepage() {
         (r.freeDeliveryAbove !== null && r.price >= r.freeDeliveryAbove)
           ? 0
           : (r.deliveryInside ?? Number.POSITIVE_INFINITY);
-      return [...realProducts].sort((a, b) => charge(a) - charge(b));
+      return dedupeRealProducts([...realProducts].sort((a, b) => charge(a) - charge(b)));
     }
-    return realProducts;
-  }, [q, tab, quick, voucherMap, realProducts]);
+    return sections.feed;
+  }, [q, tab, quick, voucherMap, realProducts, sections]);
+
+  /* What the feed actually renders: matched products minus any
+   * already shown in the sections above (search excepted — the
+   * sections are hidden then, so nothing can repeat). */
+  const realFiltered = useMemo(
+    () =>
+      q
+        ? realMatched
+        : realMatched.filter((r) => !sections.sectionIds.has(r.id)),
+    [q, realMatched, sections]
+  );
 
   const totalFound = realFiltered.length;
-
-  /** Section items (Daily Shera Deals / Flash Sale): real products
-   * with a real discount first, otherwise the newest real products,
-   * in the same section card design. Empty until sellers add
-   * products — the section design stays, no fake items. */
-  const dealProducts = useMemo(() => {
-    const discounted = realProducts.filter((r) => r.discount > 0);
-    return (discounted.length > 0 ? discounted : realProducts).slice(0, 3);
-  }, [realProducts]);
-
-  /** Top Ranking items: real products by real units sold. */
-  const rankingProducts = useMemo(
-    () => [...realProducts].sort((a, b) => b.sold - a.sold).slice(0, 6),
-    [realProducts]
-  );
+  const matchedFound = realMatched.length;
 
   const cartTotal = cart.reduce((s, p) => s + p.price, 0);
 
@@ -626,13 +662,13 @@ export default function DarazCloneHomepage() {
               12.12 Shop More ›
             </span>
           </div>
-          {dealProducts.length === 0 ? (
+          {flashProducts.length === 0 ? (
             <p className="mt-2 py-3 text-center text-[12px] text-gray-500">
               New flash deals coming soon — sellers are adding products.
             </p>
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
-            {dealProducts.map((f) => (
+            {flashProducts.map((f) => (
               <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="block">
                 <div className="relative">
                   {f.img ? (
@@ -733,7 +769,9 @@ export default function DarazCloneHomepage() {
           )}
           {realLoaded && totalFound === 0 && !isSearching && realProducts.length > 0 && (
             <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
-              {quick
+              {matchedFound > 0 || (!quick && tab === "foryou")
+                ? "All matching products are shown in the sections above."
+                : quick
                 ? `No ${quick} products yet.`
                 : tab === "voucher"
                   ? voucherMap === null

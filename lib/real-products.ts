@@ -215,10 +215,150 @@ export async function fetchRealProducts(
             : null,
       });
     }
-    return out;
+    return dedupeRealProducts(out);
   } catch {
     return [];
   }
+}
+
+/**
+ * Drop duplicate products by id, keeping the first occurrence.
+ * The homepage must never show the same product twice (Md,
+ * 2026-12-12: "হোমপেজে একই প্রোডাক্ট বারবার দেখা যাচ্ছে").
+ */
+export function dedupeRealProducts(products: RealProduct[]): RealProduct[] {
+  const seen = new Set<string>();
+  const out: RealProduct[] = [];
+  for (const p of products) {
+    if (seen.has(p.id)) continue;
+    seen.add(p.id);
+    out.push(p);
+  }
+  return out;
+}
+
+/** Small deterministic string hash (FNV-1a) for the visit seed. */
+function hashSeed(seed: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Shuffle a copy of the list deterministically from a seed string:
+ * the same seed always gives the same order (stable on back
+ * navigation within a visit), a new seed gives a different order
+ * (variety on the next visit / next day). Md, 2026-12-12: "এক এক
+ * সময় এক এক রকম আলাদা হতে হবে".
+ */
+export function seededShuffle(
+  products: RealProduct[],
+  seed: string
+): RealProduct[] {
+  const out = [...products];
+  let state = hashSeed(seed) || 1;
+  const rand = () => {
+    // mulberry32
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+export type HomepageSections = {
+  /** Daily Shera Deals row (up to 3). */
+  deals: RealProduct[];
+  /** Flash Sale row (up to 3, never the deals products). */
+  flash: RealProduct[];
+  /** Top Ranking strip (up to 6, never deals/flash products). */
+  ranking: RealProduct[];
+  /** For You feed remainder (never any section product). */
+  feed: RealProduct[];
+  /** Ids shown in the sections above the feed. */
+  sectionIds: Set<string>;
+};
+
+/**
+ * Split the real products across the homepage sections and the
+ * For You feed so every product appears exactly ONCE on the whole
+ * homepage, keeping the first occurrence in section order
+ * (Daily Shera Deals -> Flash Sale -> Top Ranking -> feed).
+ *
+ * Variety: the pool is shuffled from the visit seed first, so a
+ * new visit/day rotates which products land in which section and
+ * in what order, while relevance is kept inside each section —
+ * deals/flash prefer real discounts, ranking prefers real units
+ * sold (then rating, then discount), ties follow the shuffle.
+ *
+ * Small catalogues: section caps shrink (ranking first, then
+ * flash, then deals) so the main feed keeps a fair share instead
+ * of the sections swallowing every product.
+ */
+export function allocateHomepageSections(
+  products: RealProduct[],
+  seed: string
+): HomepageSections {
+  const unique = dedupeRealProducts(products);
+  const n = unique.length;
+  if (n === 0) {
+    return { deals: [], flash: [], ranking: [], feed: [], sectionIds: new Set() };
+  }
+  const pool = seededShuffle(unique, seed);
+
+  let dealsCap = 3;
+  let flashCap = 3;
+  let rankingCap = n >= 24 ? 6 : 3;
+  // Reserve a fair share for the main feed.
+  const feedReserve = Math.min(8, Math.max(2, Math.floor(n / 3)));
+  while (dealsCap + flashCap + rankingCap > n - feedReserve) {
+    if (rankingCap > 0) rankingCap -= 1;
+    else if (flashCap > 0) flashCap -= 1;
+    else if (dealsCap > 1) dealsCap -= 1;
+    else break;
+  }
+
+  const used = new Set<string>();
+  const take = (ordered: RealProduct[], cap: number): RealProduct[] => {
+    const out: RealProduct[] = [];
+    for (const p of ordered) {
+      if (out.length >= cap) break;
+      if (used.has(p.id)) continue;
+      used.add(p.id);
+      out.push(p);
+    }
+    return out;
+  };
+
+  // Deals/flash: real discounts first (in shuffled order), then
+  // the rest of the shuffled pool — never a product already taken.
+  const discountFirst = [
+    ...pool.filter((p) => p.discount > 0),
+    ...pool.filter((p) => p.discount <= 0),
+  ];
+  const deals = take(discountFirst, dealsCap);
+  const flash = take(discountFirst, flashCap);
+  // Ranking: real units sold first; the shuffled pool is the
+  // stable tiebreak, so equal sellers rotate per visit.
+  const rankingOrder = [...pool].sort(
+    (a, b) =>
+      b.sold - a.sold ||
+      (b.rating?.avg ?? 0) - (a.rating?.avg ?? 0) ||
+      b.discount - a.discount
+  );
+  const ranking = take(rankingOrder, rankingCap);
+  const feed = pool.filter((p) => !used.has(p.id));
+
+  return { deals, flash, ranking, feed, sectionIds: new Set(used) };
 }
 
 /**
