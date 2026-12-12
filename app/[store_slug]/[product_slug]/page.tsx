@@ -2545,7 +2545,7 @@ export default function ProductLandingPage() {
                         aria-label="Decrease quantity"
                         onClick={() => changeQty(Math.max(1, qty - 1))}
                         disabled={qty <= 1}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#F85606] disabled:opacity-40"
                       >
                         −
                       </button>
@@ -2555,7 +2555,7 @@ export default function ProductLandingPage() {
                         aria-label="Increase quantity"
                         onClick={() => changeQty(Math.min(maxQty, qty + 1))}
                         disabled={qty >= maxQty || !inStock}
-                        className="flex h-10 w-10 items-center justify-center rounded-lg border border-gray-300 text-xl font-bold disabled:opacity-40"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#F85606] disabled:opacity-40"
                       >
                         +
                       </button>
@@ -2581,9 +2581,9 @@ export default function ProductLandingPage() {
                                 type="button"
                                 disabled={optionDisabled(axis, value)}
                                 onClick={() => pickOption(axis, value)}
-                                className={`rounded-full border px-4 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
+                                className={`min-h-[44px] rounded-full border px-5 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
                                   selection[axis] === value
-                                    ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                                    ? "border-[#F85606] bg-orange-50 text-[#F85606] ring-2 ring-orange-100"
                                     : "border-gray-300 text-gray-700"
                                 }`}
                               >

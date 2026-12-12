@@ -28,6 +28,8 @@ import {
   Banknote,
   Check,
   Clock,
+  MapPin,
+  PackageCheck,
   ShieldCheck,
   Star,
   Truck,
@@ -122,9 +124,9 @@ function cardShadowClass(style: LpTemplate["shadowStyle"]): string {
 
 /** Vertical padding from a section's spacing config. */
 function spacingCls(spacing: LpSectionConfig["spacing"]): string {
-  if (spacing === "compact") return "py-2";
-  if (spacing === "roomy") return "py-8";
-  return "py-4";
+  if (spacing === "compact") return "py-1.5";
+  if (spacing === "roomy") return "py-4";
+  return "py-2.5";
 }
 
 /**
@@ -362,6 +364,20 @@ export default function LpSections({
   /* M7 (§5A): fullscreen gallery preview — null = closed, otherwise
    * the index into `images`. Esc / backdrop / ✕ close. */
   const [galleryZoom, setGalleryZoom] = useState<number | null>(null);
+  /* Premium LP (2026-12-12): the sticky Order Now bar hides while the
+   * order form itself is on screen, so it never covers form fields. */
+  const [orderFormVisible, setOrderFormVisible] = useState(false);
+  useEffect(() => {
+    if (mode !== "live") return;
+    const el = document.getElementById("order-form");
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const obs = new IntersectionObserver(
+      (entries) => setOrderFormVisible(entries.some((e) => e.isIntersecting)),
+      { rootMargin: "-15% 0px -15% 0px" },
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [mode]);
   useEffect(() => {
     if (galleryZoom === null) return;
     const onKey = (e: KeyboardEvent) => {
@@ -458,8 +474,11 @@ export default function LpSections({
               >
                 {fmt(product.regular_price)}
               </span>
+              <span className="rounded-md bg-red-600 px-2 py-1 text-xs font-extrabold text-white">
+                {`${savePct}% OFF`}
+              </span>
               <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
-                {`Save ${fmt(product.regular_price - (product.offer_price as number))} (${savePct}%)`}
+                {`Save ${fmt(product.regular_price - (product.offer_price as number))}`}
               </span>
             </>
           )}
@@ -492,7 +511,7 @@ export default function LpSections({
           <button
             type="button"
             disabled
-            className={`${btnRadius} ${large ? "w-full px-6 py-4 text-lg" : "px-6 py-3 text-base"} font-extrabold text-white opacity-60`}
+            className={`${btnRadius} ${large ? "min-h-[54px] w-full px-6 py-4 text-lg" : "min-h-[48px] px-6 py-3 text-base"} font-extrabold text-white shadow-md opacity-60`}
             style={{ backgroundColor: primary }}
           >
             {label}
@@ -508,7 +527,7 @@ export default function LpSections({
         <button
           type="button"
           onClick={onOrderNow}
-          className={`${btnRadius} ${large ? "w-full px-6 py-4 text-lg" : "px-6 py-3 text-base"} font-extrabold text-white`}
+          className={`${btnRadius} ${large ? "min-h-[54px] w-full px-6 py-4 text-lg" : "min-h-[48px] px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-orange-200`}
           style={{ backgroundColor: primary }}
         >
           {label}
@@ -518,7 +537,7 @@ export default function LpSections({
     return (
       <a
         href="#order-form"
-        className={`${btnRadius} ${large ? "block w-full px-6 py-4 text-center text-lg" : "inline-block px-6 py-3 text-base"} font-extrabold text-white`}
+        className={`${btnRadius} ${large ? "flex min-h-[54px] w-full items-center justify-center px-6 py-4 text-center text-lg" : "inline-flex min-h-[48px] items-center px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-orange-200`}
         style={{ backgroundColor: primary }}
       >
         {label}
@@ -583,18 +602,48 @@ export default function LpSections({
       config?.heading?.trim() || item.title?.trim() || defaultTitleFor(item.id);
     const sub = config?.subheading?.trim();
     return (
-      <div className="mb-3">
+      <div className="mb-4">
         {sub && (
           <p className="text-xs font-bold uppercase tracking-wide" style={{ color: accent }}>
             {sub}
           </p>
         )}
         <h2
-          className="text-xl font-extrabold leading-snug sm:text-2xl"
+          className="flex items-center gap-2.5 text-xl font-extrabold leading-snug tracking-tight sm:text-2xl"
           style={{ fontFamily: headingFont }}
         >
-          {heading}
+          <span
+            aria-hidden="true"
+            className="h-6 w-1.5 shrink-0 rounded-full"
+            style={{ backgroundColor: primary }}
+          />
+          <span>{heading}</span>
         </h2>
+      </div>
+    );
+  }
+
+  /** Premium trust row (hero + pricing): real platform promises only —
+   * COD, the standard return window, nationwide delivery. */
+  function TrustRow() {
+    const items = [
+      { icon: <Banknote size={18} />, label: "Cash on Delivery" },
+      { icon: <Undo2 size={18} />, label: `${RETURN_POLICY_DAYS}-day easy return` },
+      { icon: <MapPin size={18} />, label: "Delivery all over Bangladesh" },
+    ];
+    return (
+      <div className="mt-4 grid grid-cols-3 gap-2">
+        {items.map((it) => (
+          <div
+            key={it.label}
+            className="flex flex-col items-center gap-1.5 rounded-xl bg-gray-50 px-2 py-3 text-center"
+          >
+            <span style={{ color: primary }}>{it.icon}</span>
+            <span className="text-[11px] font-bold leading-tight text-gray-800">
+              {it.label}
+            </span>
+          </div>
+        ))}
       </div>
     );
   }
@@ -626,23 +675,38 @@ export default function LpSections({
     const previewEmpty = (message: string) => (
       <section
         key={item.id}
-        className={`${spacingCls(config.spacing)} px-4 sm:px-6 ${alignCls}`}
-        style={bg ? { backgroundColor: bg } : undefined}
+        className={`${spacingCls(config.spacing)} px-3 sm:px-4 ${alignCls}`}
       >
+        <div
+          className="border border-gray-200/80 bg-white p-4 sm:p-6"
+          style={{ borderRadius: Math.max(radius, 16), ...(bg ? { backgroundColor: bg } : {}) }}
+        >
         <SectionHeader item={item} config={config} />
         <EmptyNote message={message} />
         <CustomHtmlBlock config={config} />
+        </div>
       </section>
     );
 
+    /* Premium LP: every section is a clean white card on the template
+     * background — consistent padding, border, radius and shadow.
+     * Hero/gallery/pricing keep the same card so the whole page reads
+     * as one professional system at 360px and up. */
     const wrap = (inner: ReactNode) => (
       <section
         key={item.id}
-        className={`${spacingCls(config.spacing)} px-4 sm:px-6 ${alignCls}`}
-        style={bg ? { backgroundColor: bg } : undefined}
+        className={`${spacingCls(config.spacing)} px-3 sm:px-4 ${alignCls}`}
       >
-        {inner}
-        <CustomHtmlBlock config={config} />
+        <div
+          className={`border border-gray-200/80 bg-white p-4 sm:p-6 ${cardShadow}`}
+          style={{
+            borderRadius: Math.max(radius, 16),
+            ...(bg ? { backgroundColor: bg } : {}),
+          }}
+        >
+          {inner}
+          <CustomHtmlBlock config={config} />
+        </div>
       </section>
     );
 
@@ -654,13 +718,29 @@ export default function LpSections({
         return wrap(
           <>
             {firstImg && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={firstImg}
-                alt={product.title}
-                className="aspect-[16/9] w-full object-cover"
-                style={{ borderRadius: radius }}
-              />
+              <div className="relative -mx-4 -mt-4 sm:-mx-6 sm:-mt-6">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={firstImg}
+                  alt={product.title}
+                  className="aspect-[4/3] w-full object-cover sm:aspect-[16/9]"
+                  style={{
+                    borderTopLeftRadius: Math.max(radius, 16),
+                    borderTopRightRadius: Math.max(radius, 16),
+                  }}
+                />
+                {discount && (
+                  <span className="absolute left-3 top-3 rounded-md bg-red-600 px-2.5 py-1 text-sm font-extrabold text-white shadow">
+                    {`${savePct}% OFF`}
+                  </span>
+                )}
+                <span
+                  className={`absolute right-3 top-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-bold text-white shadow ${inStock ? "bg-green-600" : "bg-red-600"}`}
+                >
+                  <PackageCheck size={13} />
+                  {inStock ? "In Stock" : "Out of Stock"}
+                </span>
+              </div>
             )}
             {config.subheading?.trim() && (
               <p
@@ -697,7 +777,14 @@ export default function LpSections({
                   .join("  ·  ")}
               </p>
             )}
+            {reviews.length > 0 && (
+              <p className="mt-2 flex items-center gap-2 text-sm font-bold text-gray-800">
+                <Stars rating={avgRating} />
+                {`${avgRating.toFixed(1)} (${reviews.length} ${reviews.length === 1 ? "review" : "reviews"})`}
+              </p>
+            )}
             <PriceLine large />
+            <TrustRow />
             <div className="mt-4">
               <OrderNowButton large />
             </div>
@@ -725,7 +812,7 @@ export default function LpSections({
               type="button"
               onClick={() => setGalleryZoom(galleryIdx)}
               aria-label="View image fullscreen"
-              className="block aspect-square w-full cursor-zoom-in"
+              className="relative block aspect-square w-full cursor-zoom-in"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -734,16 +821,21 @@ export default function LpSections({
                 className="aspect-square w-full object-cover"
                 style={{ borderRadius: radius }}
               />
+              {images.length > 1 && (
+                <span className="absolute bottom-3 right-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-bold text-white">
+                  {`${Math.min(galleryIdx + 1, images.length)} / ${images.length}`}
+                </span>
+              )}
             </button>
             {images.length > 1 && (
-              <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+              <div className="mt-2.5 flex gap-2 overflow-x-auto pb-1">
                 {images.map((src, i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => setGalleryIdx(i)}
                     aria-label={`Show image ${i + 1}`}
-                    className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2"
+                    className="h-[72px] w-[72px] shrink-0 overflow-hidden rounded-xl border-2"
                     style={{
                       borderColor: i === galleryIdx ? primary : "transparent",
                     }}
@@ -875,13 +967,32 @@ export default function LpSections({
           return previewEmpty("No key features yet — add bullet benefits in the editor.");
         /* M8 (§5F): the product's own features list wins; bullet
            benefits are the fallback for products saved before M2. */
-        const list = features.length > 0 ? features : benefits;
+        /* No duplicates: when the Benefits section is also on the page
+           and features would only repeat the same bullet list, this
+           section renders nothing live (preview keeps its note). */
+        const benefitsAlsoShown = (sections ?? []).some(
+          (x) => x && x.enabled && x.id === "benefits",
+        );
+        const list =
+          features.length > 0 ? features : benefitsAlsoShown ? [] : benefits;
+        if (list.length === 0) {
+          if (mode === "live") return null;
+          return previewEmpty("Key features will appear here — add features or bullet benefits in the editor.");
+        }
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
-            <ul className="list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
+            <ul className="space-y-2.5">
               {list.map((b, i) => (
-                <li key={i}>{b}</li>
+                <li key={i} className="flex items-start gap-2.5 text-[15px] leading-relaxed text-gray-800">
+                  <span
+                    className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
+                    style={{ backgroundColor: primary }}
+                  >
+                    <Check size={12} strokeWidth={3} />
+                  </span>
+                  <span>{b}</span>
+                </li>
               ))}
             </ul>
           </>,
@@ -894,9 +1005,9 @@ export default function LpSections({
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
-            <ul className="space-y-2.5">
+            <ul className="grid gap-2 sm:grid-cols-2">
               {benefits.map((b, i) => (
-                <li key={i} className="flex items-start gap-2.5 text-[15px] text-gray-800">
+                <li key={i} className="flex items-start gap-2.5 rounded-xl bg-gray-50 px-3.5 py-3 text-[15px] leading-relaxed text-gray-800">
                   <span
                     className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
                     style={{ backgroundColor: primary }}
@@ -915,16 +1026,21 @@ export default function LpSections({
         const filledSpecs = (product.specifications ?? []).filter(
           (s) => s && (s.key?.trim() !== "" || s.value?.trim() !== ""),
         );
-        const row = (label: string, value: ReactNode, key: string) => (
-          <tr key={key} className="border-b border-gray-100">
-            <td className="py-2 pr-2 font-bold text-gray-500">{label}</td>
-            <td className="py-2 text-gray-800">{value}</td>
-          </tr>
-        );
+        let rowIdx = 0;
+        const row = (label: string, value: ReactNode, key: string) => {
+          const stripe = rowIdx++ % 2 === 1;
+          return (
+            <tr key={key} className={stripe ? "bg-gray-50" : "bg-white"}>
+              <td className="w-[42%] px-3 py-2.5 align-top font-bold text-gray-500">{label}</td>
+              <td className="px-3 py-2.5 align-top font-semibold text-gray-800">{value}</td>
+            </tr>
+          );
+        };
         return wrap(
           <>
             <SectionHeader item={item} config={config} />
-            <table className="w-full text-sm">
+            <div className="overflow-hidden rounded-xl border border-gray-200">
+            <table className="w-full border-collapse text-sm">
               <tbody>
                 {row("Product", product.title, "product")}
                 {row("Price", <>{fmt(unitPrice)}{discount && <span className="ml-2 text-gray-400 line-through">{fmt(product.regular_price)}</span>}</>, "price")}
@@ -957,6 +1073,7 @@ export default function LpSections({
                   row("Warranty Details", product.warranty_details.trim(), "warranty-details")}
               </tbody>
             </table>
+            </div>
           </>,
         );
       }
@@ -1083,6 +1200,7 @@ export default function LpSections({
                   {fmt(Number(product.free_delivery_above))} or more
                 </p>
               )}
+            <TrustRow />
             {purchaseSlot && <div className="mt-4">{purchaseSlot}</div>}
           </>,
         );
@@ -1247,7 +1365,7 @@ export default function LpSections({
                   className={`rounded-xl border border-gray-200 bg-white px-4 py-3 ${cardShadow}`}
                   style={{ borderRadius: radius }}
                 >
-                  <summary className="cursor-pointer text-sm font-bold text-gray-800">
+                  <summary className="flex min-h-[44px] cursor-pointer items-center text-[15px] font-bold text-gray-800">
                     {item2.q}
                   </summary>
                   <p className="mt-2 text-sm leading-relaxed text-gray-700">
@@ -1382,7 +1500,7 @@ export default function LpSections({
               {badges.map((b, i) => (
                 <div
                   key={i}
-                  className={`flex flex-col items-center gap-1.5 border border-gray-200 bg-white px-2 py-3 text-center ${cardShadow}`}
+                  className={`flex flex-col items-center gap-2 border border-gray-200 bg-gray-50 px-2 py-4 text-center ${cardShadow}`}
                   style={{ borderRadius: radius }}
                 >
                   {b.icon}
@@ -1448,13 +1566,20 @@ export default function LpSections({
                     style={{ borderRadius: radius }}
                   >
                     {rImg ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={rImg}
-                        alt={r.title}
-                        loading="lazy"
-                        className="aspect-square w-full object-cover"
-                      />
+                      <span className="relative block">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={rImg}
+                          alt={r.title}
+                          loading="lazy"
+                          className="aspect-square w-full object-cover"
+                        />
+                        {rDiscount && (
+                          <span className="absolute left-2 top-2 rounded-md bg-red-600 px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                            {`${Math.max(1, Math.round((1 - (r.offer_price as number) / r.regular_price) * 100))}% OFF`}
+                          </span>
+                        )}
+                      </span>
                     ) : (
                       <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-xs text-gray-500">
                         No image
@@ -1513,12 +1638,19 @@ export default function LpSections({
     }
   }
 
-  const enabledSections = (sections ?? []).filter((s) => s && s.enabled);
+  /* No duplicate sections: a saved page listing the same section id
+   * twice renders it once (first occurrence wins). */
+  const seenIds = new Set<string>();
+  const enabledSections = (sections ?? []).filter((s) => {
+    if (!s || !s.enabled || seenIds.has(s.id)) return false;
+    seenIds.add(s.id);
+    return true;
+  });
   const pricingRendered = enabledSections.some((s) => s.id === "pricing");
 
   return (
     <div
-      className="w-full"
+      className={`w-full ${mode === "live" ? "pb-28" : ""}`}
       style={{
         backgroundColor: pageBg,
         color: pageText,
@@ -1531,7 +1663,51 @@ export default function LpSections({
           sections. In preview mode the slot is empty, so this is a
           no-op there. */}
       {mode === "live" && purchaseSlot && !pricingRendered && (
-        <div className="px-4 py-4 sm:px-6">{purchaseSlot}</div>
+        <div className="px-3 py-4 sm:px-4">{purchaseSlot}</div>
+      )}
+      {/* Premium sticky Order Now bar (live only): price + CTA always
+          one tap away, safe-area padded, and hidden while the order
+          form is on screen so it never covers form fields. The root
+          pb-28 lets the page scroll fully clear of the bar. */}
+      {mode === "live" && !orderFormVisible && (
+        <div
+          className="fixed inset-x-0 bottom-0 z-40 border-t border-gray-200 bg-white/95 shadow-[0_-4px_20px_rgba(0,0,0,0.08)] backdrop-blur"
+          style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+        >
+          <div className="mx-auto flex w-full max-w-3xl items-center gap-3 px-3 py-2.5 sm:px-4">
+            <div className="min-w-0 shrink-0">
+              <p
+                className="text-xl font-extrabold leading-none"
+                style={{ color: primary }}
+              >
+                {fmt(unitPrice)}
+              </p>
+              {discount ? (
+                <p className="mt-1 text-xs font-semibold text-gray-500">
+                  <span className="line-through">{fmt(product.regular_price)}</span>
+                  <span className="ml-1.5 font-bold text-red-600">{`${savePct}% OFF`}</span>
+                </p>
+              ) : (
+                <p className="mt-1 text-xs font-semibold text-gray-500">
+                  Cash on Delivery
+                </p>
+              )}
+            </div>
+            {inStock ? (
+              <div className="min-w-0 flex-1">
+                <OrderNowButton large />
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className={`${btnRadius} min-h-[54px] min-w-0 flex-1 bg-gray-300 px-6 py-4 text-lg font-extrabold text-white`}
+              >
+                Out of Stock
+              </button>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );
