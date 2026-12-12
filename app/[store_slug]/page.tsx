@@ -189,28 +189,28 @@ function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string;
   const outOfStock = p.stock_quantity <= 0;
   const price = effectivePrice(p);
   return (
-    <article className="flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+    <article className="flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
       <a href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={img} alt={p.title} loading="lazy" className="aspect-[3/4] w-full object-cover" />
+          <img src={img} alt={p.title} loading="lazy" className="aspect-[4/5] w-full object-cover" />
         ) : (
-          <span className="flex aspect-[3/4] w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
+          <span className="flex aspect-[4/5] w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
             No image
           </span>
         )}
       </a>
-      <div className="flex flex-1 flex-col px-3 pb-3 pt-3 text-center">
-        <p className="text-xl font-extrabold text-gray-900">Tk {price.toLocaleString("en-IN")}</p>
+      <div className="flex flex-1 flex-col px-2.5 pb-2.5 pt-2 text-center">
+        <p className="text-lg font-extrabold leading-tight text-gray-900">Tk {price.toLocaleString("en-IN")}</p>
         <a href={productLink}>
-          <h3 className="mt-1 line-clamp-2 min-h-[2.5rem] text-[15px] font-medium text-gray-900">{p.title}</h3>
+          <h3 className="mt-0.5 line-clamp-2 min-h-[2.25rem] text-sm font-medium leading-snug text-gray-900">{p.title}</h3>
         </a>
         {outOfStock ? (
-          <button type="button" disabled className="mt-3 cursor-not-allowed rounded-xl border-2 border-gray-300 px-4 py-2.5 text-center text-sm font-bold text-gray-400">
+          <button type="button" disabled className="mx-auto mt-2 cursor-not-allowed rounded-lg border border-gray-300 px-4 py-1.5 text-center text-[13px] font-bold text-gray-400">
             {STR[lang].outStock}
           </button>
         ) : (
-          <a href={productLink} className="mx-auto mt-3 rounded-lg bg-blue-600 px-5 py-2 text-center text-sm font-bold text-white transition hover:bg-blue-700">
+          <a href={productLink} className="mx-auto mt-2 rounded-lg bg-blue-600 px-4 py-1.5 text-center text-[13px] font-bold text-white transition hover:bg-blue-700">
             {STR[lang].addCart}
           </a>
         )}
