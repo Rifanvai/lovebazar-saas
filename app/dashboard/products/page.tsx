@@ -662,15 +662,27 @@ function isVideoFileUrl(value: string): boolean {
   return /^\s*https?:\/\/[^\s]+\.(mp4|webm)(\?[^\s]*)?\s*$/i.test(value);
 }
 
+/** Professional input styling for the Add/Edit Product form only
+ * (presentation upgrade 2026-12-12): larger tap targets and text
+ * than the dashboard-wide inputCls, clear focus ring. */
+const proInput =
+  "h-12 w-full rounded-xl border border-gray-300 bg-white px-3.5 text-[14px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+const proTextarea =
+  "w-full rounded-xl border border-gray-300 bg-white px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+
 function FormSection({
+  step,
   title,
+  subtitle,
   optional,
   summary,
   open,
   onToggle,
   children,
 }: {
+  step: number;
   title: string;
+  subtitle: string;
   optional?: boolean;
   summary: string;
   open: boolean;
@@ -678,32 +690,45 @@ function FormSection({
   children: ReactNode;
 }) {
   return (
-    <section className="rounded-2xl border border-gray-200 bg-white">
+    <section
+      className={cn(
+        "overflow-hidden rounded-2xl border bg-white shadow-[0_1px_3px_rgba(16,24,40,0.06)] transition-colors",
+        open ? "border-[#F85606]/40" : "border-gray-200"
+      )}
+    >
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
-        className="flex w-full items-center gap-2 px-3 py-3 text-left"
+        className="flex min-h-[64px] w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-orange-50/40"
       >
+        <span
+          className={cn(
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[13px] font-extrabold",
+            open ? "bg-[#F85606] text-white" : "bg-orange-50 text-[#F85606]"
+          )}
+        >
+          {step}
+        </span>
         <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold text-gray-900">
+          <span className="flex flex-wrap items-center gap-2 text-[15px] font-extrabold tracking-tight text-gray-900">
             {title}
             {optional && (
-              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-500">
+              <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-gray-500">
                 Optional
               </span>
             )}
           </span>
-          {!open && summary && (
-            <span className="mt-0.5 block truncate text-[12px] text-gray-500">{summary}</span>
-          )}
+          <span className="mt-0.5 block truncate text-[12px] text-gray-500">
+            {!open && summary ? summary : subtitle}
+          </span>
         </span>
         <ChevronDown
-          size={18}
+          size={20}
           className={cn("shrink-0 text-gray-400 transition-transform", open && "rotate-180")}
         />
       </button>
-      {open && <div className="border-t border-gray-100 px-3 py-3">{children}</div>}
+      {open && <div className="border-t border-gray-100 px-4 py-4">{children}</div>}
     </section>
   );
 }
@@ -731,18 +756,18 @@ function ChipInput({
     if (fresh.length > 0) onChange([...values, ...fresh]);
   };
   return (
-    <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 px-2 py-2 focus-within:border-[#F85606] focus-within:ring-2 focus-within:ring-[#F85606]/15">
+    <div className="flex min-h-[48px] flex-wrap items-center gap-1.5 rounded-xl border border-gray-300 bg-white px-2.5 py-2 transition focus-within:border-[#F85606] focus-within:ring-4 focus-within:ring-[#F85606]/10">
       {values.map((v) => (
         <span
           key={v}
-          className="flex items-center gap-1 rounded-full bg-gray-100 py-1 pl-2.5 pr-1 text-[12px] font-bold text-gray-700"
+          className="flex items-center gap-1 rounded-full bg-orange-50 py-1.5 pl-3 pr-1.5 text-[13px] font-bold text-gray-800 ring-1 ring-orange-100"
         >
           {v}
           <button
             type="button"
             onClick={() => onChange(values.filter((x) => x !== v))}
             aria-label={`Remove ${v}`}
-            className="flex h-4 w-4 items-center justify-center rounded-full bg-gray-200 text-gray-500 transition hover:bg-gray-300"
+            className="flex h-6 w-6 items-center justify-center rounded-full bg-white text-gray-500 ring-1 ring-gray-200 transition hover:bg-gray-100"
           >
             ×
           </button>
@@ -773,7 +798,7 @@ function ChipInput({
           }
         }}
         placeholder={values.length === 0 ? placeholder : ""}
-        className="min-w-[120px] flex-1 bg-transparent text-[13px] outline-none placeholder:text-gray-400"
+        className="min-w-[140px] flex-1 bg-transparent py-1 text-[14px] outline-none placeholder:text-gray-400"
       />
     </div>
   );
@@ -857,6 +882,8 @@ export default function ProductsPage() {
   const [csvMsgWarn, setCsvMsgWarn] = useState(false);
   const [csvBusy, setCsvBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /* Last silent categories refresh (see the Category select). */
+  const lastCategoryRefreshRef = useRef(0);
 
   /* Variant stock reconciliation: when variants exist, total stock is
    * the sum of the variant stocks (shown read-only in the form). */
@@ -2194,21 +2221,23 @@ export default function ProductsPage() {
               </BtnPrimary>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleSave(e)} className="space-y-3">
+            <form onSubmit={(e) => void handleSave(e)} className="space-y-4">
               {/* Basic Information — the only section open at first.
                   M2 (§3A): fully rebuilt. M6 moved the slug input to
                   SEO Settings. SKU and stock moved to Pricing &
                   Inventory (§3D). */}
               <FormSection
-                title="Basic Information"
+                step={1}
+                title="Product Information"
+                subtitle="Name, category, description and product details"
                 summary={basicSummary || "Title, category, description"}
                 open={openSections.has("basic")}
                 onToggle={() => toggleSection("basic")}
               >
                 <div className="space-y-3">
                   <Field
-                    label="Product Title *"
-                    hint="The product link (slug) is set in SEO Settings below."
+                    label="Product Name *"
+                    hint="Write a clear name with keywords — customers search by this name. The product link is set in SEO & Publishing below."
                   >
                     <input
                       value={form.title}
@@ -2216,8 +2245,8 @@ export default function ProductsPage() {
                         const v = e.target.value;
                         setForm((f) => ({ ...f, title: v, slug: slugTouched ? f.slug : slugify(v) }));
                       }}
-                      placeholder="e.g. Dual Lens Mini PTZ WiFi IP Camera"
-                      className={inputCls}
+                      placeholder="e.g. Women's Embroidered Kurti Dress — Maroon"
+                      className={proInput}
                     />
                   </Field>
                   <Field label="Short Description">
@@ -2226,7 +2255,7 @@ export default function ProductsPage() {
                       onChange={(e) => setForm((f) => ({ ...f, shortDescription: e.target.value }))}
                       rows={2}
                       placeholder="One or two lines for product cards and search results…"
-                      className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                      className={proTextarea}
                     />
                   </Field>
                   <Field label="Full Product Description *">
@@ -2235,17 +2264,28 @@ export default function ProductsPage() {
                       onChange={(e) => setForm((f) => ({ ...f, description: e.target.value }))}
                       rows={4}
                       placeholder="Describe the product, its quality, and why customers will love it…"
-                      className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                      className={proTextarea}
                     />
                   </Field>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Category *">
                       <select
                         value={form.categoryId}
+                        onFocus={() => {
+                          /* A category created in another tab/page
+                             appears without reopening the form. Silent
+                             refresh only — form state is local and is
+                             never touched. Throttled to once / 10s. */
+                          const now = Date.now();
+                          if (now - lastCategoryRefreshRef.current > 10_000) {
+                            lastCategoryRefreshRef.current = now;
+                            void d.refresh({ silent: true });
+                          }
+                        }}
                         onChange={(e) =>
                           setForm((f) => ({ ...f, categoryId: e.target.value, subcategoryId: "" }))
                         }
-                        className={inputCls}
+                        className={proInput}
                       >
                         <option value="">Select a category</option>
                         {topCategories.map((c) => (
@@ -2269,7 +2309,7 @@ export default function ProductsPage() {
                         value={form.subcategoryId}
                         disabled={subcategories.length === 0}
                         onChange={(e) => setForm((f) => ({ ...f, subcategoryId: e.target.value }))}
-                        className={cn(inputCls, subcategories.length === 0 && "bg-gray-50 text-gray-400")}
+                        className={cn(proInput, subcategories.length === 0 && "bg-gray-50 text-gray-400")}
                       >
                         <option value="">No subcategory</option>
                         {subcategories.map((c) => (
@@ -2297,7 +2337,7 @@ export default function ProductsPage() {
                           ? "New subcategory name, e.g. Running Shoes"
                           : "Choose a category first to add a subcategory"
                       }
-                      className={cn(inputCls, "h-10")}
+                      className={cn(proInput, "h-11")}
                     />
                     <button
                       type="button"
@@ -2310,12 +2350,12 @@ export default function ProductsPage() {
                   </div>
                   {subMsg && <p className="text-[12px] font-bold text-red-600">{subMsg}</p>}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="Brand Name">
+                    <Field label="Brand">
                       <input
                         value={form.brand}
                         onChange={(e) => setForm((f) => ({ ...f, brand: e.target.value }))}
                         placeholder="e.g. Samsung"
-                        className={inputCls}
+                        className={proInput}
                       />
                     </Field>
                     <Field label="Product Type">
@@ -2323,9 +2363,15 @@ export default function ProductsPage() {
                         value={form.productType}
                         onChange={(e) => setForm((f) => ({ ...f, productType: e.target.value }))}
                         placeholder="e.g. Smartphone"
-                        className={inputCls}
+                        className={proInput}
                       />
                     </Field>
+                  </div>
+                  <div className="border-t border-gray-100 pt-3">
+                    <p className="text-[13px] font-extrabold text-gray-900">Product Details</p>
+                    <p className="mt-0.5 text-[12px] text-gray-500">
+                      Highlights, benefits and usage — shown on the product page.
+                    </p>
                   </div>
                   <Field label="Product Tags" hint="Press Enter or a comma to add a tag.">
                     <ChipInput
@@ -2334,14 +2380,14 @@ export default function ProductsPage() {
                       placeholder="e.g. wireless, waterproof"
                     />
                   </Field>
-                  <Field label="Product Highlights" hint="Up to 4 short highlights shown on the product page (e.g. Digital Display, Lightweight Design).">
+                  <Field label="Highlights" hint="Up to 4 short highlights shown on the product page (e.g. Digital Display, Lightweight Design).">
                     <ChipInput
                       values={form.features}
                       onChange={(features) => setForm((f) => ({ ...f, features }))}
                       placeholder="e.g. Digital Display"
                     />
                   </Field>
-                  <Field label="Product Benefits" hint="Press Enter or a comma to add a benefit.">
+                  <Field label="Benefits" hint="Press Enter or a comma to add a benefit.">
                     <ChipInput
                       values={form.bullets}
                       onChange={(bullets) => setForm((f) => ({ ...f, bullets }))}
@@ -2357,7 +2403,7 @@ export default function ProductsPage() {
                       onChange={(e) => setForm((f) => ({ ...f, usageInstructions: e.target.value }))}
                       rows={2}
                       placeholder="How to use the product…"
-                      className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                      className={proTextarea}
                     />
                   </Field>
                 </div>
@@ -2369,7 +2415,9 @@ export default function ProductsPage() {
                   remove, alt text per image (index-aligned), and one
                   optional video slot (upload or external link). */}
               <FormSection
+                step={2}
                 title="Images & Video"
+                subtitle="Up to 5 images — the first image is the main photo"
                 summary={mediaSummary || "No photos yet"}
                 open={openSections.has("media")}
                 onToggle={() => toggleSection("media")}
@@ -2388,7 +2436,7 @@ export default function ProductsPage() {
                     const url = img.trim();
                     const isMain = i === 0;
                     return (
-                      <div key={i} className="rounded-xl border border-gray-200 p-2">
+                      <div key={i} className="rounded-2xl border border-gray-200 bg-white p-3 shadow-[0_1px_2px_rgba(16,24,40,0.05)]">
                         <div className="flex gap-2">
                           {url !== "" ? (
                             // eslint-disable-next-line @next/next/no-img-element
@@ -2396,14 +2444,14 @@ export default function ProductsPage() {
                               src={url}
                               alt={form.imageAlts[i]?.trim() || `Product image ${i + 1}`}
                               loading="lazy"
-                              className="h-16 w-16 shrink-0 rounded-lg bg-gray-100 object-cover"
+                              className="h-24 w-24 shrink-0 rounded-xl border border-gray-200 bg-gray-50 object-cover"
                               onError={(e) => {
                                 e.currentTarget.style.display = "none";
                               }}
                             />
                           ) : (
-                            <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-400">
-                              <ImageIcon size={20} />
+                            <span className="flex h-24 w-24 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 text-gray-400">
+                              <ImageIcon size={24} /><span className="text-[10px] font-bold">No image</span>
                             </span>
                           )}
                           <div className="min-w-0 flex-1 space-y-2">
@@ -2419,7 +2467,7 @@ export default function ProductsPage() {
                               value={img}
                               onChange={(e) => updateImageAt(i, e.target.value)}
                               placeholder={isMain ? "Main image URL — https://…" : "Image URL — https://…"}
-                              className={cn(inputCls, "h-10")}
+                              className={cn(proInput, "h-11")}
                             />
                             {url !== "" && (
                               <input
@@ -2427,7 +2475,7 @@ export default function ProductsPage() {
                                 onChange={(e) => updateAltAt(i, e.target.value)}
                                 placeholder="Alt text — describe this image (optional)"
                                 aria-label={`Alt text for image ${i + 1}`}
-                                className={cn(inputCls, "h-10")}
+                                className={cn(proInput, "h-11")}
                               />
                             )}
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -2435,14 +2483,14 @@ export default function ProductsPage() {
                                 kind="image"
                                 compact
                                 vendorId={d.vendor?.id}
-                                label={isMain ? "Replace main image" : `Replace image ${i + 1}`}
+                                label={url !== "" ? "Change picture" : "Add picture"}
                                 onUploaded={(newUrl) => updateImageAt(i, newUrl)}
                               />
                               {!isMain && (
                                 <button
                                   type="button"
                                   onClick={() => setMainImage(i)}
-                                  className="rounded-full bg-gray-100 px-3 py-1.5 text-[11px] font-bold text-gray-700 transition hover:bg-gray-200"
+                                  className="min-h-[40px] rounded-full bg-gray-100 px-3.5 py-2 text-[12px] font-bold text-gray-700 transition hover:bg-gray-200"
                                 >
                                   Set as Main
                                 </button>
@@ -2452,7 +2500,7 @@ export default function ProductsPage() {
                                 onClick={() => moveImage(i, -1)}
                                 disabled={i === 0}
                                 aria-label={`Move image ${i + 1} up`}
-                                className="rounded-full bg-gray-100 p-1.5 text-gray-700 transition hover:bg-gray-200 disabled:opacity-40"
+                                className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-700 transition hover:bg-gray-200 disabled:opacity-40"
                               >
                                 <ArrowUp size={14} />
                               </button>
@@ -2461,14 +2509,14 @@ export default function ProductsPage() {
                                 onClick={() => moveImage(i, 1)}
                                 disabled={i === form.images.length - 1}
                                 aria-label={`Move image ${i + 1} down`}
-                                className="rounded-full bg-gray-100 p-1.5 text-gray-700 transition hover:bg-gray-200 disabled:opacity-40"
+                                className="flex h-10 w-10 items-center justify-center rounded-full bg-gray-100 text-gray-700 transition hover:bg-gray-200 disabled:opacity-40"
                               >
                                 <ArrowDown size={14} />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => removeImage(i)}
-                                className="shrink-0 rounded-full bg-red-50 p-2 text-red-500"
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-500 transition hover:bg-red-100"
                                 aria-label={`Remove image ${i + 1}`}
                               >
                                 <Trash2 size={14} />
@@ -2558,7 +2606,7 @@ export default function ProductsPage() {
                     value={form.video}
                     onChange={(e) => setForm((f) => ({ ...f, video: e.target.value }))}
                     placeholder="Video link — YouTube or Facebook URL (optional)"
-                    className={cn(inputCls, "mt-2 h-10")}
+                    className={cn(proInput, "mt-2 h-10")}
                   />
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     <MediaUploadButton
@@ -2589,24 +2637,26 @@ export default function ProductsPage() {
                   (seller-private), SKU, stock, derived availability,
                   per-product low-stock threshold. */}
               <FormSection
-                title="Pricing & Inventory"
+                step={3}
+                title="Pricing & Stock"
+                subtitle="Prices, stock quantity and SKU"
                 summary={pricingSummary || "Set your prices and stock"}
                 open={openSections.has("pricing")}
                 onToggle={() => toggleSection("pricing")}
               >
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                  <Field label="Regular Price ৳ *">
+                  <Field label="Regular Price (Tk) *">
                     <input
                       type="number"
                       min={1}
                       value={form.regular}
                       onChange={(e) => setForm((f) => ({ ...f, regular: e.target.value }))}
-                      placeholder="4476"
-                      className={inputCls}
+                      placeholder="e.g. 2,200"
+                      className={proInput}
                     />
                   </Field>
                   <Field
-                    label="Sale Price ৳"
+                    label="Sale Price (Tk)"
                     hint="Optional — leave empty for no sale."
                     action={
                       discountPct !== null ? (
@@ -2621,8 +2671,8 @@ export default function ProductsPage() {
                       min={1}
                       value={form.offer}
                       onChange={(e) => setForm((f) => ({ ...f, offer: e.target.value }))}
-                      placeholder="2462"
-                      className={cn(inputCls, saleTooHigh && "border-red-400 focus:border-red-500 focus:ring-red-500/15")}
+                      placeholder="e.g. 1,250"
+                      className={cn(proInput, saleTooHigh && "border-red-400 focus:border-red-500 focus:ring-red-500/15")}
                     />
                     {saleTooHigh && (
                       <span className="mt-1 block text-[11px] font-bold leading-relaxed text-red-600">
@@ -2631,7 +2681,7 @@ export default function ProductsPage() {
                     )}
                   </Field>
                   <Field
-                    label="Buying Cost ৳ (hidden)"
+                    label="Buying Cost (Tk) — private"
                     hint="Only you can see this — customers never see it."
                   >
                     <input
@@ -2639,21 +2689,21 @@ export default function ProductsPage() {
                       min={0}
                       value={form.buying}
                       onChange={(e) => setForm((f) => ({ ...f, buying: e.target.value }))}
-                      placeholder="1850"
-                      className={inputCls}
+                      placeholder="e.g. 800"
+                      className={proInput}
                     />
                   </Field>
                 </div>
                 <div className="mt-2.5">
                   <Field
-                    label="Product Offer Information (Optional)"
+                    label="Offer Information (Optional)"
                     hint="Short offer note, e.g. “Buy 2 Get 1 Free”. Shown on the product page under the price."
                   >
                     <input
                       value={form.offerInfo}
                       onChange={(e) => setForm((f) => ({ ...f, offerInfo: e.target.value }))}
                       placeholder="e.g. Buy 2 Get 1 Free"
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                 </div>
@@ -2666,7 +2716,7 @@ export default function ProductsPage() {
                       value={form.sku}
                       onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value }))}
                       placeholder="e.g. CAM-001"
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                   <Field
@@ -2680,7 +2730,7 @@ export default function ProductsPage() {
                       readOnly={hasVariants}
                       onChange={(e) => setForm((f) => ({ ...f, stock: e.target.value }))}
                       placeholder="10"
-                      className={cn(inputCls, hasVariants && "bg-gray-50 text-gray-500")}
+                      className={cn(proInput, hasVariants && "bg-gray-50 text-gray-500")}
                     />
                   </Field>
                 </div>
@@ -2713,7 +2763,7 @@ export default function ProductsPage() {
                       value={form.lowStockThreshold}
                       onChange={(e) => setForm((f) => ({ ...f, lowStockThreshold: e.target.value }))}
                       placeholder={String(LOW_STOCK_AT)}
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                 </div>
@@ -2722,24 +2772,23 @@ export default function ProductsPage() {
               {/* M5 (Product System §3E/§3F): variant axes + per-combo
                   grid, then the specifications editor below it. */}
               <FormSection
-                title="Variants & Specifications"
+                step={4}
+                title="Variant Options"
+                subtitle="Color, size and package — each with its own picture, stock and price"
                 optional
                 summary={variantsSpecsSummary}
                 open={openSections.has("variants")}
                 onToggle={() => toggleSection("variants")}
               >
                 <div className="space-y-3">
-                  <p className="text-[12px] text-gray-500">
-                    Add options like Size, Color or Package with their values — every
-                    combination gets its own stock, price, SKU and image.
-                    When the customer taps Buy Now, a panel shows all your
-                    colours as image tiles (set each colour combination&apos;s
-                    image below) and all your sizes as buttons, so add every
-                    size and colour the product comes in. A Package option
-                    (Standard / Premium / Gift Box) shows as package buttons
-                    in the same panel. Leave this empty when
-                    the product has no variants: it keeps one price and one
-                    stock level.
+                  <p className="text-[13px] leading-relaxed text-gray-500">
+                    Add the options this product comes in — Color, Size, Package,
+                    Model, or your own custom option. Every combination gets its
+                    own <span className="font-bold text-gray-700">picture, stock, price and SKU</span>.
+                    Set a separate picture for each colour: when the customer taps
+                    Buy Now, each colour shows with its own picture and each size
+                    shows as a button. Leave this empty if the product has no
+                    variants — it keeps one price and one stock level.
                   </p>
                   {/* Option axes: presets + a custom "Other" axis. */}
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -2752,13 +2801,13 @@ export default function ProductsPage() {
                           disabled={added}
                           onClick={() => addVariantAxis(name)}
                           className={cn(
-                            "rounded-full px-3 py-1.5 text-[12px] font-bold transition",
+                            "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition",
                             added
-                              ? "bg-gray-100 text-gray-400"
-                              : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                              ? "bg-[#F85606] text-white"
+                              : "border border-dashed border-gray-300 bg-white text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
                           )}
                         >
-                          + {name}
+                          {added ? <Check size={14} /> : "+"} {name}
                         </button>
                       );
                     })}
@@ -2773,9 +2822,9 @@ export default function ProductsPage() {
                             setNewAxisName("");
                           }
                         }}
-                        placeholder="Other option — e.g. Storage"
+                        placeholder="Custom option — e.g. Storage"
                         aria-label="Custom option name"
-                        className={cn(inputCls, "h-8 w-44 px-2.5 text-[12px]")}
+                        className={cn(proInput, "h-11 w-48 px-3 text-[13px]")}
                       />
                       <button
                         type="button"
@@ -2784,9 +2833,9 @@ export default function ProductsPage() {
                           addVariantAxis(newAxisName);
                           setNewAxisName("");
                         }}
-                        className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-200 disabled:opacity-40"
+                        className="min-h-[44px] rounded-full bg-gray-900 px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-gray-800 disabled:opacity-40"
                       >
-                        + Add
+                        + Add Option
                       </button>
                     </span>
                   </div>
@@ -2794,14 +2843,14 @@ export default function ProductsPage() {
                   {form.variantAxes.map((axis) => (
                     <div
                       key={axis.name}
-                      className="rounded-xl border border-gray-100 bg-gray-50/60 p-2.5"
+                      className="rounded-2xl border border-gray-200 bg-gray-50/70 p-3.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="text-[13px] font-extrabold text-gray-900">{axis.name}</p>
+                        <p className="text-[14px] font-extrabold text-gray-900">{axis.name} <span className="text-[12px] font-semibold text-gray-400">— add every value this product comes in</span></p>
                         <button
                           type="button"
                           onClick={() => removeVariantAxis(axis.name)}
-                          className="shrink-0 rounded-full bg-red-50 p-1.5 text-red-500"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-500 transition hover:bg-red-100"
                           aria-label={`Remove ${axis.name} option`}
                         >
                           <Trash2 size={13} />
@@ -2840,10 +2889,58 @@ export default function ProductsPage() {
                           c.price !== null &&
                           c.price !== undefined &&
                           (!Number.isFinite(c.price) || c.price < 0);
+                        const colourValue =
+                          c.options.Color ?? c.options.Colour ?? c.options.color ?? null;
                         return (
-                          <div key={key} className="rounded-xl border border-gray-100 p-2.5">
-                            <p className="text-[13px] font-extrabold text-gray-900">{key}</p>
-                            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                          <div
+                            key={key}
+                            className="rounded-2xl border border-gray-200 bg-white p-3.5 shadow-[0_1px_2px_rgba(16,24,40,0.05)]"
+                          >
+                            <div className="flex items-start gap-3">
+                              {/* The picture for THIS combination — for a
+                                  colour variant this is the colour's own
+                                  picture, shown to the customer in the
+                                  Buy Now panel. */}
+                              {c.image ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img
+                                  src={c.image}
+                                  alt={colourValue ? `${colourValue} colour picture` : `${key} picture`}
+                                  className="h-20 w-20 shrink-0 rounded-xl border-2 border-[#F85606]/50 bg-gray-50 object-cover"
+                                />
+                              ) : (
+                                <span className="flex h-20 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-1 text-center text-gray-400">
+                                  <ImageIcon size={22} />
+                                  <span className="text-[10px] font-bold leading-tight">
+                                    No picture yet
+                                  </span>
+                                </span>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="break-words text-[14px] font-extrabold text-gray-900">
+                                  {key}
+                                </p>
+                                <p className="mt-0.5 text-[12px] leading-relaxed text-gray-500">
+                                  {colourValue
+                                    ? c.image
+                                      ? `This is the ${colourValue} colour picture customers will see.`
+                                      : `Add the ${colourValue} colour picture — customers see it when they choose this colour.`
+                                    : c.image
+                                      ? "Picture for this variant."
+                                      : "Add a picture for this variant (optional)."}
+                                </p>
+                                <div className="mt-2">
+                                  <MediaUploadButton
+                                    kind="image"
+                                    compact
+                                    vendorId={d.vendor?.id}
+                                    label={c.image ? "Change picture" : "Add picture"}
+                                    onUploaded={(url) => updateCombo(key, { image: url })}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                               <Field label="Stock *">
                                 <input
                                   type="number"
@@ -2863,7 +2960,7 @@ export default function ProductsPage() {
                                   )}
                                 />
                               </Field>
-                              <Field label="Price ৳ (optional)">
+                              <Field label="Price (Tk, optional)">
                                 <input
                                   type="number"
                                   min={0}
@@ -2879,7 +2976,7 @@ export default function ProductsPage() {
                                   }
                                   placeholder="Base price"
                                   aria-label={`Price for ${key}`}
-                                  className={cn(inputCls, "h-10 px-2", priceBad && "border-red-400")}
+                                  className={cn(proInput, "h-10 px-2", priceBad && "border-red-400")}
                                 />
                               </Field>
                               <Field label="SKU (optional)">
@@ -2890,23 +2987,12 @@ export default function ProductsPage() {
                                   }
                                   placeholder="SKU"
                                   aria-label={`SKU for ${key}`}
-                                  className={cn(inputCls, "h-10")}
+                                  className={cn(proInput, "h-11")}
                                 />
                               </Field>
                             </div>
-                            <div className="mt-2">
-                              <p className="text-[11px] font-bold text-gray-500">
-                                Image (optional)
-                              </p>
-                              <div className="mt-1 flex items-center gap-2">
-                                {c.image && (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img
-                                    src={c.image}
-                                    alt=""
-                                    className="h-10 w-10 shrink-0 rounded-lg border border-gray-100 object-cover"
-                                  />
-                                )}
+                            <div className="mt-2.5">
+                              <Field label="Picture link (optional — or use Add picture above)">
                                 <input
                                   value={c.image ?? ""}
                                   onChange={(e) =>
@@ -2914,18 +3000,11 @@ export default function ProductsPage() {
                                       image: e.target.value.trim() || undefined,
                                     })
                                   }
-                                  placeholder="Paste image URL or upload"
+                                  placeholder="Paste image URL"
                                   aria-label={`Image URL for ${key}`}
-                                  className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                                  className={cn(proInput, "h-11")}
                                 />
-                                <MediaUploadButton
-                                  kind="image"
-                                  compact
-                                  vendorId={d.vendor?.id}
-                                  label="Upload"
-                                  onUploaded={(url) => updateCombo(key, { image: url })}
-                                />
-                              </div>
+                              </Field>
                             </div>
                             {(stockBad || priceBad) && (
                               <p className="mt-1.5 text-[12px] font-bold text-red-500">
@@ -2945,7 +3024,7 @@ export default function ProductsPage() {
                   )}
                 </div>
                 <div className="mt-4 border-t border-gray-100 pt-3">
-                  <p className="text-[12px] font-bold text-gray-600">Specifications</p>
+                  <p className="text-[14px] font-extrabold text-gray-900">Specifications</p>
                   <p className="mt-0.5 text-[12px] text-gray-500">
                     Add label + value rows (e.g. Material — Cotton). They show in the
                     Specifications table on the product page. Leave empty for no
@@ -2961,13 +3040,13 @@ export default function ProductsPage() {
                           value={s.key}
                           onChange={(e) => updateSpec(i, "key", e.target.value)}
                           placeholder="Label — e.g. Material"
-                          className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                          className={cn(proInput, "h-10 min-w-0 flex-1")}
                         />
                         <input
                           value={s.value}
                           onChange={(e) => updateSpec(i, "value", e.target.value)}
                           placeholder="Value — e.g. Cotton"
-                          className={cn(inputCls, "h-10 min-w-0 flex-1")}
+                          className={cn(proInput, "h-10 min-w-0 flex-1")}
                         />
                         <button
                           type="button"
@@ -2982,7 +3061,7 @@ export default function ProductsPage() {
                     <button
                       type="button"
                       onClick={addSpec}
-                      className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700"
+                      className="min-h-[44px] rounded-full border border-dashed border-gray-300 bg-white px-4 py-2.5 text-[13px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606]"
                     >
                       + Add Specification
                     </button>
@@ -2997,39 +3076,41 @@ export default function ProductsPage() {
                   The per-product delivery charges are kept exactly as
                   they were — they are the only shipping settings. */}
               <FormSection
+                step={5}
                 title="Delivery & Policies"
+                subtitle="Delivery charges, return, refund and warranty"
                 summary={deliverySummary || "Set delivery charges"}
                 open={openSections.has("delivery")}
                 onToggle={() => toggleSection("delivery")}
               >
                 <div className="space-y-3">
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                    <Field label="Inside Dhaka ৳">
+                    <Field label="Inside Dhaka (Tk)">
                       <input
                         type="number"
                         min={0}
                         value={form.delIn}
                         onChange={(e) => setForm((f) => ({ ...f, delIn: e.target.value }))}
-                        className={inputCls}
+                        className={proInput}
                       />
                     </Field>
-                    <Field label="Outside Dhaka ৳">
+                    <Field label="Outside Dhaka (Tk)">
                       <input
                         type="number"
                         min={0}
                         value={form.delOut}
                         onChange={(e) => setForm((f) => ({ ...f, delOut: e.target.value }))}
-                        className={inputCls}
+                        className={proInput}
                       />
                     </Field>
-                    <Field label="Free above ৳ (optional)">
+                    <Field label="Free Delivery Above (Tk, optional)">
                       <input
                         type="number"
                         min={0}
                         value={form.freeAbove}
                         onChange={(e) => setForm((f) => ({ ...f, freeAbove: e.target.value }))}
                         placeholder="500"
-                        className={inputCls}
+                        className={proInput}
                       />
                     </Field>
                   </div>
@@ -3038,7 +3119,7 @@ export default function ProductsPage() {
                       class — Love Bazar has no shipping-class system;
                       the charges above are the only shipping settings. */}
                   <div className="border-t border-gray-100 pt-3">
-                    <p className="text-[12px] font-bold text-gray-600">Delivery Details</p>
+                    <p className="text-[14px] font-extrabold text-gray-900">Delivery Details</p>
                     <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       <Field label="Product Weight (kg)">
                         <input
@@ -3048,7 +3129,7 @@ export default function ProductsPage() {
                           value={form.weightKg}
                           onChange={(e) => setForm((f) => ({ ...f, weightKg: e.target.value }))}
                           placeholder="0.5"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <Field label="Package Length (cm)">
@@ -3061,7 +3142,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, packageLengthCm: e.target.value }))
                           }
                           placeholder="20"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <Field label="Package Width (cm)">
@@ -3074,7 +3155,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, packageWidthCm: e.target.value }))
                           }
                           placeholder="15"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <Field label="Package Height (cm)">
@@ -3087,7 +3168,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, packageHeightCm: e.target.value }))
                           }
                           placeholder="10"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                     </div>
@@ -3100,7 +3181,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, processingTime: e.target.value }))
                           }
                           placeholder="e.g. 1–2 business days"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <Field label="Delivery Information" hint="Conditions or notes for the buyer.">
@@ -3111,7 +3192,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, deliveryInfo: e.target.value }))
                           }
                           placeholder="e.g. Delivered in 2–3 days inside Dhaka"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                     </div>
@@ -3126,7 +3207,7 @@ export default function ProductsPage() {
                       no warranty is stated — there is no separate
                       warranty toggle. */}
                   <div className="border-t border-gray-100 pt-3">
-                    <p className="text-[12px] font-bold text-gray-600">Return, Refund &amp; Warranty</p>
+                    <p className="text-[14px] font-extrabold text-gray-900">Return, Refund &amp; Warranty</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed text-gray-400">
                       Only the policies you fill in are shown on the product page.
                     </p>
@@ -3140,7 +3221,7 @@ export default function ProductsPage() {
                           }
                           rows={2}
                           placeholder="e.g. Returns accepted within 7 days if the product is unused and in its original packaging."
-                          className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                          className={proTextarea}
                         />
                       </Field>
                       <Field
@@ -3154,7 +3235,7 @@ export default function ProductsPage() {
                             setForm((f) => ({ ...f, returnPeriod: e.target.value }))
                           }
                           placeholder="e.g. 7 days"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <Field label="Refund Policy">
@@ -3166,7 +3247,7 @@ export default function ProductsPage() {
                           }
                           rows={2}
                           placeholder="e.g. Full refund after the returned product is received and checked."
-                          className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                          className={proTextarea}
                         />
                       </Field>
                       <Field label="Replacement Policy">
@@ -3178,7 +3259,7 @@ export default function ProductsPage() {
                           }
                           rows={2}
                           placeholder="e.g. Damaged or wrong items are replaced free of charge."
-                          className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                          className={proTextarea}
                         />
                       </Field>
                     </div>
@@ -3192,7 +3273,7 @@ export default function ProductsPage() {
                           maxLength={500}
                           onChange={(e) => setForm((f) => ({ ...f, warranty: e.target.value }))}
                           placeholder="e.g. 7-day replacement"
-                          className={inputCls}
+                          className={proInput}
                         />
                       </Field>
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -3204,7 +3285,7 @@ export default function ProductsPage() {
                               setForm((f) => ({ ...f, warrantyDuration: e.target.value }))
                             }
                             placeholder="e.g. 1 year"
-                            className={inputCls}
+                            className={proInput}
                           />
                         </Field>
                         <Field label="Warranty Details">
@@ -3215,7 +3296,7 @@ export default function ProductsPage() {
                               setForm((f) => ({ ...f, warrantyDetails: e.target.value }))
                             }
                             placeholder="e.g. Covers manufacturing defects only"
-                            className={inputCls}
+                            className={proInput}
                           />
                         </Field>
                       </div>
@@ -3232,7 +3313,9 @@ export default function ProductsPage() {
                   Information — there is no second tags input. Image
                   alt text lives per photo in Images & Video. */}
               <FormSection
-                title="SEO Settings"
+                step={6}
+                title="SEO & Publishing"
+                subtitle="Product link, search settings and draft / published"
                 summary={seoSummary}
                 open={openSections.has("seo")}
                 onToggle={() => toggleSection("seo")}
@@ -3249,7 +3332,7 @@ export default function ProductsPage() {
                         setSlugTouched(true);
                       }}
                       placeholder="dual-lens-mini-ptz-wifi-ip-camera"
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                   <Field
@@ -3261,7 +3344,7 @@ export default function ProductsPage() {
                       maxLength={70}
                       onChange={(e) => setForm((f) => ({ ...f, seoTitle: e.target.value }))}
                       placeholder="e.g. Dual Lens Mini PTZ WiFi IP Camera — Buy Online"
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                   <Field
@@ -3276,7 +3359,7 @@ export default function ProductsPage() {
                       }
                       rows={3}
                       placeholder="A short summary of the product for search results…"
-                      className="w-full rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+                      className={proTextarea}
                     />
                   </Field>
                   <Field label="SEO Keywords" hint="Comma-separated keywords for search.">
@@ -3285,7 +3368,7 @@ export default function ProductsPage() {
                       maxLength={500}
                       onChange={(e) => setForm((f) => ({ ...f, seoKeywords: e.target.value }))}
                       placeholder="e.g. ip camera, cctv, wifi camera"
-                      className={inputCls}
+                      className={proInput}
                     />
                   </Field>
                   <p className="text-[11px] leading-relaxed text-gray-400">
@@ -3318,7 +3401,7 @@ export default function ProductsPage() {
                       saved product's public page in a new tab; a new
                       unsaved product has no preview until it is saved. */}
                   <div className="border-t border-gray-100 pt-3">
-                    <p className="text-[12px] font-bold text-gray-600">Publishing</p>
+                    <p className="text-[14px] font-extrabold text-gray-900">Publishing</p>
                     <div className="mt-2 flex flex-wrap items-center gap-2">
                       <div
                         className="flex rounded-full bg-gray-100 p-1"
@@ -3330,7 +3413,7 @@ export default function ProductsPage() {
                           onClick={() => setForm((f) => ({ ...f, isActive: false }))}
                           aria-pressed={!form.isActive}
                           className={cn(
-                            "rounded-full px-3 py-1.5 text-[12px] font-bold transition",
+                            "min-h-[44px] rounded-full px-5 py-2.5 text-[13px] font-bold transition",
                             !form.isActive ? "bg-white text-gray-900 shadow-sm" : "text-gray-500"
                           )}
                         >
@@ -3341,7 +3424,7 @@ export default function ProductsPage() {
                           onClick={() => setForm((f) => ({ ...f, isActive: true }))}
                           aria-pressed={form.isActive}
                           className={cn(
-                            "rounded-full px-3 py-1.5 text-[12px] font-bold transition",
+                            "min-h-[44px] rounded-full px-5 py-2.5 text-[13px] font-bold transition",
                             form.isActive ? "bg-[#F85606] text-white shadow-sm" : "text-gray-500"
                           )}
                         >
@@ -3382,7 +3465,9 @@ export default function ProductsPage() {
                   Controls + save wiring exactly as the old form. */}
               {/* Landing Page Settings (Module 4, Optional) */}
               <FormSection
+                step={7}
                 title="Landing Page Settings"
+                subtitle="Optional landing page built from this product"
                 optional
                 summary={landingSummary}
                 open={openSections.has("landing")}
@@ -3446,7 +3531,7 @@ export default function ProductsPage() {
                         onChange={(e) =>
                           void d.landingPages.changeLpTemplate(editingPrimaryLp.id, e.target.value)
                         }
-                        className={inputCls}
+                        className={proInput}
                       >
                         {LP_TEMPLATES.map((t) => (
                           <option key={t.id} value={t.id}>
@@ -3478,7 +3563,7 @@ export default function ProductsPage() {
                         onChange={(e) =>
                           setForm((f) => ({ ...f, landingPage: { ...f.landingPage, template: e.target.value } }))
                         }
-                        className={cn(inputCls, !form.landingPage.enabled && "bg-gray-50 text-gray-400")}
+                        className={cn(proInput, !form.landingPage.enabled && "bg-gray-50 text-gray-400")}
                       >
                         {LP_TEMPLATES.map((t) => (
                           <option key={t.id} value={t.id}>
@@ -3560,16 +3645,37 @@ export default function ProductsPage() {
                 )}
               </FormSection>
 
-              {saveError && <p className="text-[12px] font-bold text-red-600">{saveError}</p>}
-              <BtnPrimary type="submit" disabled={saveBusy} className="w-full py-3 text-[14px]">
-                {saveBusy
-                  ? "Saving…"
-                  : editingId
-                    ? "Update Product (Free)"
-                    : form.isActive
-                      ? "Publish Product (Free)"
-                      : "Save Draft (Free)"}
-              </BtnPrimary>
+              {saveError && (
+                <p className="rounded-xl bg-red-50 px-4 py-3 text-[13px] font-bold text-red-600">
+                  {saveError}
+                </p>
+              )}
+              {/* Sticky action bar — Save / Publish stays reachable on
+                  mobile however long the form is. Same submit, same
+                  behaviour; the Draft / Published choice lives in
+                  SEO & Publishing above. */}
+              <div className="sticky bottom-0 -mx-1 border-t border-gray-200 bg-white/95 px-1 py-3 backdrop-blur">
+                <div className="flex items-center gap-3">
+                  <span className="hidden min-w-0 flex-1 text-[12px] font-semibold leading-snug text-gray-500 min-[420px]:block">
+                    {form.isActive
+                      ? "Status: Published — live in your store. Free, 0 credits."
+                      : "Status: Draft — hidden from customers. Free, 0 credits."}
+                  </span>
+                  <BtnPrimary
+                    type="submit"
+                    disabled={saveBusy}
+                    className="min-h-[52px] flex-1 px-6 py-3.5 text-[15px] min-[420px]:flex-none"
+                  >
+                    {saveBusy
+                      ? "Saving…"
+                      : editingId
+                        ? "Update Product (Free)"
+                        : form.isActive
+                          ? "Publish Product (Free)"
+                          : "Save Draft (Free)"}
+                  </BtnPrimary>
+                </div>
+              </div>
             </form>
           )}
         </Modal>
