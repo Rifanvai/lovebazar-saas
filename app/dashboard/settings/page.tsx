@@ -107,6 +107,9 @@ export default function SettingsPage() {
   const [nagadAccountType, setNagadAccountType] = useState("");
   const [bkashInstructions, setBkashInstructions] = useState("");
   const [nagadInstructions, setNagadInstructions] = useState("");
+  /* Fake-order protection: advance delivery charge opt-in, stored
+     in the same payment_details JSON. */
+  const [advanceDelivery, setAdvanceDelivery] = useState(false);
   const [paymentLoadError, setPaymentLoadError] = useState<string | null>(null);
   const [paymentLoaded, setPaymentLoaded] = useState(false);
   /* Bumped on window focus after a failed load, so the payment
@@ -157,6 +160,7 @@ export default function SettingsPage() {
               nagad_account_type?: unknown;
               bkash_instructions?: unknown;
               nagad_instructions?: unknown;
+              advance_delivery_enabled?: unknown;
             }
           | null;
         if (details && typeof details === "object") {
@@ -179,6 +183,7 @@ export default function SettingsPage() {
             setBkashInstructions(details.bkash_instructions);
           if (typeof details.nagad_instructions === "string")
             setNagadInstructions(details.nagad_instructions);
+          setAdvanceDelivery(details.advance_delivery_enabled === true);
         }
         setPaymentLoadError(null);
         setPaymentLoaded(true);
@@ -313,6 +318,7 @@ export default function SettingsPage() {
             nagad_account_type: nagadAccountType.trim() || null,
             bkash_instructions: bkashInstructions.trim() || null,
             nagad_instructions: nagadInstructions.trim() || null,
+            advance_delivery_enabled: advanceDelivery,
           },
         })
         .eq("id", vendorId);
@@ -549,6 +555,53 @@ export default function SettingsPage() {
                     maxLength={200}
                   />
                 </Field>
+              </div>
+              {/* Fake-order protection toggle. Enabling probes the
+                  advance columns (migration 0025) first — without
+                  them checkout could not store the advance TrxID,
+                  so the toggle refuses with an honest message. */}
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-orange-100 bg-orange-50/60 p-3">
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-bold text-gray-800">
+                    Advance Delivery Charge (fake-order protection)
+                  </p>
+                  <p className="mt-0.5 text-[12px] leading-relaxed text-gray-500">
+                    COD customers must send the delivery charge first via
+                    your bKash/Nagad number and enter the TrxID. Product
+                    price is still paid on delivery. Needs a bKash or
+                    Nagad number above.
+                  </p>
+                </div>
+                <Toggle
+                  checked={advanceDelivery}
+                  onChange={(v) => {
+                    if (!v) {
+                      setAdvanceDelivery(false);
+                      return;
+                    }
+                    void (async () => {
+                      try {
+                        const supabase = getDashboardSupabase();
+                        const { error } = await supabase
+                          .from("orders")
+                          .select("advance_delivery_amount")
+                          .limit(1);
+                        if (error) {
+                          setPaymentMsg(
+                            "Advance delivery needs migration 0025 (fake-order protection) run in Supabase first. Please run it, then turn this on."
+                          );
+                          return;
+                        }
+                        setAdvanceDelivery(true);
+                      } catch {
+                        setPaymentMsg(
+                          "Could not check the database. Please try again."
+                        );
+                      }
+                    })();
+                  }}
+                  label="Advance Delivery Charge"
+                />
               </div>
               {paymentMsg && (
                 <p
