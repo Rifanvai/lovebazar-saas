@@ -30,32 +30,23 @@ import { ProductGridSkeleton, Skeleton } from "@/components/skeleton";
  *    D12 definition. If the view does not exist yet the query
  *    errors and Best Sellers is hidden — never fake, never crash.
  *
- * Fixed sections, in prompt §3 order: announcement bar, header
- * (logo / name / product count / Follow / Chat / Share / search /
- * My Account — NO cart, D2 COD-only), nav + category chips, hero
- * banner (or placeholder), Featured (discounted and/or really sold
- * products only — hidden when none qualify), New Arrivals
- * (newest-first, excluding anything already shown in Featured so
- * the two sections are never the same list dressed twice), Best
- * Sellers (real counts only, hidden at 0 sales, D6), All Products
- * grid with pagination (Order Now links to the product page's COD
- * form — no Add to Cart), then a minimal footer (store name,
- * Love Bazar, COD / 7-day return line, copyright). Md ordered the
- * trust cards and footer info card removed 2026-12-12 — those stay
- * removed; the footer here is deliberately plain text only.
- * In-store search filters EVERY section (Featured, New Arrivals,
- * Best Sellers and All Products), not just the main grid.
- * Follow has no backing table (no schema change): it is honest
- * device-local state in localStorage, with no follower count ever
- * shown. Chat reuses the product page's customer chat panel with
- * no product attached.
+ * Whole store same-to-same as Md's RelaxPro reference (2026-12-12):
+ * header (store name bold left, globe EN + cart right), search bar
+ * "Search your desired product" blue button, category tiles (All
+ * products blue-border selected), "All Products" + Sort by bar,
+ * product grid (image, centered Tk price, centered title, outlined
+ * Order Now), footer (store name, address/email/phone real only,
+ * Shop, Policies, "© Powered by <Store> | year" only). NO banner/
+ * thumbnail, NO COD bar/count/My Account/Follow/Chat/Share, NO
+ * Featured/New/Best sections — Md: "সবকিছু বাদ চলে যায় যাক".
+ * In-store search + category tiles filter the grid; Sort by works
+ * (Default/Newest, Price low-high, high-low).
  *
  * No fake products / ratings / reviews / sales statistics anywhere.
  * Product links stay /[store_slug]/[product_slug].
  */
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ProductChatPanel } from "@/components/customer-chat";
 import { useParams, useSearchParams } from "next/navigation";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
@@ -185,126 +176,42 @@ function byNewest(a: ProductRow, b: ProductRow): number {
 /* Small presentational pieces                                         */
 /* ------------------------------------------------------------------ */
 
-function StarIcon({ filled }: { filled: boolean }) {
-  return (
-    <svg
-      className={`h-3.5 w-3.5 ${filled ? "text-amber-500" : "text-gray-300"}`}
-      viewBox="0 0 20 20"
-      fill="currentColor"
-      aria-hidden="true"
-    >
-      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-    </svg>
-  );
-}
+const STR = {
+  en: { search: "Search your desired product", allProducts: "All products", allProductsTitle: "All Products", sortBy: "Sort by:", def: "Default", lowHigh: "Price: Low to High", highLow: "Price: High to Low", newest: "Newest", addCart: "Add to Cart", outStock: "Out of Stock", shop: "Shop", policies: "Policies", poweredBy: "Powered by", noProducts: "No products found", clearSearch: "Clear Search", showAll: "Show All Products", policyNames: ["About Us", "Privacy Policy", "Terms And Conditions", "Return And Cancellation Policy"] },
+  bn: { search: "আপনার পছন্দের প্রোডাক্ট খুঁজুন", allProducts: "সব প্রোডাক্ট", allProductsTitle: "সব প্রোডাক্ট", sortBy: "সাজান:", def: "ডিফল্ট", lowHigh: "দাম: কম থেকে বেশি", highLow: "দাম: বেশি থেকে কম", newest: "নতুন আগে", addCart: "কার্টে যোগ করুন", outStock: "স্টক শেষ", shop: "শপ", policies: "নীতিমালা", poweredBy: "পরিচালনায়", noProducts: "কোনো প্রোডাক্ট পাওয়া যায়নি", clearSearch: "খোঁজা মুছুন", showAll: "সব প্রোডাক্ট দেখুন", policyNames: ["আমাদের সম্পর্কে", "গোপনীয়তা নীতি", "শর্তাবলি", "রিটার্ন ও বাতিল নীতি"] },
+} as const;
+type Lang = keyof typeof STR;
+const POLICY_KEYS = ["About Us", "Privacy Policy", "Terms And Conditions", "Return And Cancellation Policy"];
 
-function ProductCard({
-  p,
-  storeSlug,
-  rating,
-  soldCount,
-}: {
-  p: ProductRow;
-  storeSlug: string;
-  rating?: RatingInfo;
-  /** Real sold count from product_sold_counts — shown only on Best
-   * Sellers cards. Never shown when undefined: no sold data is ever
-   * invented. */
-  soldCount?: number;
-}) {
+function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string; lang: Lang }) {
   const productLink = `${SITE_URL}/${storeSlug}/${p.slug}`;
   const img = p.images?.[0];
   const outOfStock = p.stock_quantity <= 0;
-  const discount =
-    p.offer_price !== null && p.offer_price < p.regular_price
-      ? Math.max(1, Math.round((1 - p.offer_price / p.regular_price) * 100))
-      : 0;
+  const price = effectivePrice(p);
   return (
     <article className="flex flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
       <a href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={img}
-            alt={p.title}
-            loading="lazy"
-            className="aspect-square w-full object-cover"
-          />
+          <img src={img} alt={p.title} loading="lazy" className="aspect-[3/4] w-full object-cover" />
         ) : (
-          <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
+          <span className="flex aspect-[3/4] w-full items-center justify-center bg-gray-100 text-sm font-bold text-gray-400">
             No image
           </span>
         )}
-        {discount > 0 && (
-          <span className="absolute left-2 top-2 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-extrabold text-white">
-            -{discount}%
-          </span>
-        )}
       </a>
-      <div className="flex flex-1 flex-col p-3">
+      <div className="flex flex-1 flex-col px-3 pb-3 pt-3 text-center">
+        <p className="text-xl font-extrabold text-gray-900">Tk {price.toLocaleString("en-IN")}</p>
         <a href={productLink}>
-          <h3 className="line-clamp-2 min-h-[2.5rem] text-sm font-semibold text-gray-900">
-            {p.title}
-          </h3>
+          <h3 className="mt-1 line-clamp-2 min-h-[2.5rem] text-[15px] font-medium text-gray-900">{p.title}</h3>
         </a>
-        <p className="mt-1.5 text-sm">
-          {p.offer_price !== null && p.offer_price < p.regular_price ? (
-            <>
-              <span className="font-extrabold" style={{ color: PRIMARY }}>
-                {formatBdt(p.offer_price)}
-              </span>{" "}
-              <s className="text-xs text-gray-400">{formatBdt(p.regular_price)}</s>
-            </>
-          ) : (
-            <span className="font-extrabold text-gray-900">
-              {formatBdt(p.regular_price)}
-            </span>
-          )}
-        </p>
-        {rating && rating.count > 0 ? (
-          <p className="mt-1 flex items-center gap-1 text-xs font-bold text-gray-500">
-            <StarIcon filled />
-            {rating.avg.toFixed(1)}
-            <span className="font-normal text-gray-400">
-              ({rating.count} review{rating.count === 1 ? "" : "s"})
-            </span>
-          </p>
-        ) : (
-          /* Real data only: no approved reviews yet = "New",
-             never an invented rating. */
-          <p className="mt-1 text-xs font-bold text-gray-400">New</p>
-        )}
-        {typeof soldCount === "number" && soldCount > 0 && (
-          <p className="mt-1 text-xs font-bold text-gray-500">
-            {soldCount} sold
-          </p>
-        )}
-        {p.free_delivery_above !== null && (
-          <p className="mt-1 text-[11px] font-extrabold text-[#008B74]">
-            FREE DELIVERY on orders over {formatBdt(p.free_delivery_above)}
-          </p>
-        )}
         {outOfStock ? (
-          /* M7: a real disabled button, not an <a> with aria-disabled —
-             middle-click / keyboard activation can no longer follow the
-             link from the card button. (The image/title links still open
-             the product page, which is intentional — the page itself
-             enforces stock at order time, server-side, so this is not
-             an order-creation hole.) */
-          <button
-            type="button"
-            disabled
-            className="mt-3 cursor-not-allowed rounded-xl bg-gray-400 px-4 py-2.5 text-center text-sm font-bold text-white"
-          >
-            Out of Stock
+          <button type="button" disabled className="mt-3 cursor-not-allowed rounded-xl border-2 border-gray-300 px-4 py-2.5 text-center text-sm font-bold text-gray-400">
+            {STR[lang].outStock}
           </button>
         ) : (
-          <a
-            href={productLink}
-            className="mt-3 rounded-xl px-4 py-2.5 text-center text-sm font-bold text-white"
-            style={{ backgroundColor: PRIMARY }}
-          >
-            Order Now
+          <a href={productLink} className="mx-auto mt-3 rounded-lg bg-blue-600 px-5 py-2 text-center text-sm font-bold text-white transition hover:bg-blue-700">
+            {STR[lang].addCart}
           </a>
         )}
       </div>
@@ -312,14 +219,6 @@ function ProductCard({
   );
 }
 
-function SectionHeading({ title, subtitle }: { title: string; subtitle?: string }) {
-  return (
-    <div className="mb-3">
-      <h2 className="text-lg font-extrabold text-gray-900">{title}</h2>
-      {subtitle && <p className="mt-0.5 text-sm text-gray-600">{subtitle}</p>}
-    </div>
-  );
-}
 
 /* ------------------------------------------------------------------ */
 /* Component                                                           */
@@ -348,11 +247,18 @@ function VendorStorefrontPageInner() {
   // whenever the category or search filter changes (see the effect
   // next to the `filtered` memo below).
   const [page, setPage] = useState(1);
-  // Header actions: Follow (device-local, no followers table exists),
-  // Chat (existing customer chat panel), Share (native share / copy).
-  const [following, setFollowing] = useState(false);
-  const [chatOpen, setChatOpen] = useState(false);
+  const [sort, setSort] = useState<"default" | "price-asc" | "price-desc" | "newest">("default");
   const [policy, setPolicy] = useState<string | null>(null);
+  const [lang, setLang] = useState<Lang>("en");
+  useEffect(() => {
+    try { if (window.localStorage.getItem("lb-lang") === "bn") setLang("bn"); } catch { /* ignore */ }
+  }, []);
+  const toggleLang = () => {
+    const next: Lang = lang === "en" ? "bn" : "en";
+    setLang(next);
+    try { window.localStorage.setItem("lb-lang", next); } catch { /* ignore */ }
+  };
+  const t = STR[lang];
   const [toast, setToast] = useState("");
   const toastTimer = useRef<number | null>(null);
   const showToast = (msg: string) => {
@@ -503,7 +409,6 @@ function VendorStorefrontPageInner() {
   const displayName =
     (vendor?.store_name ?? "").trim() || vendor?.store_slug || "Store";
   const displayLogo = (vendor?.logo_url ?? "").trim() || null;
-  const bannerUrl = (vendor?.banner_url ?? "").trim() || null;
 
   // Link-visit analytics: count this customer visit once per browser
   // session (POST /api/link-click, kind 'store'). The vendor's own
@@ -534,57 +439,6 @@ function VendorStorefrontPageInner() {
     document.title = `${displayName} | Love Bazar`;
   }, [displayName]);
 
-  // Follow state lives on this device only (localStorage) — there is
-  // no followers table and no schema change, so no follower count is
-  // ever shown. Keyed by vendor id so a slug rename keeps the state.
-  useEffect(() => {
-    if (!vendor) return;
-    try {
-      setFollowing(window.localStorage.getItem(`lb-follow-${vendor.id}`) === "1");
-    } catch {
-      setFollowing(false);
-    }
-  }, [vendor]);
-
-  const toggleFollow = () => {
-    if (!vendor) return;
-    const next = !following;
-    try {
-      if (next) window.localStorage.setItem(`lb-follow-${vendor.id}`, "1");
-      else window.localStorage.removeItem(`lb-follow-${vendor.id}`);
-    } catch {
-      /* Storage unavailable — still reflect the tap for this visit. */
-    }
-    setFollowing(next);
-    showToast(
-      next
-        ? `Following ${displayName} on this device.`
-        : `Unfollowed ${displayName}.`
-    );
-  };
-
-  const shareStore = async () => {
-    if (!vendor) return;
-    const url = `${window.location.origin}/${vendor.store_slug}`;
-    const shareData = { title: `${displayName} | Love Bazar`, text: `Shop at ${displayName} on Love Bazar`, url };
-    if (typeof navigator !== "undefined" && "share" in navigator) {
-      try {
-        await navigator.share(shareData);
-        return;
-      } catch (e) {
-        // User cancelled the share sheet — not an error, stay silent.
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        // Any other share failure falls through to copying the link.
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      showToast("Store link copied.");
-    } catch {
-      showToast(`Copy this store link: ${url}`);
-    }
-  };
-
   /* ---------- Category filtering (?category=<slug>) ---------- */
   const activeCategory = categories.find((c) => c.slug === categorySlug) ?? null;
   const unknownCategory = categorySlug !== null && categorySlug !== "" && !activeCategory;
@@ -608,24 +462,6 @@ function VendorStorefrontPageInner() {
     [categories, products]
   );
 
-  /* ---------- Per-product ratings from real approved reviews ---------- */
-  const ratingsByProduct = useMemo(() => {
-    const map = new Map<string, RatingInfo>();
-    const sums = new Map<string, { total: number; count: number }>();
-    for (const r of reviews) {
-      if (!r.product_id) continue;
-      if (!Number.isFinite(r.rating) || r.rating < 1 || r.rating > 5) continue;
-      const cur = sums.get(r.product_id) ?? { total: 0, count: 0 };
-      cur.total += r.rating;
-      cur.count += 1;
-      sums.set(r.product_id, cur);
-    }
-    sums.forEach((s, id) => {
-      map.set(id, { avg: s.total / s.count, count: s.count });
-    });
-    return map;
-  }, [reviews]);
-
   /* ---------- Search pool: search filters EVERY section ---------- */
   // Category filter first, then the in-store search — Featured, New
   // Arrivals, Best Sellers and All Products all read from this pool,
@@ -637,56 +473,14 @@ function VendorStorefrontPageInner() {
     return categoryPool.filter((p) => p.title.toLowerCase().includes(q));
   }, [categoryPool, query]);
 
-  /* ---------- Homepage sections (fixed order, real data only) ---------- */
-  // Featured: only products that genuinely qualify — a real discount
-  // and/or real sold orders. Ranked most-sold first, then biggest
-  // discount, then newest. Hidden entirely when none qualify; never
-  // padded with ordinary products.
-  const featured = useMemo(
-    () =>
-      searchPool
-        .filter((p) => discountPct(p) > 0 || (soldCounts.get(p.id) ?? 0) > 0)
-        .sort(
-          (a, b) =>
-            (soldCounts.get(b.id) ?? 0) - (soldCounts.get(a.id) ?? 0) ||
-            discountPct(b) - discountPct(a) ||
-            byNewest(a, b)
-        )
-        .slice(0, SECTION_LIMIT),
-    [searchPool, soldCounts]
-  );
-
-  // New Arrivals: newest first, excluding anything already shown in
-  // Featured — the two sections must never be the same list. Hidden
-  // when nothing new remains outside Featured.
-  const newest = useMemo(() => {
-    const featuredIds = new Set(featured.map((p) => p.id));
-    return [...searchPool]
-      .sort(byNewest)
-      .filter((p) => !featuredIds.has(p.id))
-      .slice(0, SECTION_LIMIT);
-  }, [searchPool, featured]);
-
-  // Best Sellers (D6): real sold counts only, most-sold first.
-  // Hidden entirely when the store has 0 sold orders (or the view
-  // is not live yet) — totalSold === 0 below.
-  const bestSellers = useMemo(() => {
-    const list = searchPool
-      .filter((p) => (soldCounts.get(p.id) ?? 0) > 0)
-      .sort((a, b) => (soldCounts.get(b.id) ?? 0) - (soldCounts.get(a.id) ?? 0))
-      .slice(0, BEST_SELLERS_LIMIT);
-    const totalSold = searchPool.reduce(
-      (sum, p) => sum + (soldCounts.get(p.id) ?? 0),
-      0
-    );
-    return { list, totalSold };
-  }, [searchPool, soldCounts]);
-
   /* ---------- Main product list: newest first (search already applied) ---------- */
-  const filtered = useMemo(
-    () => [...searchPool].sort(byNewest),
-    [searchPool]
-  );
+  const filtered = useMemo(() => {
+    const list = [...searchPool];
+    if (sort === "price-asc") list.sort((a, b) => effectivePrice(a) - effectivePrice(b));
+    else if (sort === "price-desc") list.sort((a, b) => effectivePrice(b) - effectivePrice(a));
+    else list.sort(byNewest); // Default + Newest: newest first
+    return list;
+  }, [searchPool, sort]);
 
   // Pagination for the main "All Products" grid only — homepage
   // sections keep their own limits and never paginate. The page
@@ -694,7 +488,7 @@ function VendorStorefrontPageInner() {
   // a filter can never land the customer on an empty page.
   useEffect(() => {
     setPage(1);
-  }, [categorySlug, query]);
+  }, [categorySlug, query, sort]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   // Clamp in render (never trust stale state): if the list shrank
   // below the current page, show the last page instead of an empty grid.
@@ -759,17 +553,6 @@ function VendorStorefrontPageInner() {
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:py-8">
-      {/* ---------- 1. Announcement / shipping bar (fixed, always shown) ----------
-          Honest generic line: COD is the only payment method and
-          delivery is across Bangladesh. No theme_settings.announcement*
-          is read (orphaned). ---------- */}
-      <p
-        className="mb-4 rounded-full px-4 py-2 text-center text-[13px] font-bold text-white"
-        style={{ backgroundColor: PRIMARY }}
-      >
-        Cash on Delivery available across Bangladesh
-      </p>
-
       {/* ---------- 2. Header (RelaxPro-style, Md 2026-12-12) ----------
           White bar: store name bold left, globe EN + cart right;
           big rounded search bar with blue button below. Middle
@@ -784,12 +567,12 @@ function VendorStorefrontPageInner() {
           <h1 className="min-w-0 flex-1 truncate text-xl font-extrabold tracking-tight text-gray-900 sm:text-2xl">
             {displayName}
           </h1>
-          <span className="flex shrink-0 items-center gap-1.5 text-sm font-bold text-gray-800" aria-label="Language: English">
+          <button type="button" onClick={toggleLang} className="flex shrink-0 items-center gap-1.5 rounded-full px-1 py-1 text-sm font-bold text-gray-800 hover:bg-gray-100" aria-label={lang === "en" ? "বাংলায় দেখুন" : "View in English"}>
             <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
               <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" />
             </svg>
-            EN
-          </span>
+            {lang === "en" ? "EN" : "বাং"}
+          </button>
           <button
             type="button"
             aria-label="Cart"
@@ -807,204 +590,59 @@ function VendorStorefrontPageInner() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search your desired product"
+            placeholder={t.search}
             className="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-none placeholder:text-gray-400"
           />
           <span className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white" aria-hidden="true">
             <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" /></svg>
           </span>
         </label>
-        <div className="mt-3 flex items-center gap-2">
-          <p className="min-w-0 flex-1 truncate text-[13px] text-gray-500">
-            {`${products.length} product${products.length === 1 ? "" : "s"}`} · Cash on Delivery
-          </p>
-          <a href="/account" className="shrink-0 rounded-full px-2 py-1.5 text-[13px] font-bold text-gray-700 hover:bg-gray-100">My Account</a>
-        </div>
-        <div className="mt-2 flex w-full gap-2">
-          <button type="button" onClick={toggleFollow} aria-pressed={following}
-            className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-bold ${following ? "bg-gray-100 text-gray-800 ring-1 ring-gray-300" : "text-white"}`}
-            style={following ? undefined : { backgroundColor: PRIMARY }}>
-            {following ? "Following" : "Follow"}
-          </button>
-          <button type="button" onClick={() => setChatOpen(true)} className="flex-1 rounded-xl px-4 py-2.5 text-sm font-bold text-white" style={{ backgroundColor: NAVY }}>Chat</button>
-          <button type="button" onClick={() => void shareStore()} className="flex-1 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-gray-800 ring-1 ring-gray-300">Share</button>
-        </div>
       </header>
 
-      {/* ---------- 3. Nav + category chips ----------
-          Simple nav (Home, All Products, top categories) + chips from
-          the real categories table, vendor-scoped, zero-product
-          categories hidden (D8). The whole row hides when the store
-          has no categories with products. ---------- */}
-      {categoriesWithProducts.length > 0 && (
-        <div className="mt-4">
-          <nav
-            className="flex flex-wrap items-center gap-1"
-            aria-label="Store navigation"
-          >
-            <a
-              href={`/${vendor.store_slug}`}
-              className="rounded-full px-3 py-1.5 text-[13px] font-bold text-gray-700 transition hover:bg-white hover:text-gray-900"
-            >
-              Home
+      {/* Category tiles (reference, Md 2026-12-12): All products tile
+          first, blue border when selected; then category tiles with
+          a real product image. No banner/thumbnail anywhere. */}
+      <div className="mt-5 flex gap-3 overflow-x-auto pb-1" role="navigation" aria-label="Product categories">
+        <a href={`/${vendor.store_slug}`} aria-current={!activeCategory ? "true" : undefined}
+          className={`relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-gray-100 to-gray-300 ${!activeCategory ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
+          <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/40 to-transparent px-2 pb-1.5 pt-6 text-center text-sm font-bold text-white">{t.allProducts}</span>
+        </a>
+        {categoriesWithProducts.map(({ c }) => {
+          const isActive = activeCategory?.id === c.id;
+          const tileImg = products.find((pr) => pr.category_id === c.id && pr.images?.[0])?.images?.[0];
+          return (
+            <a key={c.id} href={`/${vendor.store_slug}?category=${c.slug}`} aria-current={isActive ? "true" : undefined}
+              className={`relative h-28 w-28 shrink-0 overflow-hidden rounded-2xl bg-gray-100 ${isActive ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
+              {tileImg && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={tileImg} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
+              )}
+              <span className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/50 to-transparent px-2 pb-1.5 pt-6 text-center text-sm font-bold text-white">{c.name}</span>
             </a>
-            <a
-              href={`/${vendor.store_slug}#products`}
-              className="rounded-full px-3 py-1.5 text-[13px] font-bold text-gray-700 transition hover:bg-white hover:text-gray-900"
-            >
-              All Products
-            </a>
-            {categoriesWithProducts.slice(0, 6).map(({ c }) => (
-              <a
-                key={c.id}
-                href={`/${vendor.store_slug}?category=${c.slug}`}
-                className="rounded-full px-3 py-1.5 text-[13px] font-bold text-gray-700 transition hover:bg-white hover:text-gray-900"
-              >
-                {c.name}
-              </a>
-            ))}
-          </nav>
-          <div className="mt-3 flex flex-wrap gap-2" role="navigation" aria-label="Product categories">
-            <a
-              href={`/${vendor.store_slug}`}
-              className={`rounded-xl px-4 py-2 text-sm font-bold ${
-                !activeCategory ? "text-white" : "bg-white text-gray-700 ring-1 ring-gray-300"
-              }`}
-              style={!activeCategory ? { backgroundColor: PRIMARY } : undefined}
-              aria-current={!activeCategory ? "true" : undefined}
-            >
-              All
-            </a>
-            {categoriesWithProducts.map(({ c }) => {
-              const isActive = activeCategory?.id === c.id;
-              return (
-                <a
-                  key={c.id}
-                  href={`/${vendor.store_slug}?category=${c.slug}`}
-                  className={`rounded-xl px-4 py-2 text-sm font-bold ${
-                    isActive ? "text-white" : "bg-white text-gray-700 ring-1 ring-gray-300"
-                  }`}
-                  style={isActive ? { backgroundColor: PRIMARY } : undefined}
-                  aria-current={isActive ? "true" : undefined}
-                >
-                  {c.name}
-                </a>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ---------- 4. Hero banner ----------
-          Seller's banner_url when set; otherwise a clean professional
-          default placeholder (orange→navy gradient with the store
-          name + a "Shop Now" anchor) — never a missing section. ---------- */}
-      {bannerUrl ? (
-        <div className="relative mt-5 overflow-hidden rounded-2xl">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={bannerUrl}
-            alt={`${displayName} — store banner`}
-            className="aspect-[16/6] w-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
-          <div className="absolute inset-x-4 bottom-4">
-            <p className="text-lg font-extrabold text-white sm:text-2xl">{displayName}</p>
-            <a
-              href="#products"
-              className="mt-2 inline-block rounded-xl px-4 py-2 text-sm font-bold text-white"
-              style={{ backgroundColor: PRIMARY }}
-            >
-              Shop Now
-            </a>
-          </div>
-        </div>
-      ) : (
-        <div
-          className="mt-5 overflow-hidden rounded-2xl px-6 py-10 text-center sm:py-14"
-          style={{ background: `linear-gradient(135deg, ${PRIMARY} 0%, ${NAVY} 100%)` }}
-        >
-          <p className="text-xl font-extrabold text-white sm:text-3xl">{displayName}</p>
-          <p className="mx-auto mt-2 max-w-md text-sm text-white/85">
-            Shop quality products with cash on delivery across Bangladesh.
-          </p>
-          <a
-            href="#products"
-            className="mt-4 inline-block rounded-xl bg-white px-6 py-2.5 text-sm font-bold"
-            style={{ color: NAVY }}
-          >
-            Shop Now
-          </a>
-        </div>
-      )}
-
-      {/* ---------- 6. Featured Products ----------
-          Discounted and/or really sold products only; hidden when
-          none qualify. Search-filtered like every section. ---------- */}
-      {featured.length > 0 && (
-        <section className="mt-8">
-          <SectionHeading title="Featured Products" />
-          <div className={gridCls}>
-            {featured.map((p) => (
-              <ProductCard
-                key={p.id}
-                p={p}
-                storeSlug={vendor.store_slug}
-                rating={ratingsByProduct.get(p.id)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ---------- 7. New Arrivals ----------
-          Newest first by products.created_at, excluding Featured. ---------- */}
-      {newest.length > 0 && (
-        <section className="mt-8">
-          <SectionHeading title="New Arrivals" />
-          <div className={gridCls}>
-            {newest.map((p) => (
-              <ProductCard
-                key={p.id}
-                p={p}
-                storeSlug={vendor.store_slug}
-                rating={ratingsByProduct.get(p.id)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* ---------- 8. Best Sellers (D6) ----------
-          Real counts ONLY from product_sold_counts, most-sold first,
-          with the honest sold count on each card. HIDDEN entirely
-          when total sold = 0 (no sales yet, or the view is not live
-          yet) — never newest-first, never fake. ---------- */}
-      {bestSellers.totalSold > 0 && (
-        <section className="mt-8">
-          <SectionHeading title="Best Sellers" />
-          <div className={gridCls}>
-            {bestSellers.list.map((p) => (
-              <ProductCard
-                key={p.id}
-                p={p}
-                storeSlug={vendor.store_slug}
-                rating={ratingsByProduct.get(p.id)}
-                soldCount={soldCounts.get(p.id)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
+          );
+        })}
+      </div>
 
       {/* ---------- 9. All Products grid ----------
           Real DB products with image, name, price, sale price (when a
           real discount exists) and stock/availability from the
           record. "Order Now" links to the product page's COD form —
           no Add to Cart (D2). Pagination: 12 per page. ---------- */}
-      <h2 id="products" className="mt-8 text-lg font-extrabold text-gray-900">
-        {activeCategory ? activeCategory.name : "All Products"}
-      </h2>
+      <div id="products" className="mt-5 flex items-center gap-3 rounded-2xl border border-gray-200 bg-white px-5 py-3.5 shadow-sm">
+        <h2 className="min-w-0 flex-1 truncate text-lg font-bold text-gray-900">
+          {activeCategory ? activeCategory.name : t.allProductsTitle}
+        </h2>
+        <label className="flex shrink-0 items-center gap-2 text-[15px] text-gray-800">
+          {t.sortBy}
+          <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}
+            className="rounded-xl border border-gray-300 bg-white px-3 py-2 text-[15px] font-medium text-gray-900 outline-none focus:border-blue-500">
+            <option value="default">{t.def}</option>
+            <option value="price-asc">{t.lowHigh}</option>
+            <option value="price-desc">{t.highLow}</option>
+            <option value="newest">{t.newest}</option>
+          </select>
+        </label>
+      </div>
       {unknownCategory && (
         <p className="mt-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
           We couldn&apos;t find the category &ldquo;{categorySlug}&rdquo; — showing all products instead.
@@ -1012,7 +650,7 @@ function VendorStorefrontPageInner() {
       )}
       {filtered.length === 0 ? (
         <div className="mt-4 rounded-2xl border border-dashed border-gray-300 bg-white p-8 text-center">
-          <p className="font-bold text-gray-900">No products found</p>
+          <p className="font-bold text-gray-900">{t.noProducts}</p>
           <p className="mt-1 text-sm text-gray-600">
             {products.length === 0
               ? "This store has no products listed yet."
@@ -1026,7 +664,7 @@ function VendorStorefrontPageInner() {
               className="mt-4 rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: NAVY }}
             >
-              Clear Search
+              {t.clearSearch}
             </button>
           )}
           {products.length > 0 && activeCategory && (
@@ -1035,7 +673,7 @@ function VendorStorefrontPageInner() {
               className="ml-2 mt-4 inline-block rounded-xl px-5 py-2.5 text-sm font-semibold text-white"
               style={{ backgroundColor: NAVY }}
             >
-              Show All Products
+              {t.showAll}
             </a>
           )}
         </div>
@@ -1047,7 +685,7 @@ function VendorStorefrontPageInner() {
                 key={p.id}
                 p={p}
                 storeSlug={vendor.store_slug}
-                rating={ratingsByProduct.get(p.id)}
+                lang={lang}
               />
             ))}
           </div>
@@ -1139,17 +777,16 @@ function VendorStorefrontPageInner() {
             </p>
           )}
         </div>
-        <h3 className="mt-8 text-base font-extrabold text-gray-900">Shop</h3>
-        <a href={`/${vendor.store_slug}#products`} className="mt-3 block text-[15px] text-gray-600 hover:text-gray-900">All products</a>
-        <h3 className="mt-8 text-base font-extrabold text-gray-900">Policies</h3>
+        <h3 className="mt-8 text-base font-extrabold text-gray-900">{t.shop}</h3>
+        <a href={`/${vendor.store_slug}#products`} className="mt-3 block text-[15px] text-gray-600 hover:text-gray-900">{t.allProducts}</a>
+        <h3 className="mt-8 text-base font-extrabold text-gray-900">{t.policies}</h3>
         <div className="mt-3 space-y-3">
-          {["About Us", "Privacy Policy", "Terms And Conditions", "Return And Cancellation Policy"].map((name) => (
-            <button key={name} type="button" onClick={() => setPolicy(name)} className="block text-left text-[15px] text-gray-600 hover:text-gray-900">{name}</button>
+          {POLICY_KEYS.map((name, i) => (
+            <button key={name} type="button" onClick={() => setPolicy(name)} className="block text-left text-[15px] text-gray-600 hover:text-gray-900">{t.policyNames[i]}</button>
           ))}
         </div>
         <div className="mt-8 border-t border-gray-200 pt-5">
-          <p className="text-sm text-gray-600">© Powered by {displayName} | {new Date().getFullYear()}</p>
-          <p className="mt-1 text-[13px] text-gray-500">on <a href="/" className="font-bold text-gray-700">Love Bazar</a> · Cash on Delivery across Bangladesh · 7-day return policy. All rights reserved.</p>
+          <p className="text-sm text-gray-600">© {t.poweredBy} {displayName} | {new Date().getFullYear()}</p>
         </div>
       </footer>
 
@@ -1168,22 +805,6 @@ function VendorStorefrontPageInner() {
             </div>
           </div>
         </div>
-      )}
-
-      {/* Customer chat — same panel as the product page, with no
-          product attached (store-level conversation). */}
-      {chatOpen && (
-        <ProductChatPanel
-          context={{
-            storeSlug: vendor.store_slug,
-            storeName: displayName,
-            productId: null,
-            productTitle: "",
-            productSlug: null,
-            productImage: null,
-          }}
-          onClose={() => setChatOpen(false)}
-        />
       )}
 
       {toast && (
