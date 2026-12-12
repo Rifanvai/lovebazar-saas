@@ -118,10 +118,5 @@ export async function GET(req: NextRequest) {
     nagad_account_type: cleanAccountType(details.nagad_account_type),
     bkash_instructions: cleanString(details.bkash_instructions),
     nagad_instructions: cleanString(details.nagad_instructions),
-    /* Fake-order protection: seller opt-in advance delivery charge
-       (stored in payment_details JSON). Checkout shows the advance
-       payment box only when true. Numbers above are still the only
-       payment data exposed. */
-    advance_delivery_enabled: details.advance_delivery_enabled === true,
   });
 }

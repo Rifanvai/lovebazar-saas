@@ -142,188 +142,6 @@ import {
 import { cn } from "../../../lib/utils/cn";
 
 /* ------------------------------------------------------------------ */
-/* Blocked numbers (fake-order protection, migration 0025)             */
-/* Seller-managed blacklist: a blocked mobile number cannot order      */
-/* from this store (enforced in POST /api/orders/create). Before       */
-/* migration 0025 runs the table does not exist — the panel says so    */
-/* honestly instead of crashing or faking a list.                      */
-/* ------------------------------------------------------------------ */
-
-type BlockedRow = { id: string; phone: string; reason: string | null; created_at: string };
-
-function BlockedNumbersPanel({ vendorId }: { vendorId: string | null }) {
-  const [rows, setRows] = useState<BlockedRow[]>([]);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [phone, setPhone] = useState("");
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [open, setOpen] = useState(false);
-
-  const load = async () => {
-    if (!vendorId) return;
-    try {
-      const supabase = getDashboardSupabase();
-      const { data, error } = await supabase
-        .from("blocked_customers")
-        .select("id, phone, reason, created_at")
-        .eq("vendor_id", vendorId)
-        .order("created_at", { ascending: false });
-      if (error) {
-        setLoadError(
-          "Blocked numbers need migration 0025 (fake-order protection) run in Supabase first."
-        );
-        return;
-      }
-      setLoadError(null);
-      setRows((data ?? []) as BlockedRow[]);
-    } catch {
-      setLoadError("Could not load blocked numbers. Please try again.");
-    }
-  };
-
-  useEffect(() => {
-    void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vendorId]);
-
-  const add = async () => {
-    const clean = phone.trim().replace(/[\s-]/g, "");
-    if (!/^01[3-9]\d{8}$/.test(clean)) {
-      setMsg("Enter a valid 11-digit mobile number (01XXXXXXXXX).");
-      return;
-    }
-    if (!vendorId) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      const supabase = getDashboardSupabase();
-      const { error } = await supabase.from("blocked_customers").insert({
-        vendor_id: vendorId,
-        phone: clean,
-        reason: reason.trim() || null,
-      });
-      if (error) {
-        setMsg(
-          error.code === "23505"
-            ? "This number is already blocked."
-            : "Could not block this number. Please try again."
-        );
-        return;
-      }
-      setPhone("");
-      setReason("");
-      setMsg("Number blocked. It can no longer order from your store.");
-      await load();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async (id: string) => {
-    try {
-      const supabase = getDashboardSupabase();
-      const { error } = await supabase
-        .from("blocked_customers")
-        .delete()
-        .eq("id", id);
-      if (!error) setRows((prev) => prev.filter((r) => r.id !== id));
-    } catch {
-      /* keep list as-is on failure */
-    }
-  };
-
-  return (
-    <Card className="p-4 sm:p-5">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 text-left"
-      >
-        <span>
-          <span className="block text-[15px] font-extrabold text-gray-900">
-            Blocked Numbers (fake-order protection)
-          </span>
-          <span className="mt-0.5 block text-[12px] text-gray-500">
-            {rows.length} number{rows.length === 1 ? "" : "s"} blocked — they
-            cannot order from your store.
-          </span>
-        </span>
-        <ChevronDown
-          size={18}
-          className={cn("shrink-0 text-gray-400 transition", open && "rotate-180")}
-        />
-      </button>
-      {open && (
-        <div className="mt-4 space-y-3">
-          {loadError ? (
-            <p className="text-[12px] font-bold text-red-600">{loadError}</p>
-          ) : (
-            <>
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  className={inputCls}
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="Mobile number 01XXXXXXXXX"
-                  inputMode="tel"
-                  maxLength={13}
-                />
-                <input
-                  className={inputCls}
-                  value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Reason (optional), e.g. fake order"
-                  maxLength={120}
-                />
-                <BtnPrimary onClick={() => void add()} disabled={busy} className="shrink-0">
-                  {busy ? "Blocking…" : "Block Number"}
-                </BtnPrimary>
-              </div>
-              {msg && (
-                <p className="text-[12px] font-bold text-gray-600">{msg}</p>
-              )}
-              {rows.length === 0 ? (
-                <p className="text-[12px] text-gray-500">
-                  No blocked numbers yet. Block a fake-order number here, or
-                  from an unlocked order&apos;s details.
-                </p>
-              ) : (
-                <ul className="divide-y divide-gray-100">
-                  {rows.map((r) => (
-                    <li
-                      key={r.id}
-                      className="flex items-center justify-between gap-3 py-2.5"
-                    >
-                      <span className="min-w-0">
-                        <span className="block text-sm font-bold text-gray-900">
-                          {r.phone}
-                        </span>
-                        {r.reason && (
-                          <span className="block truncate text-[12px] text-gray-500">
-                            {r.reason}
-                          </span>
-                        )}
-                      </span>
-                      <BtnOutline
-                        onClick={() => void remove(r.id)}
-                        className="shrink-0 py-1.5"
-                      >
-                        Unblock
-                      </BtnOutline>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-        </div>
-      )}
-    </Card>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 /* Tabs & constants                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -1027,41 +845,6 @@ function OrderCard({
             {courierCopied ? <Check size={14} /> : <Copy size={14} />}
             {courierCopied ? "Copied!" : "1-Click Copy for Courier"}
           </button>
-          {o.customer_phone && (
-            <button
-              type="button"
-              onClick={() => {
-                void (async () => {
-                  const vendorId = d.vendor?.id;
-                  if (!vendorId) return;
-                  try {
-                    const supabase = getDashboardSupabase();
-                    const { error } = await supabase
-                      .from("blocked_customers")
-                      .insert({
-                        vendor_id: vendorId,
-                        phone: o.customer_phone.replace(/[\s-]/g, ""),
-                        reason: `Blocked from order #LB-${o.order_number}`,
-                      });
-                    if (error) {
-                      d.showToast(
-                        error.code === "23505"
-                          ? "This number is already blocked."
-                          : "Could not block — run migration 0025 first."
-                      );
-                      return;
-                    }
-                    d.showToast("Number blocked. It can no longer order from your store.");
-                  } catch {
-                    d.showToast("Could not block this number. Please try again.");
-                  }
-                })();
-              }}
-              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-full border border-red-200 bg-white py-2.5 text-[12px] font-bold text-red-600 transition hover:bg-red-50"
-            >
-              Block this number (fake-order protection)
-            </button>
-          )}
         </div>
       )}
 
@@ -1363,18 +1146,6 @@ function OrderDrawer({
               value={<PaymentStatusBadge order={o} className="px-2.5 py-1 text-[11px]" />}
             />
             {o.trx_id && <DrawerRow label="Transaction ID" value={o.trx_id} />}
-            {o.advance_delivery_amount !== null &&
-              o.advance_delivery_amount !== undefined && (
-                <>
-                  <DrawerRow
-                    label="Advance Delivery Paid"
-                    value={`${formatBdt(o.advance_delivery_amount)} via ${o.advance_payment_method ?? ""}`}
-                  />
-                  {o.advance_trx_id && (
-                    <DrawerRow label="Advance TrxID" value={o.advance_trx_id} />
-                  )}
-                </>
-              )}
             {o.sender_number && (
               <DrawerRow label="Sender Number" value={o.sender_number} />
             )}
@@ -2084,8 +1855,6 @@ function OrdersContent() {
           </>
         }
       />
-
-      <BlockedNumbersPanel vendorId={d.vendor?.id ?? null} />
 
       {/* ---- Summary cards ---- */}
       <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-5">

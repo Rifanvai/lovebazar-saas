@@ -274,12 +274,6 @@ export type OrderRow = {
    * — but the drawer shows it if a row ever has one. */
   sender_number: string | null;
   trx_id: string | null;
-  /** Advance delivery charge (migration 0025): amount/method/TrxID
-   * the COD customer prepaid. Null when not applicable or when the
-   * orders_seller view does not expose them yet. */
-  advance_delivery_amount: number | null;
-  advance_payment_method: string | null;
-  advance_trx_id: string | null;
   customer_success_rate: number | null;
   is_vip: boolean;
   is_unlocked: boolean;

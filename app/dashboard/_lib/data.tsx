@@ -646,14 +646,6 @@ function mapOrderRow(
     payment_status,
     sender_number: (o.sender_number as string | null) ?? null,
     trx_id: (o.trx_id as string | null) ?? null,
-    advance_delivery_amount:
-      o.advance_delivery_amount === null ||
-      o.advance_delivery_amount === undefined
-        ? null
-        : Number(o.advance_delivery_amount),
-    advance_payment_method:
-      (o.advance_payment_method as string | null) ?? null,
-    advance_trx_id: (o.advance_trx_id as string | null) ?? null,
     customer_success_rate:
       o.customer_success_rate === null || o.customer_success_rate === undefined
         ? null
@@ -1118,16 +1110,12 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           // existing consumer keeps working; `truncated` is extra.
           const allRows: Array<Record<string, unknown>> = [];
           let truncated = false;
-          /* Advance columns exist only after migration 0025 rebuilds
-             the view. Probe once: if the select with them errors,
-             fall back to the pre-0025 column list so orders keep
-             loading before the migration runs. */
           let orderCols =
             "id, order_number, vendor_id, product_id, quantity, variant, " +
             "customer_name, customer_phone, customer_address, alt_phone, " +
             "district, upazila, delivery_instructions, delivery_zone, " +
             "delivery_charge, total_amount, payment_method, payment_status, sender_number, " +
-            "trx_id, advance_delivery_amount, advance_payment_method, advance_trx_id, " +
+            "trx_id, " +
             "customer_success_rate, order_status, is_unlocked, " +
             "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
             "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
@@ -1141,18 +1129,6 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
               .eq("vendor_id", user.id)
               .order("created_at", { ascending: false })
               .range(from, to);
-            if (res.error && orderCols.includes("advance_delivery_amount")) {
-              orderCols = orderCols.replace(
-                "advance_delivery_amount, advance_payment_method, advance_trx_id, ",
-                ""
-              );
-              res = await supabase
-                .from("orders_seller")
-                .select(orderCols)
-                .eq("vendor_id", user.id)
-                .order("created_at", { ascending: false })
-                .range(from, to);
-            }
             if (res.error) return { data: null, error: res.error, truncated: false };
             const rows = (res.data ?? []) as unknown as Array<Record<string, unknown>>;
             allRows.push(...rows);
@@ -1459,33 +1435,21 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       // for the revealed details.
       try {
         const supabase = getDashboardSupabase();
-        let freshCols =
+        const freshCols =
           "id, order_number, vendor_id, product_id, quantity, variant, " +
           "customer_name, customer_phone, customer_address, alt_phone, " +
           "district, upazila, delivery_instructions, delivery_zone, " +
           "delivery_charge, total_amount, payment_method, payment_status, sender_number, " +
-          "trx_id, advance_delivery_amount, advance_payment_method, advance_trx_id, " +
+          "trx_id, " +
           "customer_success_rate, order_status, is_unlocked, " +
           "unlocked_at, internal_notes, courier_tracking_id, courier_name, " +
           "coupon_code, discount_amount, reseller_id, reseller_margin_pct, " +
           "created_at, updated_at";
-        let freshRes = await supabase
+        const freshRes = await supabase
           .from("orders_seller")
           .select(freshCols)
           .eq("id", order.id)
           .single();
-        if (freshRes.error) {
-          /* Pre-migration-0025 view: retry without advance columns. */
-          freshCols = freshCols.replace(
-            "advance_delivery_amount, advance_payment_method, advance_trx_id, ",
-            ""
-          );
-          freshRes = await supabase
-            .from("orders_seller")
-            .select(freshCols)
-            .eq("id", order.id)
-            .single();
-        }
         const { data: fresh, error: refetchError } = freshRes;
         if (refetchError) throw refetchError;
         const productsById = new Map(

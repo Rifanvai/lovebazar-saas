@@ -134,11 +134,6 @@ type OrderBody = {
      client), idempotency key (D9 — client UUID per attempt). */
   payment_method?: unknown;
   trx_id?: unknown;
-  /* Fake-order protection (2026-12-12): advance delivery charge —
-     when the seller enabled it, a COD customer sends the delivery
-     charge first via bKash/Nagad and sends method + TrxID here. */
-  advance_payment_method?: unknown;
-  advance_trx_id?: unknown;
   customer_email?: unknown;
   idempotency_key?: unknown;
 };
@@ -216,14 +211,6 @@ export async function POST(req: NextRequest) {
   const trxId =
     typeof body.trx_id === "string" && body.trx_id.trim()
       ? body.trx_id.trim()
-      : null;
-  const rawAdvanceMethod =
-    typeof body.advance_payment_method === "string"
-      ? body.advance_payment_method.trim()
-      : "";
-  const advanceTrxId =
-    typeof body.advance_trx_id === "string" && body.advance_trx_id.trim()
-      ? body.advance_trx_id.trim()
       : null;
   const customerEmail =
     typeof body.customer_email === "string" && body.customer_email.trim()
@@ -517,34 +504,12 @@ export async function POST(req: NextRequest) {
   }
 
   /* ---- Fake-order protection (2026-12-12) ----
-     1) Blacklist: a number the seller blocked cannot order from this
-        store. Generic error — never reveal the block. Fail-safe:
-        if blocked_customers does not exist yet (migration 0025 not
-        run) the query errors and the check is skipped, orders keep
-        working.
-     2) Duplicate/rate limit on the existing orders table (works
-        before migration 0025): exact duplicate (same store + phone
-        + product) within 10 minutes is rejected, and one number
-        can place at most 3 orders per store per 24 hours
-        (cancelled orders do not count). Runs AFTER the idempotency
-        lookup above, so a legitimate retry still returns the
-        original order instead of being rate-limited. */
-  const { data: blockedRow } = await supabase
-    .from("blocked_customers")
-    .select("id")
-    .eq("vendor_id", vendorId)
-    .eq("phone", customerPhone)
-    .maybeSingle();
-  if (blockedRow) {
-    return NextResponse.json(
-      {
-        success: false,
-        error:
-          "Sorry, this order cannot be placed right now. Please contact the store for help. / দুঃখিত, এই মুহূর্তে অর্ডারটি করা যাচ্ছে না। সাহায্যের জন্য স্টোরে যোগাযোগ করুন।",
-      },
-      { status: 403 }
-    );
-  }
+     Duplicate/rate limit on the existing orders table: exact
+     duplicate (same store + phone + product) within 10 minutes is
+     rejected, and one number can place at most 3 orders per store
+     per 24 hours (cancelled orders do not count). Runs AFTER the
+     idempotency lookup above, so a legitimate retry still returns
+     the original order instead of being rate-limited. */
   const nowMs = Date.now();
   const { data: recentOrders, error: recentErr } = await supabase
     .from("orders")
@@ -667,51 +632,6 @@ export async function POST(req: NextRequest) {
   // delivery again when displaying this order.
   const totalAmount = round2(subtotal - discountAmount + deliveryCharge);
 
-  /* ---- Advance delivery charge (fake-order protection) ----
-     Seller opt-in stored in vendors.payment_details JSON
-     (advance_delivery_enabled). When ON and the customer chose COD
-     and there IS a delivery charge, the customer must first send
-     the delivery charge to the seller's bKash/Nagad number and
-     provide method + TrxID. Full bKash/Nagad payment needs no
-     advance (already prepaid). Fail-safe before migration 0025:
-     the flag defaults off; if a seller somehow enabled it before
-     the advance columns exist, the insert below fails and stock is
-     restored by the existing error path — Settings also probes
-     the column before allowing the toggle. */
-  const paymentDetails = vendor.payment_details as Record<
-    string,
-    unknown
-  > | null;
-  const advanceEnabled =
-    paymentDetails !== null &&
-    typeof paymentDetails === "object" &&
-    paymentDetails.advance_delivery_enabled === true;
-  const advanceRequired =
-    advanceEnabled && paymentMethod === "COD" && deliveryCharge > 0;
-  let advanceMethod: "bKash" | "Nagad" | null = null;
-  if (advanceRequired) {
-    if (rawAdvanceMethod !== "bKash" && rawAdvanceMethod !== "Nagad") {
-      return badRequest(
-        "Please send the delivery charge in advance via bKash or Nagad and select the method. / অনুগ্রহ করে ডেলিভারি চার্জ অগ্রিম bKash/Nagad-এ পাঠিয়ে মেথড সিলেক্ট করুন।"
-      );
-    }
-    advanceMethod = rawAdvanceMethod;
-    const sellerNum =
-      paymentDetails !== null && typeof paymentDetails === "object"
-        ? paymentDetails[advanceMethod === "bKash" ? "bkash" : "nagad"]
-        : null;
-    if (typeof sellerNum !== "string" || !sellerNum.trim()) {
-      return badRequest(
-        `This store does not accept ${advanceMethod} payments. Please choose the other method.`
-      );
-    }
-    if (!advanceTrxId || !TRX_ID_RE.test(advanceTrxId)) {
-      return badRequest(
-        "Enter a valid TrxID (8–15 letters or numbers) from your advance delivery payment. / অগ্রিম ডেলিভারি পেমেন্টের সঠিক TrxID দিন।"
-      );
-    }
-  }
-
   /* ---- Optional reseller: unknown code is ignored, never fails the order.
      The reseller's CURRENT margin_pct is snapshotted onto the order, so
      later margin changes never rewrite this order's economics. ---- */
@@ -782,7 +702,7 @@ export async function POST(req: NextRequest) {
      is NEVER "paid" on submission. Requires orders.payment_status
      (migration 0018) — see the header note. */
   const paymentStatus: "unpaid" | "pending_verification" =
-    paymentMethod !== "COD" || advanceRequired
+    paymentMethod !== "COD"
       ? "pending_verification"
       : "unpaid";
 
@@ -825,16 +745,6 @@ export async function POST(req: NextRequest) {
       /* M6: stored so a retried POST finds this order (D9). Requires
          orders.idempotency_key (migration 0019). */
       idempotency_key: idempotencyKey,
-      /* Advance delivery (migration 0025): fields are ONLY sent
-         when an advance payment was required, so normal orders
-         insert identically before and after the migration. */
-      ...(advanceRequired
-        ? {
-            advance_delivery_amount: deliveryCharge,
-            advance_payment_method: advanceMethod,
-            advance_trx_id: advanceTrxId,
-          }
-        : {}),
       order_status: "pending",
       is_unlocked: false,
       // customer_success_rate is intentionally left null — it is set by
@@ -934,7 +844,6 @@ export async function POST(req: NextRequest) {
          (D8/D10). All pre-existing fields above are unchanged. */
       payment_method: paymentMethod,
       payment_status: paymentStatus,
-      advance_delivery_amount: advanceRequired ? deliveryCharge : null,
     },
     { status: 201 }
   );

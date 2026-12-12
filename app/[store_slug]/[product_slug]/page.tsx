@@ -603,7 +603,6 @@ export default function ProductLandingPage() {
     nagad_account_type: string | null;
     bkash_instructions: string | null;
     nagad_instructions: string | null;
-    advance_delivery_enabled?: boolean;
   };
   const [storePayment, setStorePayment] = useState<StorePayment | null>(null);
   /* A card is selectable only when that method's number exists
@@ -615,13 +614,6 @@ export default function ProductLandingPage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
   const [trxId, setTrxId] = useState("");
   const [trxIdError, setTrxIdError] = useState("");
-  /* Advance delivery charge (fake-order protection): when the
-     seller enabled it, COD customers send the delivery charge
-     first via bKash/Nagad and enter the TrxID. */
-  const [advanceMethod, setAdvanceMethod] = useState<"bKash" | "Nagad">("bKash");
-  const [advanceTrxId, setAdvanceTrxId] = useState("");
-  const [advanceTrxIdError, setAdvanceTrxIdError] = useState("");
-  const advanceDeliveryEnabled = storePayment?.advance_delivery_enabled === true;
   const [numberCopied, setNumberCopied] = useState(false);
   /* TrxID rule (M5): 8–15 alphanumeric characters. bKash and Nagad
    * TrxIDs are 10 chars in practice, but the range covers both
@@ -2070,19 +2062,6 @@ export default function ProductLandingPage() {
     } else {
       setTrxIdError("");
     }
-    if (
-      advanceDeliveryEnabled &&
-      paymentMethod === "COD" &&
-      deliveryCharge > 0 &&
-      !TRX_ID_RE.test(advanceTrxId.trim())
-    ) {
-      setAdvanceTrxIdError(
-        "Send the delivery charge in advance and enter a valid TrxID (8–15 letters or numbers)."
-      );
-      markInvalid("cust-advance-trxid");
-    } else {
-      setAdvanceTrxIdError("");
-    }
     if (!ok) {
       /* Focus the first invalid field so the customer sees what to fix. */
       const el = document.getElementById(firstInvalidId);
@@ -2154,14 +2133,6 @@ export default function ProductLandingPage() {
              TrxID alone. */
           payment_method: paymentMethod,
           trx_id: paymentMethod !== "COD" ? trxId.trim() || undefined : undefined,
-          advance_payment_method:
-            advanceDeliveryEnabled && paymentMethod === "COD" && deliveryCharge > 0
-              ? advanceMethod
-              : undefined,
-          advance_trx_id:
-            advanceDeliveryEnabled && paymentMethod === "COD" && deliveryCharge > 0
-              ? advanceTrxId.trim() || undefined
-              : undefined,
           /* M6: idempotency key (D9) — the server returns the
              original order (HTTP 200) when this key was already
              used for the same vendor/product/phone. */
@@ -2965,96 +2936,6 @@ export default function ProductLandingPage() {
                       );
                     })}
                   </div>
-
-                  {/* Advance delivery charge box (fake-order
-                      protection): COD only, seller opt-in. */}
-                  {advanceDeliveryEnabled &&
-                    paymentMethod === "COD" &&
-                    deliveryCharge > 0 && (
-                      <div className="mt-3 space-y-3 rounded-xl border border-orange-200 bg-orange-50 p-3.5">
-                        <p className="text-sm font-extrabold text-gray-900">
-                          Advance Delivery Charge: {fmt(deliveryCharge)}
-                        </p>
-                        <p className="text-xs leading-relaxed text-gray-600">
-                          To confirm your order, please send the delivery
-                          charge ({fmt(deliveryCharge)}) in advance to the
-                          seller&apos;s bKash/Nagad number below, then enter
-                          the TrxID. The product price is paid on delivery.
-                        </p>
-                        <div className="flex gap-2">
-                          {(["bKash", "Nagad"] as const).map((m) => {
-                            const num =
-                              m === "bKash" ? storePayment?.bkash : storePayment?.nagad;
-                            return (
-                              <button
-                                key={m}
-                                type="button"
-                                disabled={!num}
-                                onClick={() => setAdvanceMethod(m)}
-                                className={`flex-1 rounded-lg border-2 px-3 py-2 text-sm font-bold disabled:cursor-not-allowed disabled:opacity-50 ${
-                                  advanceMethod === m
-                                    ? "border-[#F85606] bg-white text-[#F85606]"
-                                    : "border-gray-300 bg-white text-gray-700"
-                                }`}
-                              >
-                                {m}
-                                {num ? "" : " (not available)"}
-                              </button>
-                            );
-                          })}
-                        </div>
-                        {(() => {
-                          const num =
-                            advanceMethod === "bKash"
-                              ? storePayment?.bkash
-                              : storePayment?.nagad;
-                          return num ? (
-                            <div className="flex items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2.5">
-                              <span className="text-base font-extrabold tracking-wide text-gray-900">
-                                {num}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => void copySellerNumber(num)}
-                                className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
-                              >
-                                {numberCopied ? "Copied" : "Copy Number"}
-                              </button>
-                            </div>
-                          ) : null;
-                        })()}
-                        <div>
-                          <label
-                            htmlFor="cust-advance-trxid"
-                            className="text-sm font-bold text-gray-800"
-                          >
-                            Advance Payment TrxID
-                          </label>
-                          <input
-                            id="cust-advance-trxid"
-                            type="text"
-                            value={advanceTrxId}
-                            onChange={(e) => {
-                              setAdvanceTrxId(e.target.value.trim());
-                              if (advanceTrxIdError) setAdvanceTrxIdError("");
-                            }}
-                            placeholder="Enter the TrxID from your advance payment"
-                            autoComplete="off"
-                            aria-invalid={Boolean(advanceTrxIdError)}
-                            className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-[15px] outline-none focus:ring-2 focus:ring-orange-100 ${
-                              advanceTrxIdError
-                                ? "border-red-500 focus:border-red-500"
-                                : "border-gray-300 focus:border-[#F85606]"
-                            }`}
-                          />
-                          {advanceTrxIdError && (
-                            <p className="mt-1 text-xs font-semibold text-red-600">
-                              {advanceTrxIdError}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )}
 
                   {/* TrxID — shown for bKash/Nagad only (M5). The seller
                       number, account type and instructions come ONLY
