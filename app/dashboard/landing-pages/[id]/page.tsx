@@ -275,7 +275,7 @@ export default function LpEditorPage() {
   }
 
   /* ---- Derived display values ---- */
-  const publicUrl = product ? `${d.storeUrl}/${product.slug}` : "";
+  const publicUrl = product ? `${d.storeUrl}/${product.slug}/landing` : "";
   const template = getLpTemplate(templateId);
   const isDraftPreview =
     dirty ||

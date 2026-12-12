@@ -16,7 +16,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { createClient } from "@supabase/supabase-js";
 import {
   Activity,
@@ -496,7 +496,16 @@ export default function ProductLandingPage() {
    * not run yet). Null means: render exactly as today. */
   const [lp, setLp] = useState<LpPage | null>(null);
   const [relatedProducts, setRelatedProducts] = useState<Product[]>([]);
-  const lpMode = lp !== null;
+  /* Defect fix (2026-12-12): a published landing page must NOT
+   * replace the standard product page. The product URL
+   * /[store_slug]/[product_slug] always renders the standard
+   * product page; the landing page lives at its own shareable
+   * URL /[store_slug]/[product_slug]/landing (same component,
+   * re-exported by landing/page.tsx), so LP mode is gated on
+   * the route, not merely on a landing page existing. */
+  const pathname = usePathname();
+  const isLandingRoute = (pathname ?? "").endsWith("/landing");
+  const lpMode = lp !== null && isLandingRoute;
 
   const [selectedImage, setSelectedImage] = useState(0);
   /* Header + hero state: site search, toast feedback (search /
@@ -1157,7 +1166,7 @@ export default function ProductLandingPage() {
   /* LP page_view: once per browser session per landing page, like
    * the existing link-click tracking above. */
   useEffect(() => {
-    if (!lp) return;
+    if (!lp || !isLandingRoute) return;
     try {
       const key = `lb-lp-view-${lp.id}`;
       if (window.sessionStorage.getItem(key)) return;
@@ -1168,7 +1177,7 @@ export default function ProductLandingPage() {
     }
     // sendLpEvent reads only the current lp row.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lp]);
+  }, [lp, isLandingRoute]);
 
   /* ---- Reseller ref: ?ref= on load wins, else the stored 'lb-ref' ---- */
   useEffect(() => {
@@ -3361,7 +3370,7 @@ export default function ProductLandingPage() {
             title/price, bullets, description, specs and reviews —
             and hosts the purchase block inside its pricing section.
             The page's own duplicate blocks below are suppressed. */}
-        {lp && lpProduct && (
+        {lpMode && lp && lpProduct && (
           <LpSections
             mode="live"
             product={lpProduct}

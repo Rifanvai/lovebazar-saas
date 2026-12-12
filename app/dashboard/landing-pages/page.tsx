@@ -142,7 +142,7 @@ export default function LandingPagesPage() {
   const productById = new Map<string, ProductRow>(d.products.map((p) => [p.id, p]));
   const productFor = (page: LpPage) => productById.get(page.product_id);
   const publicUrlFor = (product: ProductRow | undefined) =>
-    product ? `${d.storeUrl}/${product.slug}` : null;
+    product ? `${d.storeUrl}/${product.slug}/landing` : null;
 
   const publishedCount = pages.filter(
     (p) => visibilityOf(p, productFor(p)) === "published"
@@ -361,7 +361,7 @@ export default function LandingPagesPage() {
           iconColor="#008B74"
           label="Published"
           value={publishedCount}
-          sub="Live on the public product page"
+          sub="Live on its own landing page link"
         />
         <StatCard
           icon={<FileText size={15} />}
@@ -430,7 +430,7 @@ export default function LandingPagesPage() {
         <EmptyState
           icon={<LayoutTemplate size={26} />}
           title="No landing pages yet"
-          body="You have not created a landing page for any product. Create one below for a product, then customise its sections and publish it — the public product page will use your design."
+          body="You have not created a landing page for any product. Create one below for a product, then customise its sections and publish it — share its own landing page link in your ads — your product page stays as it is."
           action={
             productsWithoutPage.length > 0 ? (
               <BtnPrimary

@@ -2238,7 +2238,7 @@ export default function ProductsPage() {
                 {savedLp && (
                   <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
                     <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
-                      Landing page: {savedLp.status} — {d.storeUrl}/{savedLp.slug}
+                      Landing page: {savedLp.status} — {d.storeUrl}/{savedLp.slug}/landing
                     </span>
                     {savedLpPage && (
                       <Link
@@ -3675,15 +3675,15 @@ export default function ProductsPage() {
                     </p>
                     <div className="flex items-center gap-2 rounded-xl bg-white px-3 py-2.5">
                       <span className="min-w-0 flex-1 truncate text-[12px] font-semibold text-gray-700">
-                        {d.storeUrl}/{form.slug || "your-product"}
+                        {d.storeUrl}/{form.slug || "your-product"}/landing
                       </span>
                       <button
                         type="button"
                         onClick={() =>
                           void d.handleCopy(
                             "lp-product-link",
-                            `${d.storeUrl}/${form.slug || "your-product"}`,
-                            "Product link copied!"
+                            `${d.storeUrl}/${form.slug || "your-product"}/landing`,
+                            "Landing page link copied!"
                           )
                         }
                         className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"

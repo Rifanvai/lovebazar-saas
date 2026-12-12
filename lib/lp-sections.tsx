@@ -459,8 +459,7 @@ export default function LpSections({
                 {fmt(product.regular_price)}
               </span>
               <span className="rounded-full bg-red-50 px-2.5 py-1 text-xs font-bold text-red-600">
-                Save {fmt(product.regular_price - (product.offer_price as number))} (
-                {savePct}%)
+                {`Save ${fmt(product.regular_price - (product.offer_price as number))} (${savePct}%)`}
               </span>
             </>
           )}
@@ -851,25 +850,9 @@ export default function LpSections({
                 {product.description}
               </p>
             )}
-            {/* M8 (§5F): seller features + usage instructions, each
-                its own block, shown only when filled. Benefits stay
-                in the features/benefits sections (bullet_benefits)
-                and are NOT repeated here. */}
-            {features.length > 0 && (
-              <>
-                <h3
-                  className="mt-4 text-base font-extrabold"
-                  style={{ fontFamily: headingFont }}
-                >
-                  Product Features
-                </h3>
-                <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[15px] text-gray-800">
-                  {features.map((f, i) => (
-                    <li key={i}>{f}</li>
-                  ))}
-                </ul>
-              </>
-            )}
+            {/* Usage instructions only when filled. Features and
+                benefits have their own sections below and are NOT
+                repeated here (duplicate-list fix, 2026-12-12). */}
             {product.usage_instructions && product.usage_instructions.trim() !== "" && (
               <>
                 <h3
@@ -1293,7 +1276,7 @@ export default function LpSections({
             <ul className="space-y-2 text-[15px] text-gray-800">
               <li className="flex items-start gap-2.5">
                 <Truck size={18} className="mt-0.5 shrink-0" style={{ color: primary }} />
-                <span>Delivery inside Dhaka — {fmt(product.delivery_inside_dhaka)}</span>
+                <span>{`Delivery inside Dhaka — ${fmt(product.delivery_inside_dhaka)}`}</span>
               </li>
               <li className="flex items-start gap-2.5">
                 <Truck size={18} className="mt-0.5 shrink-0" style={{ color: primary }} />
@@ -1346,10 +1329,7 @@ export default function LpSections({
               </p>
             )}
             <p className="mt-2 text-[15px] leading-relaxed text-gray-700">
-              Return period:{" "}
-              {product.return_period?.trim() ||
-                `${RETURN_POLICY_DAYS} days (platform default)`}
-              .
+              {`Return period: ${product.return_period?.trim() || `${RETURN_POLICY_DAYS} days (platform default)`}.`}
             </p>
             {product.refund_policy && product.refund_policy.trim() !== "" && (
               <p className="mt-2 whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
@@ -1429,7 +1409,7 @@ export default function LpSections({
               <p className="mt-1 text-sm text-gray-600">{config.subheading.trim()}</p>
             )}
             <p className="mt-2 text-sm text-gray-700">
-              {product.title} — now {fmt(unitPrice)}
+              {`${product.title} — now ${fmt(unitPrice)}`}
               {discount && (
                 <span className="text-gray-400 line-through">
                   {" "}
@@ -1511,7 +1491,7 @@ export default function LpSections({
               {vendor.store_name}
             </a>
             <p className="mt-1 text-xs text-gray-500">
-              © {year} {vendor.store_name}
+              {`© ${year} ${vendor.store_name}`}
             </p>
           </div>
         );
