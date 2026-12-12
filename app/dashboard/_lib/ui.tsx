@@ -29,6 +29,7 @@ import {
   LayoutTemplate,
   LifeBuoy,
   Link2,
+  MessageCircle,
   Package,
   Palette,
   Settings,
@@ -70,12 +71,13 @@ export type NavItem = {
   href: string;
   icon: ReactNode;
   /** Provider key for the count badge, if any. */
-  countKey?: "orders" | "locked" | "leads" | "products" | "resellers";
+  countKey?: "orders" | "locked" | "leads" | "products" | "resellers" | "messages";
 };
 
 export const NAV_ITEMS: NavItem[] = [
   { key: "overview", label: "Dashboard", href: "/dashboard", icon: <LayoutDashboard size={18} /> },
   { key: "orders", label: "Orders", href: "/dashboard/orders", icon: <ShoppingCart size={18} />, countKey: "orders" },
+  { key: "messages", label: "Messages", href: "/dashboard/messages", icon: <MessageCircle size={18} />, countKey: "messages" },
   { key: "leads", label: "Incomplete Leads", href: "/dashboard/leads", icon: <Clock size={18} />, countKey: "leads" },
   { key: "products", label: "Products", href: "/dashboard/products", icon: <Package size={18} />, countKey: "products" },
   { key: "landing-pages", label: "Product Landing Pages", href: "/dashboard/landing-pages", icon: <LayoutTemplate size={18} /> },

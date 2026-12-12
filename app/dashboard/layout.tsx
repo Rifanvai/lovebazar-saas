@@ -28,7 +28,7 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { DashboardProvider, useDashboard } from "./_lib/data";
+import { DashboardProvider, getDashboardSupabase, useDashboard } from "./_lib/data";
 import { NAV_FOOTER_ITEMS, NAV_ITEMS, Skeleton, SkeletonCard, TOKENS } from "./_lib/ui";
 import { RECHARGE_PACKAGES } from "./_lib/types";
 import { formatBdt, qrUrl, timeAgo } from "./_lib/helpers";
@@ -117,6 +117,49 @@ function Shell({ children }: { children: React.ReactNode }) {
   // M1 (§03): seller profile/avatar menu state. Like every other hook
   // in this component it MUST stay above the gate early-returns below.
   const [profileOpen, setProfileOpen] = useState(false);
+  /* Messages unread badge (Md, 2026-12-12): total unread customer
+   * messages across this store's pre-order chats. Hook above the
+   * gates like every other; 0 (no badge) until data lands or while
+   * migration 0024 has not run yet — never a fake number. */
+  const [messagesUnread, setMessagesUnread] = useState(0);
+  const vendorIdForMessages = d.vendor?.id ?? null;
+  useEffect(() => {
+    if (!vendorIdForMessages) {
+      setMessagesUnread(0);
+      return;
+    }
+    let cancelled = false;
+    const loadUnread = async () => {
+      try {
+        const { data, error } = await getDashboardSupabase()
+          .from("chat_conversations")
+          .select("seller_unread_count")
+          .eq("vendor_id", vendorIdForMessages)
+          .gt("seller_unread_count", 0);
+        if (cancelled) return;
+        if (error) {
+          setMessagesUnread(0);
+          return;
+        }
+        setMessagesUnread(
+          (data ?? []).reduce(
+            (sum, r) => sum + Number(r.seller_unread_count || 0),
+            0
+          )
+        );
+      } catch {
+        if (!cancelled) setMessagesUnread(0);
+      }
+    };
+    void loadUnread();
+    const id = window.setInterval(() => void loadUnread(), 60000);
+    window.addEventListener("focus", loadUnread);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+      window.removeEventListener("focus", loadUnread);
+    };
+  }, [vendorIdForMessages, pathname]);
 
   const counts: Record<string, number> = {
     orders: d.realOrders.length,
@@ -124,6 +167,7 @@ function Shell({ children }: { children: React.ReactNode }) {
     leads: d.uncontactedLeads.length,
     products: d.products.length,
     resellers: d.resellers.filter((r) => r.active).length,
+    messages: messagesUnread,
   };
 
   const isActive = (href: string) =>

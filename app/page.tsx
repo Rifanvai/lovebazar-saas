@@ -28,6 +28,7 @@ import {
   type RealProduct,
 } from "@/lib/real-products";
 import { createBrowserClient } from "@/lib/supabase/client";
+import { CustomerInboxPanel } from "@/components/customer-chat";
 
 export default function DarazCloneHomepage() {
   // Desktop visitors see the full-width layout by default; narrow screens
@@ -118,11 +119,10 @@ export default function DarazCloneHomepage() {
     }
   };
   const [countdown, setCountdown] = useState(15 * 3600 + 21 * 60 + 43);
+  /* Messages bottom-nav: the customer's real seller-chat inbox
+   * (Md, 2026-12-12) — saved conversations on this device, seller
+   * replies included. Replaces the old fake support auto-reply. */
   const [chatOpen, setChatOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<{ from: "me" | "support"; text: string }[]>([
-    { from: "support", text: "Assalamu Alaikum! Welcome to Love Bazar Support. How can we help you today?" },
-  ]);
-  const [chatInput, setChatInput] = useState("");
   const feedRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -190,16 +190,6 @@ export default function DarazCloneHomepage() {
   };
 
   const isSearching = query.trim().length > 0;
-
-  const sendChat = () => {
-    const text = chatInput.trim();
-    if (!text) return;
-    setChatMessages((m) => [...m, { from: "me", text }]);
-    setChatInput("");
-    setTimeout(() => {
-      setChatMessages((m) => [...m, { from: "support", text: "Thanks for your message! Our support team will reply within a few minutes." }]);
-    }, 900);
-  };
 
   const goToDeals = () => {
     setTab("daily");
@@ -801,59 +791,8 @@ export default function DarazCloneHomepage() {
           </div>
         )}
 
-        {/* ===== Chat Drawer (Messages) ===== */}
-        {chatOpen && (
-          <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/40" onClick={() => setChatOpen(false)}>
-            <div
-              className="flex h-[70vh] w-[min(480px,100%)] flex-col rounded-t-2xl bg-white"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
-                <p className="text-[15px] font-extrabold text-gray-900">💬 Messages — Seller & Support Chat</p>
-                <button onClick={() => setChatOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close chat">
-                  ×
-                </button>
-              </div>
-              <div className="flex-1 space-y-2 overflow-y-auto bg-gray-50 px-4 py-3">
-                {chatMessages.map((m, i) => (
-                  <div key={i} className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                        m.from === "me" ? "rounded-br-sm bg-[#F85606] text-white" : "rounded-bl-sm bg-white text-gray-800 shadow-sm"
-                      }`}
-                    >
-                      {m.from !== "me" && (
-                        <p className="mb-0.5 text-[10px] font-bold" style={{ color: GREEN }}>
-                          Love Bazar Support
-                        </p>
-                      )}
-                      {m.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex items-center gap-2 border-t border-gray-100 p-3">
-                <input
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") sendChat();
-                  }}
-                  placeholder="Type your message..."
-                  className="h-[44px] flex-1 rounded-full border border-gray-300 px-4 text-[13px] outline-none focus:border-[#F85606]"
-                />
-                <button
-                  onClick={sendChat}
-                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full text-[16px] text-white"
-                  style={{ backgroundColor: ORANGE }}
-                  aria-label="Send message"
-                >
-                  ➤
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* ===== Messages: customer seller-chat inbox (Md, 2026-12-12) ===== */}
+        {chatOpen && <CustomerInboxPanel onClose={() => setChatOpen(false)} />}
 
         {/* ===== Toast ===== */}
         {toast && (

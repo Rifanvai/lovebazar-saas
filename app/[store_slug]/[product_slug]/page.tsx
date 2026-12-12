@@ -40,6 +40,7 @@ import {
   Zap,
 } from "lucide-react";
 import LpSections from "@/lib/lp-sections";
+import { ProductChatPanel } from "@/components/customer-chat";
 import BangladeshAddressSelects, {
   type BdAddressValue,
 } from "./BangladeshAddressSelects";
@@ -526,6 +527,11 @@ export default function ProductLandingPage() {
    * it), and stays visible after that. LP mode ignores this state:
    * the landing-page renderer hosts the form visibly as before. */
   const [checkoutRevealed, setCheckoutRevealed] = useState(false);
+  /* Md (2026-12-12): pre-order seller chat — the bottom-bar Chat
+   * button opens the real message panel (guest name + mobile, no
+   * account; seller replies from the dashboard). Message only,
+   * no calling option on this page. */
+  const [sellerChatOpen, setSellerChatOpen] = useState(false);
   const [qty, setQty] = useState(1);
   /* M7 (§5D): one selected value per variant axis, generalised from
    * the old size/color-only state. {} = nothing chosen yet. */
@@ -4156,11 +4162,9 @@ export default function ProductLandingPage() {
           scrollToForm): there is NO real cart system in the codebase
           (no cart store, no /api/cart — the homepage "+ Cart" and the
           demo page's cart are local demo UI only), and Md forbade
-          changing the checkout, so no cart is built here. Chat: no
-          working pre-order seller chat exists (the Messages feature
-          is a known dead link; /api/messages is order-scoped only),
-          so the button stays visual and explains that instead of
-          inventing a chat. When the product (or the chosen variant)
+          changing the checkout, so no cart is built here. Chat opens
+          the real pre-order seller chat (Md, 2026-12-12: message
+          only, no calling). When the product (or the chosen variant)
           is out of stock both are disabled and Buy Now reads
           "Out of Stock". The bar respects the mobile safe area
           (env(safe-area-inset-bottom)) and the page has pb-36 so it
@@ -4185,11 +4189,7 @@ export default function ProductLandingPage() {
             </a>
             <button
               type="button"
-              onClick={() =>
-                showToast(
-                  "Seller chat isn't available yet — message the seller after placing your order, or call the store."
-                )
-              }
+              onClick={() => setSellerChatOpen(true)}
               className="flex w-[48px] shrink-0 flex-col items-center gap-0.5 text-[11px] font-bold text-gray-700"
               aria-label="Chat with the seller"
             >
@@ -4216,6 +4216,21 @@ export default function ProductLandingPage() {
             </button>
           </div>
         </div>
+      )}
+
+      {/* Pre-order seller chat (Md, 2026-12-12). */}
+      {sellerChatOpen && (
+        <ProductChatPanel
+          context={{
+            storeSlug: vendor.store_slug,
+            storeName: vendor.store_name,
+            productId: product.id,
+            productTitle: product.title,
+            productSlug: product.slug,
+            productImage: images[0] ?? null,
+          }}
+          onClose={() => setSellerChatOpen(false)}
+        />
       )}
 
       {/* Toast (search / wishlist / cart feedback, like the demo). */}
