@@ -3542,21 +3542,42 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       if (!row) return "Category not found.";
       const affected = products.filter((p) => p.category_id === id);
       const affectedIds = affected.map((p) => p.id);
-      setCategories((prev) => prev.filter((c) => c.id !== id));
+      /* Subcategories of the deleted category become top-level in the
+       * DB (parent_id ON DELETE SET NULL, migration 0023) — mirror
+       * that locally so they do not vanish from the list. */
+      const childIds = categories
+        .filter((c) => c.parent_id === id)
+        .map((c) => c.id);
+      setCategories((prev) =>
+        prev
+          .filter((c) => c.id !== id)
+          .map((c) => (c.parent_id === id ? { ...c, parent_id: null } : c))
+      );
       setProducts((prev) =>
         prev.map((p) => (p.category_id === id ? { ...p, category_id: null } : p))
       );
-      if (!tablesReady.categories) {
+      /* A `cat-…` temp id was never saved to the database (created
+       * while the categories table was unavailable) — removing it
+       * locally IS the delete; asking the DB would match 0 rows. */
+      if (!tablesReady.categories || id.startsWith("cat-")) {
         showToast("Category deleted.");
         return null;
       }
-      if (!vendor) {
-        setCategories((prev) => [row, ...prev]);
+      const revertLocal = () => {
+        setCategories((prev) => [
+          row,
+          ...prev.map((c) =>
+            childIds.includes(c.id) ? { ...c, parent_id: id } : c
+          ),
+        ]);
         setProducts((prev) =>
           prev.map((p) =>
             affectedIds.includes(p.id) ? { ...p, category_id: id } : p
           )
         );
+      };
+      if (!vendor) {
+        revertLocal();
         showToast("Store not loaded yet — category not deleted.");
         return "Store not loaded yet.";
       }
@@ -3568,8 +3589,26 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           .eq("category_id", id)
           .eq("vendor_id", vendor.id);
         if (nullError) throw nullError;
-        const { error } = await supabase.from("categories").delete().eq("id", id);
+        /* Verify a row was REALLY deleted: under RLS a delete that
+         * matches 0 rows returns success with no error, which is how
+         * a category could look deleted, then reappear on reload
+         * ("Delete does nothing"). `.select("id")` returns the
+         * deleted rows — empty means nothing was deleted. */
+        const { data: deletedRows, error } = await supabase
+          .from("categories")
+          .delete()
+          .eq("id", id)
+          .eq("vendor_id", vendor.id)
+          .select("id");
         if (error) throw error;
+        if (!deletedRows || deletedRows.length === 0) {
+          throw new Error(
+            "the category was not deleted (no matching row — it may belong to another store, or delete permission is missing). " +
+              (affected.length > 0
+                ? `Its ${affected.length} product${affected.length === 1 ? " is" : "s are"} still in it — move them to another category from Edit Product, then try again.`
+                : "Reload the page and try again.")
+          );
+        }
         showToast(
           affected.length > 0
             ? `Category deleted — ${affected.length} product${affected.length === 1 ? "" : "s"} moved to Uncategorized.`
@@ -3594,12 +3633,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
              * vendor the delete did not go through. */
           }
         }
-        setCategories((prev) => [row, ...prev]);
-        setProducts((prev) =>
-          prev.map((p) =>
-            affectedIds.includes(p.id) ? { ...p, category_id: id } : p
-          )
-        );
+        revertLocal();
         const msg = `Could not delete category "${row.name}": ${
           err instanceof Error ? err.message : "database error"
         }`;

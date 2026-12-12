@@ -18,8 +18,10 @@
  *   storefront / product page itself, and the counts shown here are
  *   those real recorded visits. This page never fires a visit itself —
  *   an "Open" click from here is the vendor's own click, not a
- *   customer visit. When the table is unavailable, counts show "—" —
- *   never invented numbers. Counts refresh when the page regains focus.
+ *   customer visit. While counts load they say "Counting visits…";
+ *   when the table is unavailable they say "Visits not available
+ *   yet" — never a placeholder dash, never invented numbers. Counts
+ *   refresh when the page regains focus.
  *
  * No banned share channels anywhere.
  */
@@ -71,12 +73,17 @@ export default function StoreLinksPage() {
   const totalLinks = 1 + shareableProducts.length + categories.length;
 
   /* ---- Visit counts (link_clicks, migration 0008) ----
-   * null = unavailable (table/API error) — counts then show "—", never
-   * invented numbers. Keyed "kind:ref_id". The select is capped at
-   * 5000 rows so the page never loads the table unbounded. Counts are
-   * refreshed when the page regains focus, so a visit recorded while
-   * the page was open shows up without a reload. */
-  const [clickCounts, setClickCounts] = useState<Map<string, number> | null>(null);
+   * Three honest states: "loading" (not fetched yet), "unavailable"
+   * (table/API error) and a real counts map (0 visits is a real
+   * count). Keyed "kind:ref_id". The select is capped at 5000 rows
+   * so the page never loads the table unbounded; hitting the cap is
+   * disclosed under the store link. Counts are refreshed when the
+   * page regains focus, so a visit recorded while the page was open
+   * shows up without a reload. */
+  const [clickCounts, setClickCounts] = useState<
+    Map<string, number> | "loading" | "unavailable"
+  >("loading");
+  const [clicksCapped, setClicksCapped] = useState(false);
   const vendorId = d.vendor?.id ?? "";
   const loadClickCounts = useCallback(async () => {
     if (!vendorId) return;
@@ -88,9 +95,10 @@ export default function StoreLinksPage() {
         .eq("vendor_id", vendorId)
         .limit(5000);
       if (error || !data) {
-        setClickCounts(null);
+        setClickCounts("unavailable");
         return;
       }
+      setClicksCapped(data.length >= 5000);
       const counts = new Map<string, number>();
       for (const row of data as Array<{ kind: string; ref_id: string | null }>) {
         const key = `${row.kind}:${row.ref_id ?? ""}`;
@@ -98,7 +106,7 @@ export default function StoreLinksPage() {
       }
       setClickCounts(counts);
     } catch {
-      setClickCounts(null);
+      setClickCounts("unavailable");
     }
   }, [vendorId]);
   useEffect(() => {
@@ -111,7 +119,8 @@ export default function StoreLinksPage() {
   }, [loadClickCounts]);
 
   function clickLabel(kind: "store" | "product", refId: string): string {
-    if (clickCounts === null || !vendorId) return "—";
+    if (clickCounts === "loading" || !vendorId) return "Counting visits…";
+    if (clickCounts === "unavailable") return "Visits not available yet";
     const n = clickCounts.get(`${kind}:${refId}`) ?? 0;
     return `${n} ${n === 1 ? "visit" : "visits"}`;
   }
@@ -194,7 +203,12 @@ export default function StoreLinksPage() {
           </span>
         </div>
         <p className="px-5 pb-4 text-[12px] leading-relaxed text-gray-500 sm:px-6">
-          Counts visits to your store and product pages.
+          Counts visits to your store and product pages (once per customer
+          browser session).
+          {clickCounts === "unavailable" &&
+            " Visit counting is not available yet — your links still work normally."}
+          {clicksCapped &&
+            " Showing the first 5,000 recorded visits — totals may be higher."}
         </p>
       </Card>
 

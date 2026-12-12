@@ -180,9 +180,12 @@ export default function CustomersPage() {
 
   const vipCount = customers.filter((c) => c.isVip).length;
   const totalSpent = customers.reduce((s, c) => s + c.totalSpent, 0);
-  /* M2 (D4): Total Customers = known unique phones + ONE unknown
-     bucket when locked orders exist — never one customer per locked
-     order. */
+  /* Total Customers = KNOWN unique customers only — the same number
+     as the dashboard home card (splitCustomers().knownCount). The
+     "Unknown buyer" bucket is a grouping of locked orders, not a
+     customer, so it is NOT counted here (it used to add +1 and
+     disagreed with the home card); it is explained in the sub-line
+     and still appears as its own row below. */
   const unknownBucket = customers.find((c) => c.isUnknownBucket);
   const knownCount = customers.length - (unknownBucket ? 1 : 0);
 
@@ -200,11 +203,11 @@ export default function CustomersPage() {
           iconBg="#FFF1E6"
           iconColor="#F85606"
           label="Total Customers"
-          value={customers.length}
+          value={knownCount}
           sub={
             unknownBucket
-              ? `${knownCount} known • ${unknownBucket.orders.length} locked orders from unknown buyers`
-              : "From your orders"
+              ? `Known customers • plus ${unknownBucket.orders.length} locked order${unknownBucket.orders.length === 1 ? "" : "s"} from unknown buyers (row below)`
+              : "Every known customer, from your orders"
           }
         />
         <StatCard
@@ -320,9 +323,17 @@ export default function CustomersPage() {
                         {displayPhone}
                       </span>
                       <span aria-hidden="true" className="text-gray-300">•</span>
+                      {/* The count must match the Order history list
+                          below it, so it counts ALL of the customer's
+                          orders (cancelled/returned included). VIP and
+                          Total Spent use the smaller countable set —
+                          when the two differ, say so instead of letting
+                          the numbers look wrong. */}
                       <span>
-                        {customer.countableOrderCount}{" "}
-                        {customer.countableOrderCount === 1 ? "order" : "orders"}
+                        {customer.orders.length}{" "}
+                        {customer.orders.length === 1 ? "order" : "orders"}
+                        {customer.countableOrderCount !== customer.orders.length &&
+                          ` (${customer.orders.length - customer.countableOrderCount} cancelled/returned, not counted for VIP)`}
                       </span>
                       <span aria-hidden="true" className="text-gray-300">•</span>
                       <span className="font-bold text-gray-700">
@@ -361,7 +372,7 @@ export default function CustomersPage() {
                     </p>
 
                     <p className="mb-2 mt-4 text-[12px] font-bold uppercase tracking-wide text-gray-400">
-                      Order history
+                      Order history ({customer.orders.length})
                     </p>
                     <ul className="space-y-2">
                       {customer.orders.map((order) => (

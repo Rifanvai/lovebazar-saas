@@ -142,6 +142,16 @@ export async function uploadMediaFile(
  * A file-upload button that drops into any dashboard form.
  * Shows "Uploading…" while busy and a plain-words error below on failure.
  * `compact` renders a small icon-only button (for list rows).
+ *
+ * `multiple` (product gallery only): the seller can select several
+ * files at once. They upload ONE BY ONE in selection order — so the
+ * gallery order matches the order picked, and each finished image
+ * appears at once via onUploaded while the rest keep uploading.
+ * `maxCount` caps how many of the selected files are taken (the
+ * slots left under the gallery cap); extra files are skipped with a
+ * plain-words note, and every failed file gets its own error line —
+ * one bad file never blocks the others. Without `multiple` the
+ * behaviour is exactly the old single-file upload.
  */
 export function MediaUploadButton({
   vendorId,
@@ -151,6 +161,8 @@ export function MediaUploadButton({
   label,
   compact,
   className,
+  multiple,
+  maxCount,
 }: {
   vendorId: string | null | undefined;
   kind: MediaKind;
@@ -159,33 +171,73 @@ export function MediaUploadButton({
   label?: string;
   compact?: boolean;
   className?: string;
+  multiple?: boolean;
+  maxCount?: number;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  /* Multi-upload progress, e.g. "Uploading 2 of 5…" (null = single). */
+  const [progress, setProgress] = useState<string | null>(null);
 
   const defaultLabel = kind === "image" ? "Upload image" : "Upload video";
   const accept =
     kind === "image" ? "image/*" : "video/mp4,video/webm,.mp4,.webm";
 
-  async function handleFile(file: File) {
-    setError(null);
+  async function handleFiles(files: File[]) {
+    if (files.length === 0) return;
+    setErrors([]);
     if (!vendorId) {
-      setError("Store not loaded yet — please try again in a moment.");
+      setErrors(["Store not loaded yet — please try again in a moment."]);
+      return;
+    }
+    /* Respect the caller's remaining slots: take only the first
+     * `maxCount` files and say plainly how many were skipped. */
+    const cap = multiple ? Math.max(0, maxCount ?? files.length) : 1;
+    const taken = files.slice(0, cap);
+    const skipped = files.length - taken.length;
+    const problems: string[] = [];
+    if (skipped > 0) {
+      problems.push(
+        cap === 0
+          ? "No more images can be added — remove one first."
+          : `You can add only ${cap} more image${cap === 1 ? "" : "s"} — ${skipped} file${skipped === 1 ? "" : "s"} skipped.`,
+      );
+    }
+    if (taken.length === 0) {
+      setErrors(problems);
       return;
     }
     setUploading(true);
     try {
-      const url = await uploadMediaFile(vendorId, file, kind, folder);
-      onUploaded(url);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Upload failed. Please try again.",
-      );
+      for (let i = 0; i < taken.length; i++) {
+        if (taken.length > 1) {
+          setProgress(`Uploading ${i + 1} of ${taken.length}…`);
+        }
+        try {
+          const url = await uploadMediaFile(vendorId, taken[i], kind, folder);
+          onUploaded(url);
+        } catch (err) {
+          const msg =
+            err instanceof Error ? err.message : "Upload failed. Please try again.";
+          /* Per-file error, named — the other files still upload. */
+          problems.push(taken.length > 1 ? `${taken[i].name}: ${msg}` : msg);
+          setErrors([...problems]);
+        }
+      }
     } finally {
       setUploading(false);
+      setProgress(null);
+      setErrors(problems);
     }
   }
+
+  const errorLines = (sizeCls: string) =>
+    errors.map((msg, i) => (
+      <span key={i} className={`mt-1 block ${sizeCls} font-bold text-red-600`}>
+        {msg}
+      </span>
+    ));
 
   if (compact) {
     return (
@@ -194,10 +246,10 @@ export function MediaUploadButton({
           ref={inputRef}
           type="file"
           accept={accept}
+          multiple={multiple}
           className="hidden"
           onChange={(e) => {
-            const f = e.target.files?.[0];
-            if (f) void handleFile(f);
+            void handleFiles(Array.from(e.target.files ?? []));
             e.target.value = "";
           }}
         />
@@ -205,15 +257,13 @@ export function MediaUploadButton({
           type="button"
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
-          title={uploading ? "Uploading…" : label ?? defaultLabel}
+          title={progress ?? (uploading ? "Uploading…" : label ?? defaultLabel)}
           aria-label={label ?? defaultLabel}
           className="rounded-full bg-gray-100 p-2 text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
         >
           <Upload size={14} />
         </button>
-        {error && (
-          <span className="mt-1 block text-[11px] font-bold text-red-600">{error}</span>
-        )}
+        {errorLines("text-[11px]")}
       </span>
     );
   }
@@ -224,10 +274,10 @@ export function MediaUploadButton({
         ref={inputRef}
         type="file"
         accept={accept}
+        multiple={multiple}
         className="hidden"
         onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) void handleFile(f);
+          void handleFiles(Array.from(e.target.files ?? []));
           e.target.value = "";
         }}
       />
@@ -237,11 +287,9 @@ export function MediaUploadButton({
         onClick={() => inputRef.current?.click()}
         className="rounded-full bg-gray-100 px-3 py-1.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-200 disabled:opacity-60"
       >
-        {uploading ? "Uploading…" : label ?? defaultLabel}
+        {progress ?? (uploading ? "Uploading…" : label ?? defaultLabel)}
       </button>
-      {error && (
-        <span className="mt-1 block text-[12px] font-bold text-red-600">{error}</span>
-      )}
+      {errorLines("text-[12px]")}
     </span>
   );
 }

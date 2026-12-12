@@ -145,13 +145,16 @@ export default function LandingPagesPage() {
   const publicUrlFor = (product: ProductRow | undefined) =>
     product ? `${d.storeUrl}/${product.slug}/landing` : null;
 
-  const publishedCount = pages.filter(
-    (p) => visibilityOf(p, productFor(p)) === "published"
-  ).length;
-  const draftCount = pages.filter((p) => p.status === "draft").length;
-  const unpublishedCount = pages.filter(
-    (p) => visibilityOf(p, productFor(p)) === "unpublished"
-  ).length;
+  /* All four summary counts come from ONE visibility pass over the
+   * same list the page renders, so Published + Draft + Unpublished
+   * always equals Total Landing Pages (draft was previously counted
+   * by raw status while the others used visibility — same today,
+   * but free to drift apart). */
+  const visibilityCounts = { published: 0, draft: 0, unpublished: 0 };
+  for (const p of pages) visibilityCounts[visibilityOf(p, productFor(p))] += 1;
+  const publishedCount = visibilityCounts.published;
+  const draftCount = visibilityCounts.draft;
+  const unpublishedCount = visibilityCounts.unpublished;
 
   /* Products with no PRIMARY landing page — campaign-only products
      still appear here, because they have no primary design yet. */

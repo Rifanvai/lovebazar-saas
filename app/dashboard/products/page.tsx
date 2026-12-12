@@ -43,7 +43,7 @@
  * products.
  */
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import {
   ArrowDown,
@@ -704,6 +704,23 @@ const proInput =
 const proTextarea =
   "w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
 
+/** Numeric fields are type="text" + inputMode, NEVER type="number":
+ * a focused number input changes its value when the seller scrolls
+ * the form with the mouse wheel over it (999 quietly became 990).
+ * A text input cannot do that. This filter keeps the old number
+ * input's guarantee — digits only, plus one decimal point where the
+ * field allows decimals (prices, weight, dimensions) — so the
+ * existing parseFloat/parseInt save path and validateProductInput
+ * see exactly the same values as before. Commas are stripped, so
+ * typing "1,250" still means 1250. */
+function sanitizeNumericInput(raw: string, allowDecimal: boolean): string {
+  const digits = raw.replace(allowDecimal ? /[^0-9.]/g : /[^0-9]/g, "");
+  if (!allowDecimal) return digits;
+  const dot = digits.indexOf(".");
+  if (dot === -1) return digits;
+  return digits.slice(0, dot + 1) + digits.slice(dot + 1).replace(/\./g, "");
+}
+
 function FormSection({
   id,
   title,
@@ -847,6 +864,12 @@ export default function ProductsPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  /* Unsaved-changes guard: a snapshot of the form exactly as it was
+   * opened (empty for Add, the product's values for Edit). Closing
+   * warns only when the current form differs from this snapshot —
+   * an untouched form, edits undone back to the original, and the
+   * just-saved success panel (savedLinks set) never warn. */
+  const initialFormRef = useRef<string>("");
   const [slugTouched, setSlugTouched] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saveBusy, setSaveBusy] = useState(false);
@@ -1044,7 +1067,9 @@ export default function ProductsPage() {
 
   /* ---- Modal open / close ---------------------------------------- */
   function openAdd() {
-    setForm(emptyForm());
+    const initial = emptyForm();
+    initialFormRef.current = JSON.stringify(initial);
+    setForm(initial);
     setEditingId(null);
     setSlugTouched(false);
     setSaveError(null);
@@ -1054,6 +1079,7 @@ export default function ProductsPage() {
     setSubMsg(null);
     setNewCatName("");
     setCatMsg(null);
+    setNewAxisName("");
     resetSections();
     setModalOpen(true);
   }
@@ -1067,7 +1093,7 @@ export default function ProductsPage() {
     const primaryLp = d.landingPages.pages.find(
       (lp) => lp.product_id === p.id && lp.is_primary
     );
-    setForm({
+    const initial: FormState = {
       ...formFromProduct(p, d.categories),
       landingPage: primaryLp
         ? {
@@ -1077,7 +1103,9 @@ export default function ProductsPage() {
             publishAfterCreate: false,
           }
         : { ...DEFAULT_LP_FORM_SETTINGS },
-    });
+    };
+    initialFormRef.current = JSON.stringify(initial);
+    setForm(initial);
     setEditingId(p.id);
     setSlugTouched(true);
     setSaveError(null);
@@ -1087,11 +1115,45 @@ export default function ProductsPage() {
     setSubMsg(null);
     setNewCatName("");
     setCatMsg(null);
+    setNewAxisName("");
     resetSections();
     setModalOpen(true);
   }
 
+  /* Dirty = the form (or a half-typed new category / subcategory /
+   * variant-axis name) differs from how the form was opened, and the
+   * product has not just been saved. */
+  const formDirty =
+    modalOpen &&
+    !savedLinks &&
+    (JSON.stringify(form) !== initialFormRef.current ||
+      newCatName.trim() !== "" ||
+      newSubName.trim() !== "" ||
+      newAxisName.trim() !== "");
+
+  /* Refresh / tab close with unsaved edits gets the browser's own
+   * warning too — same dirty condition, nothing when untouched. */
+  useEffect(() => {
+    if (!formDirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [formDirty]);
+
   function closeModal() {
+    /* A save in flight finishes first — closing mid-save would hide
+     * its result. */
+    if (saveBusy) return;
+    if (
+      formDirty &&
+      !window.confirm(
+        "You have unsaved changes. Close without saving? Your changes will be lost."
+      )
+    ) {
+      return;
+    }
     setModalOpen(false);
     setSavedLinks(null);
     setSavedLp(null);
@@ -2096,15 +2158,31 @@ export default function ProductsPage() {
                     )}
                   </p>
 
-                  {/* M5 (§3E): real variants only — the placeholder
-                      combo never shows. One line per combo, in the
-                      canonical "Size: M, Color: Red" form. */}
+                  {/* Real variants only — the placeholder combo never
+                      shows. Axis summary first ("Color: Black/White ·
+                      Size: M/L/XL") so EVERY axis the product really
+                      has is visible at a glance, then the per-combo
+                      stock line. (A watch stored with only a Size
+                      axis shows only Size — that is its stored data;
+                      add the Color axis in Edit Product.) */}
                   {hasRealVariants(p.variants) && (
                     <p className="mt-2 text-[11px] leading-relaxed text-gray-400">
                       Variants:{" "}
-                      {p.variants
-                        .map((v) => `${variantStringOf(v.options)} (${v.stock})`)
-                        .join("  |  ")}
+                      <span className="font-bold text-gray-500">
+                        {variantAxesOf(p.variants)
+                          .map(
+                            (axis) =>
+                              `${axis}: ${variantValuesOf(p.variants, axis).join("/")}`
+                          )
+                          .join("  ·  ")}
+                      </span>{" "}
+                      ({p.variants.length}{" "}
+                      {p.variants.length === 1 ? "combination" : "combinations"})
+                      <span className="block">
+                        {p.variants
+                          .map((v) => `${variantStringOf(v.options)} (${v.stock})`)
+                          .join("  |  ")}
+                      </span>
                     </p>
                   )}
 
@@ -2607,8 +2685,10 @@ export default function ProductsPage() {
                   {filledImages.length < MAX_PRODUCT_IMAGES ? (
                     <MediaUploadButton
                       kind="image"
-                      label="+ Add Image"
+                      label="+ Add Images"
                       vendorId={d.vendor?.id}
+                      multiple
+                      maxCount={MAX_PRODUCT_IMAGES - filledImages.length}
                       onUploaded={(url) => addUploadedImage(url)}
                     />
                   ) : (
@@ -2634,8 +2714,9 @@ export default function ProductsPage() {
                   </p>
                 ) : (
                   <p className="mt-1 text-[11px] leading-relaxed text-gray-400">
-                    JPG, PNG or WebP, under 5 MB each. Photos wider than 1600px are resized
-                    automatically before upload. {filledImages.length} of {MAX_PRODUCT_IMAGES} images used.
+                    You can select multiple photos at once. JPG, PNG or WebP, under 5 MB each.
+                    Photos wider than 1600px are resized automatically before upload.{" "}
+                    {filledImages.length} of {MAX_PRODUCT_IMAGES} images used.
                   </p>
                 )}
                 <div className="mt-4 border-t border-gray-100 pt-3">
@@ -2731,10 +2812,11 @@ export default function ProductsPage() {
                     }
                   >
                     <input
-                      type="number"
-                      min={1}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
                       value={form.offer}
-                      onChange={(e) => setForm((f) => ({ ...f, offer: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, offer: sanitizeNumericInput(e.target.value, true) }))}
                       placeholder="e.g. 1,250"
                       className={cn(proInput, saleTooHigh && "border-red-400 focus:border-red-500 focus:ring-red-500/15")}
                     />
@@ -2746,10 +2828,11 @@ export default function ProductsPage() {
                   </Field>
                   <Field label="Regular Price (Tk) *">
                     <input
-                      type="number"
-                      min={1}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
                       value={form.regular}
-                      onChange={(e) => setForm((f) => ({ ...f, regular: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, regular: sanitizeNumericInput(e.target.value, true) }))}
                       placeholder="e.g. 2,200"
                       className={proInput}
                     />
@@ -2767,10 +2850,11 @@ export default function ProductsPage() {
                     hint="Only you can see this — customers never see it."
                   >
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
                       value={form.buying}
-                      onChange={(e) => setForm((f) => ({ ...f, buying: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, buying: sanitizeNumericInput(e.target.value, true) }))}
                       placeholder="e.g. 800"
                       className={proInput}
                     />
@@ -2780,11 +2864,12 @@ export default function ProductsPage() {
                     hint={hasVariants ? "Total stock is the sum of variant stocks." : undefined}
                   >
                     <input
-                      type="number"
-                      min={0}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
                       value={hasVariants ? String(variantTotal) : form.stock}
                       readOnly={hasVariants}
-                      onChange={(e) => setForm((f) => ({ ...f, stock: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, stock: sanitizeNumericInput(e.target.value, false) }))}
                       placeholder="10"
                       className={cn(proInput, hasVariants && "bg-gray-50 text-gray-500")}
                     />
@@ -2836,11 +2921,11 @@ export default function ProductsPage() {
                     hint={`Alert when stock falls to this number. Leave empty to use the platform default (${LOW_STOCK_AT}).`}
                   >
                     <input
-                      type="number"
-                      min={0}
-                      step={1}
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
                       value={form.lowStockThreshold}
-                      onChange={(e) => setForm((f) => ({ ...f, lowStockThreshold: e.target.value }))}
+                      onChange={(e) => setForm((f) => ({ ...f, lowStockThreshold: sanitizeNumericInput(e.target.value, false) }))}
                       placeholder={String(LOW_STOCK_AT)}
                       className={proInput}
                     />
@@ -3080,13 +3165,13 @@ export default function ProductsPage() {
                             <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                               <Field label="Stock *">
                                 <input
-                                  type="number"
-                                  min={0}
-                                  step={1}
+                                  type="text"
+                                  inputMode="numeric"
+                                  autoComplete="off"
                                   value={c.stock}
                                   onChange={(e) =>
                                     updateCombo(key, {
-                                      stock: parseInt(e.target.value || "0", 10) || 0,
+                                      stock: parseInt(sanitizeNumericInput(e.target.value, false) || "0", 10) || 0,
                                     })
                                   }
                                   aria-label={`Stock for ${key}`}
@@ -3099,16 +3184,17 @@ export default function ProductsPage() {
                               </Field>
                               <Field label="Price (Tk, optional)">
                                 <input
-                                  type="number"
-                                  min={0}
-                                  step="any"
+                                  type="text"
+                                  inputMode="decimal"
+                                  autoComplete="off"
                                   value={c.price ?? ""}
                                   onChange={(e) =>
                                     updateCombo(key, {
                                       price:
-                                        e.target.value.trim() === ""
+                                        sanitizeNumericInput(e.target.value, true) === "" ||
+                                          sanitizeNumericInput(e.target.value, true) === "."
                                           ? undefined
-                                          : parseFloat(e.target.value) || 0,
+                                          : parseFloat(sanitizeNumericInput(e.target.value, true)) || 0,
                                     })
                                   }
                                   placeholder="Base price"
@@ -3303,28 +3389,31 @@ export default function ProductsPage() {
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <Field label="Inside Dhaka (Tk)">
                       <input
-                        type="number"
-                        min={0}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
                         value={form.delIn}
-                        onChange={(e) => setForm((f) => ({ ...f, delIn: e.target.value }))}
+                        onChange={(e) => setForm((f) => ({ ...f, delIn: sanitizeNumericInput(e.target.value, false) }))}
                         className={proInput}
                       />
                     </Field>
                     <Field label="Outside Dhaka (Tk)">
                       <input
-                        type="number"
-                        min={0}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
                         value={form.delOut}
-                        onChange={(e) => setForm((f) => ({ ...f, delOut: e.target.value }))}
+                        onChange={(e) => setForm((f) => ({ ...f, delOut: sanitizeNumericInput(e.target.value, false) }))}
                         className={proInput}
                       />
                     </Field>
                     <Field label="Free Delivery Above (Tk, optional)">
                       <input
-                        type="number"
-                        min={0}
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
                         value={form.freeAbove}
-                        onChange={(e) => setForm((f) => ({ ...f, freeAbove: e.target.value }))}
+                        onChange={(e) => setForm((f) => ({ ...f, freeAbove: sanitizeNumericInput(e.target.value, false) }))}
                         placeholder="500"
                         className={proInput}
                       />
@@ -3339,23 +3428,23 @@ export default function ProductsPage() {
                     <div className="mt-2 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                       <Field label="Product Weight (kg)">
                         <input
-                          type="number"
-                          min={0}
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
                           value={form.weightKg}
-                          onChange={(e) => setForm((f) => ({ ...f, weightKg: e.target.value }))}
+                          onChange={(e) => setForm((f) => ({ ...f, weightKg: sanitizeNumericInput(e.target.value, true) }))}
                           placeholder="0.5"
                           className={proInput}
                         />
                       </Field>
                       <Field label="Package Length (cm)">
                         <input
-                          type="number"
-                          min={0}
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
                           value={form.packageLengthCm}
                           onChange={(e) =>
-                            setForm((f) => ({ ...f, packageLengthCm: e.target.value }))
+                            setForm((f) => ({ ...f, packageLengthCm: sanitizeNumericInput(e.target.value, true) }))
                           }
                           placeholder="20"
                           className={proInput}
@@ -3363,12 +3452,12 @@ export default function ProductsPage() {
                       </Field>
                       <Field label="Package Width (cm)">
                         <input
-                          type="number"
-                          min={0}
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
                           value={form.packageWidthCm}
                           onChange={(e) =>
-                            setForm((f) => ({ ...f, packageWidthCm: e.target.value }))
+                            setForm((f) => ({ ...f, packageWidthCm: sanitizeNumericInput(e.target.value, true) }))
                           }
                           placeholder="15"
                           className={proInput}
@@ -3376,12 +3465,12 @@ export default function ProductsPage() {
                       </Field>
                       <Field label="Package Height (cm)">
                         <input
-                          type="number"
-                          min={0}
-                          step="any"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
                           value={form.packageHeightCm}
                           onChange={(e) =>
-                            setForm((f) => ({ ...f, packageHeightCm: e.target.value }))
+                            setForm((f) => ({ ...f, packageHeightCm: sanitizeNumericInput(e.target.value, true) }))
                           }
                           placeholder="10"
                           className={proInput}

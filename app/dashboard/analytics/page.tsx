@@ -18,7 +18,8 @@
  * - Weekly / Monthly / Yearly summary table (grouped orders, revenue, avg).
  * - Best Sellers: top 10 products by revenue in the selected range.
  * - Revenue report: per-day rows + client-side CSV download.
- * - Honest note: conversion rate needs store traffic data — not measured yet.
+ * - Honest note: conversion rate is not calculated here; store/product
+ *   visits are counted per browser session on the Store Links page.
  */
 
 import { useMemo, useState } from "react";
@@ -280,6 +281,11 @@ export default function AnalyticsPage() {
 
   const hasOrders = d.realOrders.length > 0;
   const hasRangeOrders = soldInRange.length > 0;
+  /* Orders placed in the range but excluded from every figure above
+   * (cancelled / returned / refunded / failed-delivery /
+   * return-requested). Empty states must not claim "no orders were
+   * placed" when these exist — that was the wrong empty-state text. */
+  const excludedInRange = rangeOrders.length - soldInRange.length;
 
   return (
     <div className="space-y-4">
@@ -361,9 +367,11 @@ export default function AnalyticsPage() {
       <div className="flex items-start gap-2.5 rounded-2xl border border-blue-100 bg-blue-50 px-4 py-3 text-[12.5px] leading-relaxed text-blue-800">
         <Info size={16} className="mt-0.5 shrink-0" />
         <span>
-          Conversion rate needs store traffic data — not measured yet. Love Bazar does
-          not track store visitors today, so there is no visitor count to divide
-          orders by. This will be measured once visitor tracking is added.
+          Conversion rate is not calculated on this page yet. Store and product
+          visits ARE counted — see the visit counts on the Store Links page —
+          but they are counted once per browser session, not per unique
+          visitor, so dividing orders by visits would not be an honest
+          conversion rate.
         </span>
       </div>
 
@@ -405,10 +413,13 @@ export default function AnalyticsPage() {
             style={{ border: "1px dashed #D1D5DB" }}
           >
             <BarChart3 size={28} className="mx-auto text-gray-300" />
-            <p className="mt-2 text-[13px] font-bold text-gray-700">No orders in this range</p>
+            <p className="mt-2 text-[13px] font-bold text-gray-700">
+              {excludedInRange > 0 ? "No countable sales in this range" : "No orders in this range"}
+            </p>
             <p className="mx-auto mt-1 max-w-[380px] text-[12px] leading-relaxed text-gray-500">
-              You have orders, but none in {rangeDef.label.toLowerCase()}. Try a longer
-              range to see them.
+              {excludedInRange > 0
+                ? `${excludedInRange} order${excludedInRange === 1 ? " was" : "s were"} placed in ${rangeDef.label.toLowerCase()}, but ${excludedInRange === 1 ? "it is" : "they are"} cancelled, returned or otherwise excluded from sales figures — so there is nothing to chart yet.`
+                : `You have orders, but none in ${rangeDef.label.toLowerCase()}. Try a longer range to see them.`}
             </p>
           </div>
         ) : (
@@ -531,7 +542,11 @@ export default function AnalyticsPage() {
             <EmptyState
               icon={<Package size={26} />}
               title="No best sellers yet"
-              body="Your best-selling products will be ranked here by revenue once orders come in."
+              body={
+                excludedInRange > 0
+                  ? `Orders were placed in ${rangeDef.label.toLowerCase()}, but they are cancelled, returned or otherwise excluded — best sellers rank only orders that can still be delivered.`
+                  : "Your best-selling products will be ranked here by revenue once orders come in."
+              }
             />
           </div>
         ) : (
@@ -612,7 +627,11 @@ export default function AnalyticsPage() {
             <EmptyState
               icon={<BarChart3 size={26} />}
               title="No revenue in this range"
-              body={`No orders were placed in ${rangeDef.label.toLowerCase()}. The per-day report will appear once orders come in.`}
+              body={
+                excludedInRange > 0
+                  ? `${excludedInRange} order${excludedInRange === 1 ? " was" : "s were"} placed in ${rangeDef.label.toLowerCase()}, but ${excludedInRange === 1 ? "it is" : "they are"} cancelled, returned or otherwise excluded from revenue — so the per-day report is empty.`
+                  : `No orders were placed in ${rangeDef.label.toLowerCase()}. The per-day report will appear once orders come in.`
+              }
             />
           </div>
         ) : (

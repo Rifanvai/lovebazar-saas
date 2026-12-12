@@ -277,7 +277,7 @@ export default function ResellersPage() {
       return;
     }
     if (!d.tablesReady.resellers) {
-      setRegError("Resellers save permanently once migration 0007 is run in Supabase.");
+      setRegError("Resellers are not saving permanently yet — please contact Love Bazar support to finish the setup.");
       return;
     }
     const vendorId = d.vendor.id;
@@ -431,8 +431,9 @@ export default function ResellersPage() {
 
       {showSetupNote && (
         <SetupNote>
-          Coupons and resellers save permanently once migration 0007 is run in
-          Supabase — until then they work on this device.
+          Coupons and resellers are not saving permanently yet — anything
+          you add now works on this device only and may disappear on
+          reload. Please contact Love Bazar support to finish the setup.
         </SetupNote>
       )}
 
@@ -451,7 +452,7 @@ export default function ResellersPage() {
           iconBg="#FEF3C7"
           iconColor="#D97706"
           label="Reseller Orders"
-          value={attributed === null ? "—" : totalResellerOrders}
+          value={attributed === null ? "Loading…" : totalResellerOrders}
           sub="Orders brought by resellers"
         />
         <StatCard
@@ -459,7 +460,7 @@ export default function ResellersPage() {
           iconBg="#E6F7F3"
           iconColor="#008B74"
           label="Total margin earned"
-          value={attributed === null ? "—" : formatBdt(totalEarned)}
+          value={attributed === null ? "Loading…" : formatBdt(totalEarned)}
           sub="Earned on attributed orders — nothing is paid out automatically; payouts are arranged manually"
         />
         <StatCard
@@ -515,9 +516,9 @@ export default function ResellersPage() {
           </p>
           {phoneNotSaved && (
             <p className="text-[12.5px] font-semibold leading-relaxed text-amber-700">
-              Registered, but the phone number wasn&apos;t saved — run
-              migration 0008 in Supabase so the resellers table has a phone
-              column.
+              Registered, but the phone number wasn&apos;t saved — phone
+              saving is not set up yet. Keep the number somewhere safe and
+              contact Love Bazar support to finish the setup.
             </p>
           )}
           {regError && (
@@ -545,9 +546,10 @@ export default function ResellersPage() {
         </p>
         {attributionError && (
           <p className="mt-3 rounded-xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-700">
-            Order attribution isn&apos;t available yet — the orders table
-            needs the reseller_id column (migration 0008). Orders and
-            earnings below show 0 until then.
+            Reseller order tracking isn&apos;t available yet, so orders
+            and earnings below show 0 for now. Your resellers and their
+            invite links still work — please contact Love Bazar support
+            to finish the setup.
           </p>
         )}
 
@@ -631,7 +633,13 @@ export default function ResellersPage() {
               <div className="grid h-11 grid-cols-2 gap-1 rounded-xl border border-gray-200 bg-gray-50 p-1">
                 <button
                   type="button"
-                  onClick={() => setKind("flat")}
+                  onClick={() => {
+                    /* A flat amount (e.g. 100) is not a percent —
+                     * clear the value so the unit change is obvious
+                     * and an invalid % can never be submitted. */
+                    if (kind !== "flat") setValue("");
+                    setKind("flat");
+                  }}
                   className={`flex items-center justify-center gap-1 rounded-lg text-[13px] font-bold transition ${
                     kind === "flat" ? "bg-white text-[#F85606] shadow-sm" : "text-gray-500"
                   }`}
@@ -640,7 +648,10 @@ export default function ResellersPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setKind("percent")}
+                  onClick={() => {
+                    if (kind !== "percent") setValue("");
+                    setKind("percent");
+                  }}
                   className={`flex items-center justify-center gap-1 rounded-lg text-[13px] font-bold transition ${
                     kind === "percent" ? "bg-white text-[#F85606] shadow-sm" : "text-gray-500"
                   }`}
@@ -651,21 +662,40 @@ export default function ResellersPage() {
             </Field>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <Field label={kind === "flat" ? "Discount (৳)" : "Discount (%)"}>
-              <input
-                type="number"
-                min={1}
-                max={kind === "percent" ? 90 : undefined}
-                value={value}
-                onChange={(e) => setValue(e.target.value)}
-                placeholder={kind === "flat" ? "100" : "10"}
-                className={inputCls}
-              />
-              {kind === "flat" && (
-                <p className="mt-1.5 text-[11.5px] leading-relaxed text-gray-500">
-                  Applies up to the order total at checkout.
-                </p>
-              )}
+            <Field
+              label={
+                kind === "flat"
+                  ? "Discount Amount (Tk / ৳)"
+                  : "Discount Percent (%)"
+              }
+            >
+              <div className="relative">
+                <input
+                  type="number"
+                  min={1}
+                  max={kind === "percent" ? 90 : undefined}
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  placeholder={kind === "flat" ? "100" : "10"}
+                  aria-label={
+                    kind === "flat"
+                      ? "Discount amount in taka"
+                      : "Discount percent"
+                  }
+                  className={`${inputCls} pr-10`}
+                />
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[13px] font-extrabold text-gray-400"
+                >
+                  {kind === "flat" ? "৳" : "%"}
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11.5px] leading-relaxed text-gray-500">
+                {kind === "flat"
+                  ? "Flat taka amount off — applies up to the order total at checkout."
+                  : "Percent off the order total at checkout (maximum 90%)."}
+              </p>
             </Field>
             <Field label="Min. Order (৳)">
               <input
@@ -899,10 +929,10 @@ function ResellerRowDesktop({ r, rank }: { r: ResellerStat; rank: number }) {
         <InviteLinkLine r={r} />
       </td>
       <td className="py-3 pr-2 font-bold text-gray-900">
-        {r.computedOrders === null ? "—" : r.computedOrders}
+        {r.computedOrders === null ? "Loading…" : r.computedOrders}
       </td>
       <td className="py-3 pr-2 font-bold text-gray-900">
-        {r.computedEarned === null ? "—" : formatBdt(r.computedEarned)}
+        {r.computedEarned === null ? "Loading…" : formatBdt(r.computedEarned)}
       </td>
       <td className="py-3 pr-2">
         <MarginControl r={r} />
@@ -939,8 +969,8 @@ function ResellerCardMobile({ r, rank }: { r: ResellerStat; rank: number }) {
             )}
           </p>
           <p className="truncate text-[11px] text-gray-500">
-            {r.shop} • {r.computedOrders === null ? "—" : r.computedOrders} orders • Earned{" "}
-            {r.computedEarned === null ? "—" : formatBdt(r.computedEarned)}
+            {r.shop} • {r.computedOrders === null ? "Loading…" : r.computedOrders} orders • Earned{" "}
+            {r.computedEarned === null ? "Loading…" : formatBdt(r.computedEarned)}
           </p>
           <InviteLinkLine r={r} />
         </div>

@@ -31,22 +31,31 @@ import { ProductGridSkeleton, Skeleton } from "@/components/skeleton";
  *    errors and Best Sellers is hidden — never fake, never crash.
  *
  * Fixed sections, in prompt §3 order: announcement bar, header
- * (logo / name / product count / search / My Account — NO cart,
- * D2 COD-only), nav + category chips, hero banner (or placeholder),
- * Featured
- * (pinned, fallback to all, D7), New Arrivals (newest-first),
- * Best Sellers (real counts only, hidden at 0 sales, D6), All
- * Products grid with pagination (Order Now links to the product
- * page's COD form — no Add to Cart). The page ends after the
- * product sections: Md ordered the trust section and footer
- * removed 2026-12-12 ("none of these options below the seller
- * store will remain").
+ * (logo / name / product count / Follow / Chat / Share / search /
+ * My Account — NO cart, D2 COD-only), nav + category chips, hero
+ * banner (or placeholder), Featured (discounted and/or really sold
+ * products only — hidden when none qualify), New Arrivals
+ * (newest-first, excluding anything already shown in Featured so
+ * the two sections are never the same list dressed twice), Best
+ * Sellers (real counts only, hidden at 0 sales, D6), All Products
+ * grid with pagination (Order Now links to the product page's COD
+ * form — no Add to Cart), then a minimal footer (store name,
+ * Love Bazar, COD / 7-day return line, copyright). Md ordered the
+ * trust cards and footer info card removed 2026-12-12 — those stay
+ * removed; the footer here is deliberately plain text only.
+ * In-store search filters EVERY section (Featured, New Arrivals,
+ * Best Sellers and All Products), not just the main grid.
+ * Follow has no backing table (no schema change): it is honest
+ * device-local state in localStorage, with no follower count ever
+ * shown. Chat reuses the product page's customer chat panel with
+ * no product attached.
  *
  * No fake products / ratings / reviews / sales statistics anywhere.
  * Product links stay /[store_slug]/[product_slug].
  */
 
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { ProductChatPanel } from "@/components/customer-chat";
 import { useParams, useSearchParams } from "next/navigation";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
@@ -155,6 +164,13 @@ function formatBdt(n: number): string {
 
 function effectivePrice(p: ProductRow): number {
   return p.offer_price ?? p.regular_price;
+}
+
+/** Real discount % (0 when there is no genuine offer price). */
+function discountPct(p: ProductRow): number {
+  return p.offer_price !== null && p.offer_price < p.regular_price
+    ? Math.max(1, Math.round((1 - p.offer_price / p.regular_price) * 100))
+    : 0;
 }
 
 /** Newest first (created_at desc). Used for New Arrivals. */
@@ -329,6 +345,17 @@ function VendorStorefrontPageInner() {
   // whenever the category or search filter changes (see the effect
   // next to the `filtered` memo below).
   const [page, setPage] = useState(1);
+  // Header actions: Follow (device-local, no followers table exists),
+  // Chat (existing customer chat panel), Share (native share / copy).
+  const [following, setFollowing] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [toast, setToast] = useState("");
+  const toastTimer = useRef<number | null>(null);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 2600);
+  };
 
   useEffect(() => {
     if (!storeSlug) return;
@@ -489,6 +516,57 @@ function VendorStorefrontPageInner() {
     document.title = `${displayName} | Love Bazar`;
   }, [displayName]);
 
+  // Follow state lives on this device only (localStorage) — there is
+  // no followers table and no schema change, so no follower count is
+  // ever shown. Keyed by vendor id so a slug rename keeps the state.
+  useEffect(() => {
+    if (!vendor) return;
+    try {
+      setFollowing(window.localStorage.getItem(`lb-follow-${vendor.id}`) === "1");
+    } catch {
+      setFollowing(false);
+    }
+  }, [vendor]);
+
+  const toggleFollow = () => {
+    if (!vendor) return;
+    const next = !following;
+    try {
+      if (next) window.localStorage.setItem(`lb-follow-${vendor.id}`, "1");
+      else window.localStorage.removeItem(`lb-follow-${vendor.id}`);
+    } catch {
+      /* Storage unavailable — still reflect the tap for this visit. */
+    }
+    setFollowing(next);
+    showToast(
+      next
+        ? `Following ${displayName} on this device.`
+        : `Unfollowed ${displayName}.`
+    );
+  };
+
+  const shareStore = async () => {
+    if (!vendor) return;
+    const url = `${window.location.origin}/${vendor.store_slug}`;
+    const shareData = { title: `${displayName} | Love Bazar`, text: `Shop at ${displayName} on Love Bazar`, url };
+    if (typeof navigator !== "undefined" && "share" in navigator) {
+      try {
+        await navigator.share(shareData);
+        return;
+      } catch (e) {
+        // User cancelled the share sheet — not an error, stay silent.
+        if (e instanceof DOMException && e.name === "AbortError") return;
+        // Any other share failure falls through to copying the link.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      showToast("Store link copied.");
+    } catch {
+      showToast(`Copy this store link: ${url}`);
+    }
+  };
+
   /* ---------- Category filtering (?category=<slug>) ---------- */
   const activeCategory = categories.find((c) => c.slug === categorySlug) ?? null;
   const unknownCategory = categorySlug !== null && categorySlug !== "" && !activeCategory;
@@ -530,42 +608,67 @@ function VendorStorefrontPageInner() {
     return map;
   }, [reviews]);
 
-  /* ---------- Homepage sections (fixed order, real data only) ---------- */
-  // Featured (D7): pinned products; fall back to all products when
-  // nothing is pinned.
-  const featured = useMemo(() => {
-    const pinned = categoryPool.filter((p) => p.pinned);
-    return (pinned.length > 0 ? pinned : categoryPool).slice(0, SECTION_LIMIT);
-  }, [categoryPool]);
+  /* ---------- Search pool: search filters EVERY section ---------- */
+  // Category filter first, then the in-store search — Featured, New
+  // Arrivals, Best Sellers and All Products all read from this pool,
+  // so a search can never leave unfiltered products in a section
+  // above the grid.
+  const searchPool = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return categoryPool;
+    return categoryPool.filter((p) => p.title.toLowerCase().includes(q));
+  }, [categoryPool, query]);
 
-  // New Arrivals: newest first.
-  const newest = useMemo(
-    () => [...categoryPool].sort(byNewest).slice(0, SECTION_LIMIT),
-    [categoryPool]
+  /* ---------- Homepage sections (fixed order, real data only) ---------- */
+  // Featured: only products that genuinely qualify — a real discount
+  // and/or real sold orders. Ranked most-sold first, then biggest
+  // discount, then newest. Hidden entirely when none qualify; never
+  // padded with ordinary products.
+  const featured = useMemo(
+    () =>
+      searchPool
+        .filter((p) => discountPct(p) > 0 || (soldCounts.get(p.id) ?? 0) > 0)
+        .sort(
+          (a, b) =>
+            (soldCounts.get(b.id) ?? 0) - (soldCounts.get(a.id) ?? 0) ||
+            discountPct(b) - discountPct(a) ||
+            byNewest(a, b)
+        )
+        .slice(0, SECTION_LIMIT),
+    [searchPool, soldCounts]
   );
+
+  // New Arrivals: newest first, excluding anything already shown in
+  // Featured — the two sections must never be the same list. Hidden
+  // when nothing new remains outside Featured.
+  const newest = useMemo(() => {
+    const featuredIds = new Set(featured.map((p) => p.id));
+    return [...searchPool]
+      .sort(byNewest)
+      .filter((p) => !featuredIds.has(p.id))
+      .slice(0, SECTION_LIMIT);
+  }, [searchPool, featured]);
 
   // Best Sellers (D6): real sold counts only, most-sold first.
   // Hidden entirely when the store has 0 sold orders (or the view
   // is not live yet) — totalSold === 0 below.
   const bestSellers = useMemo(() => {
-    const list = categoryPool
+    const list = searchPool
       .filter((p) => (soldCounts.get(p.id) ?? 0) > 0)
       .sort((a, b) => (soldCounts.get(b.id) ?? 0) - (soldCounts.get(a.id) ?? 0))
       .slice(0, BEST_SELLERS_LIMIT);
-    const totalSold = categoryPool.reduce(
+    const totalSold = searchPool.reduce(
       (sum, p) => sum + (soldCounts.get(p.id) ?? 0),
       0
     );
     return { list, totalSold };
-  }, [categoryPool, soldCounts]);
+  }, [searchPool, soldCounts]);
 
-  /* ---------- Main product list: newest first + search ---------- */
-  const filtered = useMemo(() => {
-    const sorted = [...categoryPool].sort(byNewest);
-    const q = query.trim().toLowerCase();
-    if (!q) return sorted;
-    return sorted.filter((p) => p.title.toLowerCase().includes(q));
-  }, [categoryPool, query]);
+  /* ---------- Main product list: newest first (search already applied) ---------- */
+  const filtered = useMemo(
+    () => [...searchPool].sort(byNewest),
+    [searchPool]
+  );
 
   // Pagination for the main "All Products" grid only — homepage
   // sections keep their own limits and never paginate. The page
@@ -681,6 +784,41 @@ function VendorStorefrontPageInner() {
         >
           My Account
         </a>
+        {/* Follow / Chat / Share — full-width row so all three stay
+            comfortably tappable on mobile. Follow is device-local
+            (no followers table, no count shown); Chat opens the same
+            customer chat as the product page; Share uses the native
+            share sheet when available, else copies the store link. */}
+        <div className="flex w-full gap-2">
+          <button
+            type="button"
+            onClick={toggleFollow}
+            aria-pressed={following}
+            className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-bold ${
+              following
+                ? "bg-gray-100 text-gray-800 ring-1 ring-gray-300"
+                : "text-white"
+            }`}
+            style={following ? undefined : { backgroundColor: PRIMARY }}
+          >
+            {following ? "Following" : "Follow"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setChatOpen(true)}
+            className="flex-1 rounded-xl px-4 py-2.5 text-sm font-bold text-white"
+            style={{ backgroundColor: NAVY }}
+          >
+            Chat
+          </button>
+          <button
+            type="button"
+            onClick={() => void shareStore()}
+            className="flex-1 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-gray-800 ring-1 ring-gray-300"
+          >
+            Share
+          </button>
+        </div>
       </header>
 
       {/* Search — real, live title filter over the vendor's products. */}
@@ -812,9 +950,9 @@ function VendorStorefrontPageInner() {
         </div>
       )}
 
-      {/* ---------- 6. Featured Products (D7) ----------
-          Pinned products; falls back to all products when nothing is
-          pinned. Real products only. ---------- */}
+      {/* ---------- 6. Featured Products ----------
+          Discounted and/or really sold products only; hidden when
+          none qualify. Search-filtered like every section. ---------- */}
       {featured.length > 0 && (
         <section className="mt-8">
           <SectionHeading title="Featured Products" />
@@ -832,7 +970,7 @@ function VendorStorefrontPageInner() {
       )}
 
       {/* ---------- 7. New Arrivals ----------
-          Newest first by products.created_at. ---------- */}
+          Newest first by products.created_at, excluding Featured. ---------- */}
       {newest.length > 0 && (
         <section className="mt-8">
           <SectionHeading title="New Arrivals" />
@@ -987,6 +1125,47 @@ function VendorStorefrontPageInner() {
         </>
       )}
 
+      {/* ---------- Minimal footer ----------
+          Plain text only: store name, Love Bazar, COD / 7-day return
+          line, copyright. The trust cards and footer info card Md
+          ordered removed 2026-12-12 stay removed. ---------- */}
+      <footer className="mt-12 border-t border-gray-200 pb-2 pt-6 text-center">
+        <p className="text-sm font-extrabold text-gray-900">{displayName}</p>
+        <p className="mt-1 text-[13px] text-gray-600">
+          on <a href="/" className="font-bold text-gray-800">Love Bazar</a>
+        </p>
+        <p className="mt-2 text-[13px] text-gray-600">
+          Cash on Delivery across Bangladesh · 7-day return policy
+        </p>
+        <p className="mt-3 text-xs text-gray-500">
+          © {new Date().getFullYear()} {displayName} · Love Bazar. All rights reserved.
+        </p>
+      </footer>
+
+      {/* Customer chat — same panel as the product page, with no
+          product attached (store-level conversation). */}
+      {chatOpen && (
+        <ProductChatPanel
+          context={{
+            storeSlug: vendor.store_slug,
+            storeName: displayName,
+            productId: null,
+            productTitle: "",
+            productSlug: null,
+            productImage: null,
+          }}
+          onClose={() => setChatOpen(false)}
+        />
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="fixed bottom-6 left-1/2 z-[90] w-[min(440px,calc(100%-32px))] -translate-x-1/2 rounded-xl bg-gray-900 px-4 py-3 text-center text-[13px] font-semibold text-white shadow-xl"
+        >
+          {toast}
+        </div>
+      )}
     </main>
   );
 }

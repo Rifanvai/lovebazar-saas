@@ -47,6 +47,15 @@ type MessageRow = {
   created_at: string;
 };
 
+/** Tell the dashboard shell (layout.tsx) to re-read the unread total
+ * NOW. Without this the sidebar badge only refreshed on route change,
+ * window focus or its 60s poll — so it kept showing unread after the
+ * seller had read/replied inside this page. */
+function notifyUnreadChanged() {
+  /* Event name shared with app/dashboard/layout.tsx. */
+  window.dispatchEvent(new Event("lb:messages-unread-changed"));
+}
+
 function isMissingTableError(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const code = (err as { code?: unknown }).code;
@@ -157,25 +166,60 @@ export default function MessagesPage() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, selectedId]);
 
+  /* Mark one conversation read in the DB, clear it locally and tell
+   * the sidebar badge immediately. If the DB update fails, restore
+   * the unread count locally (the 30s poll would resurrect it
+   * anyway) and say so — never show "read" that did not save. */
+  const markRead = useCallback(async (conv: ConversationRow) => {
+    if (conv.seller_unread_count <= 0) return;
+    setConversations((list) =>
+      list.map((c) =>
+        c.id === conv.id ? { ...c, seller_unread_count: 0 } : c
+      )
+    );
+    const { error } = await getDashboardSupabase()
+      .from("chat_conversations")
+      .update({
+        seller_unread_count: 0,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", conv.id);
+    if (error) {
+      setConversations((list) =>
+        list.map((c) =>
+          c.id === conv.id
+            ? { ...c, seller_unread_count: conv.seller_unread_count }
+            : c
+        )
+      );
+      setSendError("Could not mark this conversation as read. Please try again.");
+    }
+    notifyUnreadChanged();
+  }, []);
+
   const openConversation = async (conv: ConversationRow) => {
     setSelectedId(conv.id);
     setSendError("");
     await loadThread(conv.id);
-    if (conv.seller_unread_count > 0) {
-      setConversations((list) =>
-        list.map((c) =>
-          c.id === conv.id ? { ...c, seller_unread_count: 0 } : c
-        )
-      );
-      await getDashboardSupabase()
-        .from("chat_conversations")
-        .update({
-          seller_unread_count: 0,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", conv.id);
-    }
+    await markRead(conv);
   };
+
+  /* A customer message arriving while its thread is OPEN increments
+   * seller_unread_count server-side; the seller is looking at it, so
+   * clear it again instead of leaving the badge lit. */
+  const selectedUnread = selected?.seller_unread_count ?? 0;
+  const autoReadAttempt = useRef<string>("");
+  useEffect(() => {
+    if (!selected || selectedUnread <= 0) return;
+    /* One attempt per (conversation, unread count): if marking read
+     * fails and restores the count, do not retry in a loop — the
+     * next poll / reopen will try again. */
+    const attemptKey = `${selected.id}:${selectedUnread}:${selected.last_message_at}`;
+    if (autoReadAttempt.current === attemptKey) return;
+    autoReadAttempt.current = attemptKey;
+    void markRead(selected);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, selectedUnread, markRead]);
 
   const sendReply = async () => {
     if (!selected || !vendorId || sending) return;
@@ -204,7 +248,7 @@ export default function MessagesPage() {
         return;
       }
       const now = new Date().toISOString();
-      await supabase
+      const { error: convError } = await supabase
         .from("chat_conversations")
         .update({
           last_message_at: now,
@@ -217,6 +261,16 @@ export default function MessagesPage() {
         .eq("id", selected.id);
       setMessages((m) => [...m, data as MessageRow]);
       setReply("");
+      if (convError) {
+        /* The reply itself saved; only the conversation summary /
+         * unread reset failed — say so honestly. */
+        setSendError(
+          "Reply sent, but the conversation could not be updated — the unread badge may stay until you reopen it."
+        );
+      }
+      /* Replying means the thread is read: clear the sidebar badge
+       * now, not on the next route change / 60s poll. */
+      notifyUnreadChanged();
       void loadConversations();
     } catch {
       setSendError("Could not send the reply. Please try again.");

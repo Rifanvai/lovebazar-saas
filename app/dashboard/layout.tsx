@@ -154,10 +154,15 @@ function Shell({ children }: { children: React.ReactNode }) {
     void loadUnread();
     const id = window.setInterval(() => void loadUnread(), 60000);
     window.addEventListener("focus", loadUnread);
+    /* The Messages page fires this the moment a conversation is read
+     * or replied to, so the badge clears immediately instead of
+     * waiting for a route change, focus or the 60s poll. */
+    window.addEventListener("lb:messages-unread-changed", loadUnread);
     return () => {
       cancelled = true;
       window.clearInterval(id);
       window.removeEventListener("focus", loadUnread);
+      window.removeEventListener("lb:messages-unread-changed", loadUnread);
     };
   }, [vendorIdForMessages, pathname]);
 

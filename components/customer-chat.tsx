@@ -382,8 +382,9 @@ export function ProductChatPanel({
             </div>
           )}
           <p className="text-[13px] leading-relaxed text-gray-600">
-            Ask the seller anything about this product. No account needed —
-            just your name and mobile number.
+            {context.productTitle
+              ? "Ask the seller anything about this product. No account needed — just your name and mobile number."
+              : "Ask the seller anything about this store. No account needed — just your name and mobile number."}
           </p>
           <label className="mt-4 block text-[12px] font-bold text-gray-700">
             Your name
@@ -411,7 +412,11 @@ export function ProductChatPanel({
             <textarea
               value={message}
               onChange={(e) => setMessage(e.target.value)}
-              placeholder="Assalamu Alaikum, is this product available?"
+              placeholder={
+                context.productTitle
+                  ? "Assalamu Alaikum, is this product available?"
+                  : "Assalamu Alaikum, I have a question about your store."
+              }
               rows={3}
               maxLength={2000}
               className="mt-1.5 w-full resize-none rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] font-normal outline-none focus:border-[#F85606]"

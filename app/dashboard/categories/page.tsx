@@ -43,6 +43,10 @@ export default function CategoriesPage() {
   const [busy, setBusy] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  /* A failed delete must be visible on the page, not only in a toast
+   * that is easy to miss — otherwise Delete looks like it does
+   * nothing and the category stays stuck with no explanation. */
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editError, setEditError] = useState<string | null>(null);
@@ -101,20 +105,34 @@ export default function CategoriesPage() {
 
   async function handleDelete(id: string, categoryName: string) {
     const count = countFor(id);
+    const childCount = d.categories.filter((c) => c.parent_id === id).length;
+    const notes: string[] = [];
+    if (count > 0)
+      notes.push(
+        `Its ${count} product${count === 1 ? "" : "s"} will move to Uncategorized (you can reassign them later from Edit Product).`
+      );
+    if (childCount > 0)
+      notes.push(
+        `Its ${childCount} subcategor${childCount === 1 ? "y" : "ies"} will become top-level categories.`
+      );
     const ok = window.confirm(
-      count > 0
-        ? `Delete "${categoryName}"? Its ${count} product${count === 1 ? "" : "s"} will move to Uncategorized.`
-        : `Delete "${categoryName}"? This cannot be undone.`
+      `Delete "${categoryName}"? This cannot be undone.` +
+        (notes.length ? `\n\n${notes.join("\n")}` : "")
     );
     if (!ok) return;
+    setDeleteError(null);
     setDeletingId(id);
     try {
       /* deleteCategory returns null on success, an error string on
        * failure (shared contract). Clear the selection only when the
        * delete really succeeded — on failure the category is still
-       * there and stays selected. */
-      const err = (await d.deleteCategory(id)) as unknown as string | null;
-      if (!err && selectedId === id) setSelectedId(null);
+       * there, stays selected, and the reason is shown on the page. */
+      const err = await d.deleteCategory(id);
+      if (err) {
+        setDeleteError(err);
+      } else if (selectedId === id) {
+        setSelectedId(null);
+      }
     } finally {
       setDeletingId(null);
     }
@@ -131,6 +149,15 @@ export default function CategoriesPage() {
         <SetupNote>
           Categories save permanently once migration 0007 is run in Supabase — until then they work on this device.
         </SetupNote>
+      )}
+
+      {deleteError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-[12.5px] font-bold leading-relaxed text-red-700"
+        >
+          {deleteError}
+        </p>
       )}
 
       {localRenameNote && !d.tablesReady.categories && (
