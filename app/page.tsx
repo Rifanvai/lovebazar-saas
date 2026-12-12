@@ -70,10 +70,15 @@ export default function DarazCloneHomepage() {
   const [collected, setCollected] = useState(false);
   /* Floating login bar: guests only. Md's fix (2026-12-12): the bar
    * kept appearing even after login because it never checked the
-   * auth session, and dismissal was not remembered. It now starts
-   * hidden, shows only when there is NO Supabase session and the
-   * guest has not dismissed it before (localStorage), and hides
-   * immediately on sign-in via onAuthStateChange. */
+   * auth session, and dismissal was not remembered. It starts
+   * hidden and is shown ONLY after auth is positively confirmed as
+   * guest: getSession() must return no session AND getUser() must
+   * return no user. Any error/uncertainty keeps it hidden — a
+   * signed-in seller must never see it (full-site check 2026-12-12
+   * found it still showing in a signed-in session, so the old
+   * "show on getSession error" fallback is gone). onAuthStateChange
+   * hides it immediately on sign-in; guest dismissal is remembered
+   * in localStorage. */
   const [loginBar, setLoginBar] = useState(false);
   useEffect(() => {
     let dismissed = false;
@@ -88,22 +93,25 @@ export default function DarazCloneHomepage() {
     try {
       sb = createBrowserClient();
     } catch {
-      setLoginBar(true);
-      return;
+      return; // cannot confirm guest — stay hidden
     }
     let cancelled = false;
-    sb.auth
-      .getSession()
-      .then(({ data }) => {
-        if (!cancelled) setLoginBar(!data.session);
-      })
-      .catch(() => {
-        if (!cancelled) setLoginBar(true);
-      });
+    (async () => {
+      try {
+        const { data: sess } = await sb.auth.getSession();
+        if (cancelled || sess.session) return;
+        const { data: userData } = await sb.auth.getUser();
+        if (!cancelled && !userData.user) setLoginBar(true);
+      } catch {
+        /* auth state unconfirmed — bar stays hidden */
+      }
+    })();
     const {
       data: { subscription },
-    } = sb.auth.onAuthStateChange((_event, session) => {
-      if (!cancelled) setLoginBar(!session);
+    } = sb.auth.onAuthStateChange((event, session) => {
+      if (cancelled) return;
+      if (session) setLoginBar(false);
+      else if (event === "SIGNED_OUT") setLoginBar(true);
     });
     return () => {
       cancelled = true;
@@ -235,14 +243,14 @@ export default function DarazCloneHomepage() {
     coinTag: false,
     price: r.price,
     discount: r.discount,
-    metaText: r.rating
+    metaText: r.rating && r.rating.count > 0
       ? `${r.rating.avg.toFixed(1)} (${r.rating.count})${
           r.sold > 0 ? `\u00A0\u00B7\u00A0${r.sold} Sold` : ""
         }`
       : r.sold > 0
         ? `${r.sold} Sold`
         : null,
-    metaStar: r.rating !== null,
+    metaStar: r.rating !== null && r.rating.count > 0,
     storeLine: `Sold by ${r.storeName}`,
   });
 
@@ -385,8 +393,8 @@ export default function DarazCloneHomepage() {
               <span
                 className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
                 style={{
-                  backgroundColor: a.label === "12.12" || a.label === "CHOICE" ? YELLOW : a.label === "Coins 99% Off" ? "#E6F7F3" : "#FFF0F3",
-                  color: a.label === "12.12" || a.label === "CHOICE" ? "#111" : PINK,
+                  backgroundColor: a.label === "12.12" || a.label === "Best Choice" ? YELLOW : a.label === "Mega Deals" ? "#E6F7F3" : "#FFF0F3",
+                  color: a.label === "12.12" || a.label === "Best Choice" ? "#111" : PINK,
                 }}
               >
                 {a.icon}
@@ -445,6 +453,7 @@ export default function DarazCloneHomepage() {
         <section className="mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}>
           <div className="flex items-center justify-between gap-3">
             <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">Love Bazar</p>
               <p className="text-[18px] font-extrabold leading-tight">12.12 GRAND YEAR END SALE</p>
               <span className="mt-2 inline-block rounded-full bg-black px-3 py-1 text-[10px] font-bold text-white">
                 CAMPAIGN STARTS @ 11 DEC (8PM)
@@ -465,7 +474,7 @@ export default function DarazCloneHomepage() {
             <p className="text-[15px] font-bold text-gray-900">
               Daily Shera Deals{" "}
               <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
-                CHOICE
+                LOVE BAZAR
               </span>
             </p>
             <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
@@ -593,7 +602,7 @@ export default function DarazCloneHomepage() {
               Search Results for “{query.trim()}”
             </p>
             <span className="rounded-full px-2.5 py-1 text-[11px] font-bold text-white" style={{ backgroundColor: ORANGE }}>
-              {totalFound} found
+              {`${totalFound} found`}
             </span>
           </div>
         )}
@@ -650,7 +659,7 @@ export default function DarazCloneHomepage() {
 
         {/* ===== Enterprise Trust Footer ===== */}
         {/* pb grows while the floating login bar is shown, so the bar never covers the footer. */}
-        <footer className={loginBar ? "bg-white pb-[118px] pt-5" : "bg-white pb-[75px] pt-5"} style={{ borderTop: "1px solid #EAEAEA" }}>
+        <footer className={loginBar ? "bg-white pb-[132px] pt-5" : "bg-white pb-[75px] pt-5"} style={{ borderTop: "1px solid #EAEAEA" }}>
           <div className="px-4">
             <p className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
               <span className="flex h-8 w-8 items-center justify-center rounded-lg text-[13px] font-extrabold text-white" style={{ backgroundColor: ORANGE }}>
@@ -696,8 +705,8 @@ export default function DarazCloneHomepage() {
 
         {/* ===== Section J: Floating Login Bar ===== */}
         {loginBar && (
-          <div className="fixed bottom-[56px] left-1/2 z-45 flex w-[min(460px,calc(100%-16px))] -translate-x-1/2 items-center justify-between gap-2 rounded-full px-3 py-2" style={{ backgroundColor: "rgba(28,28,28,0.94)" }}>
-            <span className="text-[12px] text-white">Easy login with Facebook / Google.</span>
+          <div className="fixed left-1/2 z-40 flex w-[min(460px,calc(100%-16px))] -translate-x-1/2 items-center justify-between gap-2 rounded-full px-3 py-2 shadow-lg" style={{ bottom: "calc(62px + env(safe-area-inset-bottom))", backgroundColor: "rgba(28,28,28,0.94)" }}>
+            <span className="text-[12px] text-white">Log in for exclusive deals &amp; faster checkout.</span>
             <span className="flex shrink-0 items-center gap-1">
               <a
                 href="/account"
@@ -723,17 +732,20 @@ export default function DarazCloneHomepage() {
           </button>
           <button
             onClick={goToDeals}
-            className="relative -mt-6 h-12 w-12 overflow-hidden rounded-xl border-2 border-white shadow-lg"
+            className="relative -mt-6 flex h-12 w-12 flex-col items-center justify-center overflow-hidden rounded-xl border-2 border-white text-white shadow-lg"
+            style={{ background: `linear-gradient(135deg, ${ORANGE}, ${PINK})` }}
             aria-label="Today's deal"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="https://images.unsplash.com/photo-1590658268037-6bf12165a8df?auto=format&fit=crop&w=120&q=80" alt="Deal" className="h-full w-full object-cover" />
+            <span className="text-[13px] font-extrabold leading-none">LB</span>
+            <span className="text-[8px] font-bold leading-tight">DEALS</span>
           </button>
           <button onClick={() => setCartOpen(true)} className="relative flex flex-col items-center text-[10px] text-gray-500">
             <span className="text-lg leading-none">🛒</span>Cart
-            <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-              {cart.length}
-            </span>
+            {cart.length > 0 && (
+              <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                {cart.length}
+              </span>
+            )}
           </button>
           <a href="/account" className="flex flex-col items-center text-[10px] text-gray-500">
             <span className="text-lg leading-none">👤</span>Account

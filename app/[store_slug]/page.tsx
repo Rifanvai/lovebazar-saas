@@ -241,7 +241,7 @@ function ProductCard({
             </span>
           )}
         </p>
-        {rating && (
+        {rating && rating.count > 0 ? (
           <p className="mt-1 flex items-center gap-1 text-xs font-bold text-gray-500">
             <StarIcon filled />
             {rating.avg.toFixed(1)}
@@ -249,8 +249,12 @@ function ProductCard({
               ({rating.count} review{rating.count === 1 ? "" : "s"})
             </span>
           </p>
+        ) : (
+          /* Real data only: no approved reviews yet = "New",
+             never an invented rating. */
+          <p className="mt-1 text-xs font-bold text-gray-400">New</p>
         )}
-        {typeof soldCount === "number" && (
+        {typeof soldCount === "number" && soldCount > 0 && (
           <p className="mt-1 text-xs font-bold text-gray-500">
             {soldCount} sold
           </p>
@@ -513,6 +517,7 @@ function VendorStorefrontPageInner() {
     const sums = new Map<string, { total: number; count: number }>();
     for (const r of reviews) {
       if (!r.product_id) continue;
+      if (!Number.isFinite(r.rating) || r.rating < 1 || r.rating > 5) continue;
       const cur = sums.get(r.product_id) ?? { total: 0, count: 0 };
       cur.total += r.rating;
       cur.count += 1;

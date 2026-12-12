@@ -272,12 +272,15 @@ const RANKINGS = [
   { cat: "Home", img: "https://storage.liggohub.ru/products/f1f80937-e709-46a4-a26f-59e5773d9b07.webp" },
 ];
 
+/* Quick-action strip (homepage Section C). Love Bazar branding
+ * only (full-site check 2026-12-12): no Daraz names, no Coins
+ * (removed 2026-12-08) — same slots/design, renamed labels. */
 const QUICK_ACTIONS = [
-  { icon: "🎁", label: "Coins 99% Off", sub: "Shop Now >" },
+  { icon: "🎁", label: "Mega Deals", sub: "Shop Now >" },
   { icon: "12.12", label: "12.12", sub: "Add To Cart Now" },
-  { icon: "CHOICE", label: "CHOICE", sub: "Everyday Low Price" },
+  { icon: "BEST", label: "Best Choice", sub: "Everyday Low Price" },
   { icon: "📱", label: "Official Mobile", sub: "Official Mobile" },
-  { icon: "👕", label: "DarazLook", sub: "DarazLook" },
+  { icon: "👕", label: "Fashion", sub: "Fashion Deals" },
   { icon: "💄", label: "Beauty", sub: "Beauty Deals" },
 ];
 

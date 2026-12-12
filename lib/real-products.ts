@@ -147,6 +147,9 @@ export async function fetchRealProducts(
     if (!revRes.error) {
       for (const r of (revRes.data ?? []) as ReviewRow[]) {
         if (!r.product_id) continue;
+        // Only a real 1-5 star value counts — a malformed row must
+        // never create or skew a displayed rating.
+        if (!Number.isFinite(r.rating) || r.rating < 1 || r.rating > 5) continue;
         const cur = ratingMap.get(r.product_id) ?? { sum: 0, count: 0 };
         cur.sum += r.rating;
         cur.count += 1;
