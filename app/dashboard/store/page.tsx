@@ -9,12 +9,12 @@
  *
  * This page edits ONLY the vendor-row identity fields (store_name,
  * phone, logo_url, store_slug, business_address, is_active), saved to
- * the vendors row directly. Design/appearance fields (slogan, about,
- * social URLs, banners) are not editable on this page — this page never
- * writes theme_settings. The preview below reads the SAVED design
- * (slogan, first banner) from the saved theme_settings plus the contact
- * details edited here. (The Store Customize editor was removed in M5;
- * logo/banner are now edited in Store Design.)
+ * the vendors row directly. This page never writes theme_settings.
+ * The preview is a miniature of the live storefront (Md's approved
+ * 2026-12-12 design): white header with logo + name, search bar,
+ * category tiles, All Products bar, footer with address/email/phone.
+ * The live store shows NO banner/thumbnail/slogan, so the preview
+ * shows none either. 
  *
  * business_address lives in the vendors.business_address column
  * (migration 0007, already run). Older saves that stored the address
@@ -35,8 +35,6 @@ import {
   ExternalLink,
   Globe,
   Link2,
-  MapPin,
-  Phone,
   QrCode,
   Save,
   Share2,
@@ -53,6 +51,7 @@ import {
 } from "../_lib/ui";
 import { BD_MOBILE_RE, RESERVED_SLUGS, SITE_URL, type StoreSettings, type Vendor } from "../_lib/types";
 import { MediaUploadButton } from "../_lib/upload";
+import { STORE_BLUE, StorePreview } from "../_lib/store-preview";
 
 /** Extra theme_settings keys kept only as a fallback for older saves. */
 type ExtendedSettings = StoreSettings & { businessAddress?: string };
@@ -101,12 +100,6 @@ export default function MyStorePage() {
   const slugChanged = vendor ? slug.trim() !== vendor.store_slug : false;
   const isActive = vendor?.is_active !== false;
   const previewUrl = `${SITE_URL}/${slug.trim() || vendor?.store_slug || "your-store"}`;
-  /* Preview design comes from the SAVED theme settings (published
-   * design) — this page no longer edits slogan / banners. */
-  const firstBanner = (settings.banners?.[0]?.image ?? "").trim();
-  const savedSlogan = (settings.slogan ?? "").trim();
-  const savedBannerHeadline = (settings.banners?.[0]?.headline ?? "").trim();
-  const savedBannerSubtext = (settings.banners?.[0]?.subtext ?? "").trim();
   const displayName = storeName.trim() || vendor?.store_name || "Your Store";
 
   function validate(): boolean {
@@ -237,7 +230,7 @@ export default function MyStorePage() {
           {/* Store basics */}
           <Card className="p-4 sm:p-5">
             <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-              <Store size={17} className="text-[#F85606]" /> Store Details
+              <Store size={17} className="text-[#2563EB]" /> Store Details
             </p>
             <div className="mt-3 space-y-3">
               <Field label="Store Name *">
@@ -259,7 +252,7 @@ export default function MyStorePage() {
                   ) : (
                     <span
                       className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-[18px] font-extrabold text-white"
-                      style={{ backgroundColor: c.settings.primaryColor }}
+                      style={{ backgroundColor: STORE_BLUE }}
                     >
                       {displayName.trim().charAt(0).toUpperCase()}
                     </span>
@@ -306,17 +299,23 @@ export default function MyStorePage() {
                   />
                 </Field>
               </div>
+              {vendor?.email && (
+                <p className="text-[11px] leading-relaxed text-gray-400">
+                  Footer email: <span className="font-bold text-gray-500">{vendor.email}</span> —
+                  shown in your store footer, taken from your account.
+                </p>
+              )}
             </div>
           </Card>
 
           {/* Store link / slug */}
           <Card className="p-4 sm:p-5">
             <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-              <Link2 size={17} className="text-[#F85606]" /> Store Link
+              <Link2 size={17} className="text-[#2563EB]" /> Store Link
             </p>
             <div className="mt-3">
               <Field label="Store URL / Slug *">
-                <span className="mt-1 flex items-center gap-0 overflow-hidden rounded-xl border border-gray-200 focus-within:border-[#F85606] focus-within:ring-2 focus-within:ring-[#F85606]/15">
+                <span className="mt-1 flex items-center gap-0 overflow-hidden rounded-xl border border-gray-200 focus-within:border-[#2563EB] focus-within:ring-2 focus-within:ring-[#2563EB]/15">
                   <span className="shrink-0 bg-gray-50 px-3 text-[12px] font-bold text-gray-500">
                     lovebazar-saas.vercel.app/
                   </span>
@@ -358,7 +357,7 @@ export default function MyStorePage() {
               store, even while the slug above is being edited. */}
           <Card className="p-4 sm:p-5">
             <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-              <Share2 size={17} className="text-[#F85606]" /> Share Your Store
+              <Share2 size={17} className="text-[#2563EB]" /> Share Your Store
             </p>
             <div className="mt-3 flex h-[42px] items-center rounded-xl border border-gray-200 bg-gray-50 px-3">
               <Globe size={14} className="mr-2 shrink-0 text-gray-400" />
@@ -368,7 +367,7 @@ export default function MyStorePage() {
               <button
                 type="button"
                 onClick={() => void d.handleCopy("share-store", d.storeUrl, "Store link copied!")}
-                className="flex h-[42px] items-center gap-1.5 rounded-xl bg-[#F85606] px-3.5 text-[12px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                className="flex h-[42px] items-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 text-[12px] font-bold text-white transition hover:bg-[#1D4ED8] active:scale-[0.98]"
               >
                 {d.copiedKey === "share-store" ? <Check size={14} /> : <Copy size={14} />}
                 {d.copiedKey === "share-store" ? "Copied!" : "Copy Store Link"}
@@ -390,7 +389,7 @@ export default function MyStorePage() {
           {/* Store status — Active / Paused */}
           <Card className="p-4 sm:p-5">
             <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-              <Store size={17} className="text-[#F85606]" /> Store Status
+              <Store size={17} className="text-[#2563EB]" /> Store Status
             </p>
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl bg-gray-50 px-3 py-2.5" style={{ border: "1px solid #EAEAEA" }}>
               <div className="min-w-0">
@@ -427,7 +426,7 @@ export default function MyStorePage() {
               {saveMsg}
             </p>
           )}
-          <BtnPrimary type="submit" disabled={saving} className="w-full sm:w-auto">
+          <BtnPrimary type="submit" disabled={saving} className="w-full hover:bg-[#1D4ED8] sm:w-auto" style={{ backgroundColor: STORE_BLUE }}>
             <Save size={15} />
             {saving ? "Saving…" : "Save Store Profile"}
           </BtnPrimary>
@@ -436,97 +435,38 @@ export default function MyStorePage() {
         {/* Store preview */}
         <Card className="p-4 sm:p-5 xl:sticky xl:top-[76px]">
           <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-            <Store size={17} className="text-[#F85606]" /> Store Preview
+            <Store size={17} className="text-[#2563EB]" /> Store Preview
           </p>
           <p className="mt-1 text-[12.5px] text-gray-500">
-            How the top of your live store looks with these settings.
+            Your live store header and footer with these settings — updates as you type.
           </p>
 
-          <div
-            className="mt-3 overflow-hidden rounded-2xl bg-white shadow-sm"
-            style={{ border: "1px solid #EAEAEA" }}
-          >
-            {c.settings.announcementEnabled && c.settings.announcementText.trim() !== "" && (
-              <p
-                className="px-3 py-2 text-center text-[11px] font-bold text-white"
-                style={{ backgroundColor: c.settings.primaryColor }}
-              >
-                {c.settings.announcementText}
-              </p>
-            )}
-            <div className="flex items-center gap-2.5 border-b border-gray-100 px-3 py-3">
-              {logoUrl.trim() ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={logoUrl.trim()} alt="Store logo" className="h-10 w-10 shrink-0 rounded-xl object-cover" />
-              ) : (
-                <span
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[16px] font-extrabold text-white"
-                  style={{ backgroundColor: c.settings.primaryColor }}
-                >
-                  {displayName.trim().charAt(0).toUpperCase()}
-                </span>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-[14px] font-extrabold text-gray-900">{displayName}</p>
-                {savedSlogan ? (
-                  <p className="truncate text-[11px] text-gray-500">{savedSlogan}</p>
-                ) : (
-                  <p className="truncate text-[11px] text-gray-400">No slogan set</p>
-                )}
-              </div>
-            </div>
-            {firstBanner ? (
-              <div className="relative">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={firstBanner} alt="Store banner" className="aspect-[16/8] w-full object-cover" />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent" />
-                <div className="absolute inset-x-3 bottom-3">
-                  {savedBannerHeadline ? (
-                    <p className="text-[13px] font-extrabold leading-tight text-white">
-                      {savedBannerHeadline}
-                    </p>
-                  ) : (
-                    <p className="text-[11px] font-bold text-white/70">No headline set</p>
-                  )}
-                  {savedBannerSubtext && (
-                    <p className="mt-0.5 text-[11px] text-white/85">
-                      {savedBannerSubtext}
-                    </p>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <p className="flex items-center justify-center gap-2 bg-gray-50 px-3 py-6 text-[12px] font-bold text-gray-400">
-                <MapPin size={14} /> No banner image set yet
-              </p>
-            )}
-            <div className="space-y-1.5 px-3 py-3 text-[12px] text-gray-600">
-              <p className="flex items-center gap-1.5">
-                <Phone size={13} className="shrink-0 text-gray-400" />
-                {phone.trim() || vendor?.phone || "No contact number set"}
-              </p>
-              <p className="flex items-start gap-1.5">
-                <MapPin size={13} className="mt-0.5 shrink-0 text-gray-400" />
-                {address.trim() || "No business address set"}
-              </p>
-            </div>
+          <div className="mt-3">
+            <StorePreview
+              name={displayName}
+              logoUrl={logoUrl}
+              phone={phone.trim() || vendor?.phone || ""}
+              address={address}
+              email={vendor?.email ?? ""}
+              categories={d.categories.filter((cat) => !cat.parent_id).map((cat) => cat.name)}
+            />
           </div>
 
           <Link
             href={`/${slug.trim() || vendor?.store_slug || ""}`}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+            className="mt-3 flex items-center justify-center gap-1.5 rounded-full bg-[#2563EB] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#1D4ED8] active:scale-[0.98]"
           >
             View Live Store <ExternalLink size={14} />
           </Link>
           {/* M8: the link still opens while the store is unpublished,
             * but visitors see "Store not available" until it is
-            * published again (Store Design → Store visibility). */}
+            * published again. */}
           {!c.isPublished && (
             <p className="mt-2 text-center text-[12px] font-bold leading-relaxed text-amber-700">
-              Your store is unpublished — visitors see “Store not available” until you publish it
-              again in Store Design → Store visibility.
+              Your store is unpublished — visitors see “Store not available” until it is
+              published again.
             </p>
           )}
           <button

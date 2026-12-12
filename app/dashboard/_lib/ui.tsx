@@ -31,7 +31,6 @@ import {
   Link2,
   MessageCircle,
   Package,
-  Palette,
   Settings,
   ShieldCheck,
   ShoppingCart,
@@ -70,6 +69,8 @@ export type NavItem = {
   label: string;
   href: string;
   icon: ReactNode;
+  /** My Store: link straight to /<store_slug> (Md 2026-12-12). */
+  directStore?: boolean;
   /** Provider key for the count badge, if any. */
   countKey?: "orders" | "locked" | "leads" | "products" | "resellers" | "messages";
 };
@@ -81,8 +82,10 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "leads", label: "Incomplete Leads", href: "/dashboard/leads", icon: <Clock size={18} />, countKey: "leads" },
   { key: "products", label: "Products", href: "/dashboard/products", icon: <Package size={18} />, countKey: "products" },
   { key: "resellers", label: "Resellers & Coupons", href: "/dashboard/resellers", icon: <Users size={18} />, countKey: "resellers" },
-  { key: "store-design", label: "Store Design", href: "/dashboard/store-design", icon: <Palette size={18} /> },
-  { key: "store", label: "My Store", href: "/dashboard/store", icon: <Store size={18} /> },
+  // Md 2026-12-12: Store Customizer option REMOVED from the menu
+  // (page kept dormant, backend untouched). My Store opens the
+  // seller's own public store directly — no intermediate page.
+  { key: "store", label: "My Store", href: "/dashboard/store", icon: <Store size={18} />, directStore: true },
   { key: "categories", label: "Categories", href: "/dashboard/categories", icon: <LayoutGrid size={18} /> },
   { key: "customers", label: "Customers", href: "/dashboard/customers", icon: <UserRound size={18} /> },
   { key: "inventory", label: "Inventory", href: "/dashboard/inventory", icon: <Box size={18} /> },

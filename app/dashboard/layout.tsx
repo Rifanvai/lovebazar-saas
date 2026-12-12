@@ -429,12 +429,13 @@ function Shell({ children }: { children: React.ReactNode }) {
   const navList = (onNavigate?: () => void) => (
     <nav className="mt-4 space-y-1">
       {NAV_ITEMS.map((item) => {
-        const active = isActive(item.href);
+        const active = !item.directStore && isActive(item.href);
+        const href = item.directStore ? `/${vendor.store_slug}` : item.href;
         const count = item.countKey ? counts[item.countKey] : undefined;
         return (
           <Link
             key={item.key}
-            href={item.href}
+            href={href}
             onClick={onNavigate}
             className={cn(
               "flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-[13px] font-bold transition",
@@ -627,7 +628,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                   ? "View your live store"
                   : vendorStatus === "paused"
                     ? "Your store is paused — visitors see “Store not available” until it is active again"
-                    : "Your store is unpublished — visitors see “Store not available” until you publish it in Store Design → Store visibility"
+                    : "Your store is unpublished — visitors see “Store not available” until it is published again"
               }
               aria-label={
                 vendorStatus === "live"

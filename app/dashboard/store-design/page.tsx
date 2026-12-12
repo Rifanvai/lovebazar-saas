@@ -1,32 +1,32 @@
 "use client";
 
 /**
- * Love Bazar Seller Dashboard — Store Design
+ * Love Bazar Seller Dashboard — Store Design (Store Customizer)
  * Route: app/dashboard/store-design/page.tsx
  *
- * The simple Store Design page (Universal Storefront master prompt §5,
- * decisions D4/D5). ONLY these four things, nothing more:
+ * Matches the live storefront design Md approved 2026-12-12
+ * (white/grey/blue, same-to-same spirit): white header with logo +
+ * store name, search bar, category tiles, All Products bar, footer
+ * with address/email/phone. The live store shows NO banner or
+ * thumbnail, so there is deliberately NO banner editor here — the
+ * old banner card promised something customers never see and was
+ * removed 2026-12-12. vendors.banner_url is left untouched in the
+ * database; nothing reads it for rendering.
  *
  *   (A) Store Logo — upload / replace / preview, saved to
- *       vendors.logo_url.
- *   (B) Store Banner — upload / replace / preview, saved to
- *       vendors.banner_url (the adopted canonical banner source, D4;
- *       migration 0016 exposes it in public_stores).
- *   (C) Preview Store — opens the seller's real public storefront
- *       /{store_slug} in a new tab.
- *   (D) Publish / unpublish switch — vendors.is_published, relocated
- *       here from Store Customize's OverviewPanel (D5), reusing the
- *       same setPublished logic and the same honest labelling.
+ *       vendors.logo_url (shown in the store header).
+ *   (B) Live Preview — miniature of the real store header/footer
+ *       (shared StorePreview), updating with the draft logo.
+ *   (C) What customers see — honest guide to header/footer/category
+ *       tiles, linking to My Store (name/contact/address) and
+ *       Categories (tiles). No colour/font editors: the store
+ *       design is fixed white/grey/blue for every seller.
+ *   (D) Preview Store — opens the real public storefront.
+ *   (E) Publish / unpublish switch — vendors.is_published.
  *
- * No template gallery, no colour/font editors, no drag-and-drop, no
- * layout/section builders, no SEO editor, no version history, no
- * design draft/publish. This page never reads or writes
- * theme_settings.
- *
- * Saves go through the shared updateVendorRow() provider function
- * (own-row update, same as My Store), then refresh() ONCE after the
- * save succeeds. Every save shows a real success or error message.
- * Every button on this page does something real — no dead buttons.
+ * Saves go through updateVendorRow(), then refresh() ONCE. This
+ * page never reads or writes theme_settings. Every button does
+ * something real — no dead buttons.
  */
 
 import { useEffect, useRef, useState } from "react";
@@ -50,10 +50,11 @@ import {
 } from "../_lib/ui";
 import { SITE_URL } from "../_lib/types";
 import { MediaUploadButton } from "../_lib/upload";
+import { STORE_BLUE, StorePreview } from "../_lib/store-preview";
 
-/** Orange/navy, hardcoded — the same brand orange the storefront uses
- * (app/[store_slug]/page.tsx PRIMARY). Never read from theme_settings. */
-const BRAND = "#F85606";
+/** Store blue, hardcoded — the same blue the storefront uses
+ * (app/[store_slug]/page.tsx PRIMARY #2563EB). Never theme_settings. */
+const BRAND = STORE_BLUE;
 
 export default function StoreDesignPage() {
   const d = useDashboard();
@@ -61,13 +62,9 @@ export default function StoreDesignPage() {
   const c = d.customize;
 
   const [logoUrl, setLogoUrl] = useState("");
-  const [bannerUrl, setBannerUrl] = useState("");
   const [logoMsg, setLogoMsg] = useState<string | null>(null);
   const [logoError, setLogoError] = useState<string | null>(null);
-  const [bannerMsg, setBannerMsg] = useState<string | null>(null);
-  const [bannerError, setBannerError] = useState<string | null>(null);
   const [savingLogo, setSavingLogo] = useState(false);
-  const [savingBanner, setSavingBanner] = useState(false);
 
   const initializedRef = useRef(false);
 
@@ -76,14 +73,11 @@ export default function StoreDesignPage() {
     if (initializedRef.current || !vendor) return;
     initializedRef.current = true;
     setLogoUrl(vendor.logo_url ?? "");
-    setBannerUrl(vendor.banner_url ?? "");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vendor]);
 
   const savedLogo = (vendor?.logo_url ?? "").trim();
-  const savedBanner = (vendor?.banner_url ?? "").trim();
   const logoChanged = logoUrl.trim() !== savedLogo;
-  const bannerChanged = bannerUrl.trim() !== savedBanner;
   const storeName = (vendor?.store_name ?? "").trim() || "Your Store";
   const storeSlug = (vendor?.store_slug ?? "").trim();
   const previewUrl = storeSlug ? `${SITE_URL}/${storeSlug}` : "";
@@ -115,40 +109,13 @@ export default function StoreDesignPage() {
     setSavingLogo(false);
   }
 
-  /* ---- (B) Save banner: updateVendorRow({ banner_url }) + one refresh() ---- */
-  async function handleSaveBanner() {
-    if (!vendor || savingBanner) return;
-    setBannerMsg(null);
-    setBannerError(null);
-    setSavingBanner(true);
-    const res = await d.updateVendorRow({ banner_url: bannerUrl.trim() || null });
-    if (!res.ok) {
-      setSavingBanner(false);
-      setBannerError(res.message || "Could not save your banner. Please try again.");
-      return;
-    }
-    try {
-      await d.refresh();
-    } catch (err) {
-      setSavingBanner(false);
-      setBannerError(
-        err instanceof Error
-          ? err.message
-          : "Banner saved, but the latest data could not be reloaded. Please refresh the page."
-      );
-      return;
-    }
-    setBannerMsg("Banner saved — your storefront now shows this banner.");
-    setSavingBanner(false);
-  }
-
   /* ---- Loading state while the vendor row loads ---- */
   if (d.loading) {
     return (
       <div className="space-y-4 px-3 sm:px-0">
         <PageHeader
           title="Store Design"
-          subtitle="Your store's logo and banner — what customers see at the top of your store."
+          subtitle="Your store's logo and live preview — exactly what customers see."
         />
         <div className="grid items-start gap-4 lg:grid-cols-2">
           <SkeletonCard />
@@ -165,18 +132,18 @@ export default function StoreDesignPage() {
       <div className="space-y-4 px-3 sm:px-0">
         <PageHeader
           title="Store Design"
-          subtitle="Your store's logo and banner — what customers see at the top of your store."
+          subtitle="Your store's logo and live preview — exactly what customers see."
         />
         <EmptyState
           icon={<Store size={26} />}
           title={d.loadError ? "Could not load your store" : "No store yet"}
           body={
             d.loadError ??
-            "You don't have a store yet. Create your store first, then come back here to add its logo and banner."
+            "You don't have a store yet. Create your store first, then come back here to add its logo."
           }
           action={
             <Link href="/dashboard/store">
-              <BtnPrimary>Go to My Store</BtnPrimary>
+              <BtnPrimary style={{ backgroundColor: STORE_BLUE }}>Go to My Store</BtnPrimary>
             </Link>
           }
         />
@@ -193,14 +160,14 @@ export default function StoreDesignPage() {
     <div className="space-y-4 px-3 sm:px-0">
       <PageHeader
         title="Store Design"
-        subtitle="Your store's logo and banner — what customers see at the top of your store."
+        subtitle="Your store's logo and live preview — exactly what customers see."
       />
 
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {/* (A) Store Logo */}
         <Card className="p-4 sm:p-5">
           <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-            <ImageIcon size={17} className="text-[#F85606]" /> Store Logo
+            <ImageIcon size={17} className="text-[#2563EB]" /> Store Logo
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
             Upload a logo, or upload again to replace the current one. Save
@@ -267,94 +234,92 @@ export default function StoreDesignPage() {
             disabled={savingLogo || !logoChanged}
             title={logoChanged ? undefined : "Upload a new logo first — there is nothing new to save."}
             onClick={() => void handleSaveLogo()}
-            className="mt-3 w-full sm:w-auto"
+            className="mt-3 w-full hover:bg-[#1D4ED8] sm:w-auto"
+            style={{ backgroundColor: STORE_BLUE }}
           >
             <Save size={15} />
             {savingLogo ? "Saving…" : "Save Logo"}
           </BtnPrimary>
         </Card>
 
-        {/* (B) Store Banner */}
+        {/* (B) Live Preview — miniature of the real store header/footer,
+            updating with the draft logo. No banner exists on the live
+            store, so none is previewed or promised here. */}
         <Card className="p-4 sm:p-5">
           <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-            <ImageIcon size={17} className="text-[#F85606]" /> Store Banner
+            <Eye size={17} className="text-[#2563EB]" /> Live Preview
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
-            Upload a banner, or upload again to replace the current one. Save
-            below to keep it.
+            Your store header and footer as customers see them. Upload a
+            logo on the left and watch it appear here — save to keep it.
           </p>
-
-          {/* Preview: current banner, or an honest empty state. */}
-          {bannerUrl.trim() ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={bannerUrl.trim()}
-              alt="Store banner preview"
-              className="mt-3 aspect-[16/8] w-full rounded-2xl object-cover"
-              style={{ border: "1px solid #EAEAEA" }}
-            />
-          ) : (
-            <p className="mt-3 flex items-center justify-center gap-2 rounded-2xl bg-gray-50 px-3 py-8 text-center text-[12px] font-bold leading-relaxed text-gray-400" style={{ border: "1px solid #EAEAEA" }}>
-              <ImageIcon size={14} /> No banner uploaded yet — the storefront
-              shows a default placeholder.
-            </p>
-          )}
-
           <div className="mt-3">
-            <MediaUploadButton
-              kind="image"
-              folder="store"
-              vendorId={vendor.id}
-              label={bannerUrl.trim() ? "Upload a new banner (replaces the current one)" : "Upload banner"}
-              onUploaded={(url) => {
-                setBannerUrl(url);
-                setBannerMsg(null);
-                setBannerError(null);
-              }}
+            <StorePreview
+              name={storeName}
+              logoUrl={logoUrl}
+              phone={vendor.phone ?? ""}
+              address={vendor.business_address ?? ""}
+              email={vendor.email ?? ""}
+              categories={d.categories.filter((cat) => !cat.parent_id).map((cat) => cat.name)}
             />
-            <span className="mt-1 block text-[11px] leading-relaxed text-gray-400">
-              JPG, PNG or WebP, under 5 MB. A wide image (about 16:8) looks best.
-            </span>
           </div>
-
-          {bannerError && (
-            <p className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-[13px] font-bold text-red-600">
-              {bannerError}
-            </p>
-          )}
-          {bannerMsg && (
-            <p className="mt-3 rounded-xl bg-emerald-50 px-4 py-3 text-[13px] font-bold text-[#008B74]">
-              {bannerMsg}
-            </p>
-          )}
-          <BtnPrimary
-            type="button"
-            disabled={savingBanner || !bannerChanged}
-            title={bannerChanged ? undefined : "Upload a new banner first — there is nothing new to save."}
-            onClick={() => void handleSaveBanner()}
-            className="mt-3 w-full sm:w-auto"
-          >
-            <Save size={15} />
-            {savingBanner ? "Saving…" : "Save Banner"}
-          </BtnPrimary>
         </Card>
       </div>
 
-      {/* (C) Preview Store + (D) Publish / unpublish switch */}
+      {/* (C) What customers see — honest guide. The store design is
+          fixed white/grey/blue for every seller; these are the parts
+          a seller actually controls, and where to change each one. */}
+      <Card className="p-4 sm:p-5">
+        <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
+          <Store size={17} className="text-[#2563EB]" /> What Customers See
+        </p>
+        <ul className="mt-3 space-y-2.5 text-[13px] leading-relaxed text-gray-600">
+          <li>
+            <strong className="text-gray-900">Header</strong> — your logo and store name on a
+            clean white bar, with the search box below it. Change the name in{" "}
+            <Link href="/dashboard/store" className="font-bold text-[#2563EB] hover:underline">
+              My Store
+            </Link>
+            .
+          </li>
+          <li>
+            <strong className="text-gray-900">Category tiles</strong> — “All products” first,
+            then your categories. Manage them in{" "}
+            <Link href="/dashboard/categories" className="font-bold text-[#2563EB] hover:underline">
+              Categories
+            </Link>
+            .
+          </li>
+          <li>
+            <strong className="text-gray-900">Footer</strong> — your address, email and phone,
+            plus Shop and Policies. Contact details live in{" "}
+            <Link href="/dashboard/store" className="font-bold text-[#2563EB] hover:underline">
+              My Store
+            </Link>
+            .
+          </li>
+          <li>
+            The design is the same clean white, grey and blue for every store — there is no
+            banner, colour or font to set, so your store always looks professional.
+          </li>
+        </ul>
+      </Card>
+
+      {/* (D) Preview Store + (E) Publish / unpublish switch */}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         <Card className="p-4 sm:p-5">
           <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-            <Store size={17} className="text-[#F85606]" /> Preview Store
+            <Store size={17} className="text-[#2563EB]" /> Preview Store
           </p>
           <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
             Open your real public storefront in a new tab — it shows the
-            saved logo, banner and products exactly as customers see them.
+            saved logo and products exactly as customers see them.
           </p>
           <Link
             href={`/${storeSlug}`}
             target="_blank"
             rel="noreferrer"
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98] sm:w-auto"
+            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-full bg-[#2563EB] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#1D4ED8] active:scale-[0.98] sm:w-auto"
           >
             Preview Store <ExternalLink size={14} />
           </Link>
@@ -374,7 +339,7 @@ export default function StoreDesignPage() {
           </button>
         </Card>
 
-        {/* (D) Store visibility — relocated from Store Customize's
+        {/* (E) Store visibility — relocated from Store Customize's
             OverviewPanel (D5). Same setPublished logic, same honest
             labelling: the public storefront shows only when BOTH
             "Store Active" (My Store) AND "Published" (this switch)
@@ -385,7 +350,7 @@ export default function StoreDesignPage() {
             back unchanged. */}
         <Card className="p-4 sm:p-5">
           <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-            <span className="text-[#F85606]">
+            <span className="text-[#2563EB]">
               {c.isPublished ? <Eye size={17} /> : <EyeOff size={17} />}
             </span>
             Store visibility
@@ -429,7 +394,7 @@ export default function StoreDesignPage() {
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-[13px] font-bold transition ${
                 c.isPublished
                   ? "cursor-default bg-emerald-600 text-white"
-                  : "bg-[#F85606] text-white hover:bg-[#D94804] active:scale-[0.98]"
+                  : "bg-[#2563EB] text-white hover:bg-[#1D4ED8] active:scale-[0.98]"
               } ${c.isPublishedBusy ? "opacity-60" : ""}`}
             >
               <Eye size={14} /> Publish store

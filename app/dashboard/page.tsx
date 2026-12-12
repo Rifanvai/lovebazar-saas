@@ -1092,10 +1092,6 @@ export default function DashboardOverviewPage() {
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Store size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">My Store</span><span className="block text-[11px] text-gray-400">Public storefront</span></span>
           </a>
-          <Link href="/dashboard/store-design" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Eye size={17} /></span>
-            <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Store Design</span><span className="block text-[11px] text-gray-400">Logo & banner</span></span>
-          </Link>
           <Link href="/dashboard/orders" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><ShoppingCart size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Manage Orders</span><span className="block text-[11px] text-gray-400">{orders.length} orders</span></span>
