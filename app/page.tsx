@@ -607,41 +607,7 @@ export default function DarazCloneHomepage() {
           {/* Real store products only (Daraz model). */}
           {realFiltered.map((r, i) => feedCard(realToFeed(r), i))}
 
-          {/* DarazMall promo card inside masonry */}
-          <div className="mb-2 break-inside-avoid overflow-hidden rounded-lg p-4 text-white shadow-sm" style={{ background: "linear-gradient(135deg, #2563EB, #FACC15)" }}>
-            <p className="text-[15px] font-extrabold leading-snug">DarazMall BRAND DAY</p>
-            <p className="mt-1 text-[12px] font-bold">BEST DEALS ARE LIVE!! 40% OFF</p>
-            <button
-              onClick={() => showToast("DarazMall Brand Day — 40% OFF deals are live!")}
-              className="mt-3 rounded-full bg-white px-4 py-1.5 text-[12px] font-extrabold"
-              style={{ color: PINK }}
-            >
-              Shop Now
-            </button>
-          </div>
         </main>
-
-        {/* ===== Become a Seller Banner (above footer) ===== */}
-        <section className="mx-[10px] mb-3 overflow-hidden rounded-[14px] p-5 text-white" style={{ background: "linear-gradient(120deg, #F85606 0%, #F51957 100%)" }}>
-          <p className="text-[17px] font-extrabold leading-snug">
-            আমাদের সাথে যোগ দিন — আপনার অনলাইন ব্যবসা শুরু করুন একদম ফ্রিতে!
-          </p>
-          <p className="mt-1 text-[12px] font-semibold text-white/90">
-            Join Love Bazar Seller Community • 0% Sales Commission
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ ২৫টি ফ্রি ক্রেডিট</span>
-            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ সরাসরি বিকাশ/নগদ পেমেন্ট</span>
-            <span className="rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold">✓ নিজস্ব শপ লিংক</span>
-          </div>
-          <Link
-            href="/account"
-            className="mt-4 inline-block rounded-full bg-white px-5 py-2.5 text-[13px] font-extrabold"
-            style={{ color: ORANGE }}
-          >
-            ফ্রি দোকান খুলুন (Join Now) →
-          </Link>
-        </section>
 
         {/* ===== Enterprise Trust Footer ===== */}
         {/* pb grows while the floating login bar is shown, so the bar never covers the footer. */}

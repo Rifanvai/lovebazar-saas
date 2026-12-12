@@ -36,11 +36,10 @@
  * (pinned, fallback to all, D7), New Arrivals (newest-first),
  * Best Sellers (real counts only, hidden at 0 sales, D6), All
  * Products grid with pagination (Order Now links to the product
- * page's COD form — no Add to Cart), trust section from real
- * policies only (7-day return, COD, delivery across Bangladesh,
- * vendor phone when present; payment badges: COD only — the old
- * hardcoded bKash/Nagad badges overclaimed, §4.5), footer
- * (no social icons — social_links is dead, D12; no dead links).
+ * page's COD form — no Add to Cart). The page ends after the
+ * product sections: Md ordered the trust section and footer
+ * removed 2026-12-12 ("none of these options below the seller
+ * store will remain").
  *
  * No fake products / ratings / reviews / sales statistics anywhere.
  * Product links stay /[store_slug]/[product_slug].
@@ -49,7 +48,6 @@
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { RETURN_POLICY_DAYS } from "../dashboard/_lib/types";
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
@@ -456,8 +454,6 @@ function VendorStorefrontPageInner() {
     (vendor?.store_name ?? "").trim() || vendor?.store_slug || "Store";
   const displayLogo = (vendor?.logo_url ?? "").trim() || null;
   const bannerUrl = (vendor?.banner_url ?? "").trim() || null;
-  const vendorPhone = (vendor?.phone ?? "").trim() || null;
-  const businessAddress = (vendor?.business_address ?? "").trim() || null;
 
   // Link-visit analytics: count this customer visit once per browser
   // session (POST /api/link-click, kind 'store'). The vendor's own
@@ -977,130 +973,6 @@ function VendorStorefrontPageInner() {
         </>
       )}
 
-      {/* ---------- 10. Trust section — NEW, from real policies only ----------
-          (a) 7-day return — the global RETURN_POLICY_DAYS constant,
-          the decided standard (same value the dashboard uses).
-          (b) Cash on Delivery — pay when your order arrives.
-          (c) Delivery across Bangladesh — honest generic line; real
-          per-product charges are shown on the product page, no rates
-          invented here.
-          (d) Contact/support — the vendor's real phone from the
-          vendor row when present (already public via public_stores).
-          Payment badges: COD only. bKash/Nagad badges are NOT shown —
-          the storefront cannot verify the vendor set them
-          (payment_details is hidden from public_stores) and the old
-          hardcoded badges overclaimed (§4.5). ---------- */}
-      <section className="mt-10">
-        <SectionHeading title="Why shop from this store?" />
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-sm font-extrabold text-gray-900">
-              {RETURN_POLICY_DAYS}-Day Easy Return
-            </p>
-            <p className="mt-1 text-sm text-gray-600">
-              Return products within {RETURN_POLICY_DAYS} days of delivery.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-sm font-extrabold text-gray-900">Secure Payment — Cash on Delivery</p>
-            <p className="mt-1 text-sm text-gray-600">
-              Pay securely when your order arrives at your doorstep — no advance payment needed.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-sm font-extrabold text-gray-900">Delivery Across Bangladesh</p>
-            <p className="mt-1 text-sm text-gray-600">
-              We deliver all over Bangladesh. Delivery charges are shown on each product page.
-            </p>
-          </div>
-          <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-            <p className="text-sm font-extrabold text-gray-900">Contact &amp; Support</p>
-            {vendorPhone ? (
-              <p className="mt-1 text-sm text-gray-600">
-                Call the store directly:{" "}
-                <a href={`tel:${vendorPhone.replace(/[^0-9+]/g, "")}`} className="font-bold text-gray-900">
-                  {vendorPhone}
-                </a>
-              </p>
-            ) : (
-              <p className="mt-1 text-sm text-gray-600">
-                Reach out to the store for help with your order.
-              </p>
-            )}
-          </div>
-        </div>
-        <p className="mt-3 flex flex-wrap gap-1.5">
-          <span className="rounded-md border border-gray-200 px-2 py-0.5 text-[11px] font-extrabold text-gray-500">
-            COD
-          </span>
-          <span className="text-[11px] text-gray-400">
-            Cash on Delivery — the only payment method on this store.
-          </span>
-        </p>
-      </section>
-
-      {/* ---------- 11. Footer ----------
-          Store name, business_address + phone when present, policies
-          (7-day return, delivery, warranty), COD payment note,
-          copyright. NO social icons (D12 — social_links is dead).
-          No dead links. ---------- */}
-      <footer className="mt-10 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-        <p className="text-sm font-extrabold text-gray-900">{displayName}</p>
-        {businessAddress && (
-          <p className="mt-1 text-sm text-gray-600">{businessAddress}</p>
-        )}
-        {vendorPhone && (
-          <p className="mt-1 text-sm text-gray-600">
-            Phone:{" "}
-            <a href={`tel:${vendorPhone.replace(/[^0-9+]/g, "")}`} className="font-bold text-gray-900">
-              {vendorPhone}
-            </a>
-          </p>
-        )}
-        <div className="mt-3 space-y-1 text-sm text-gray-600">
-          <p>
-            <span className="font-bold text-gray-900">Return Policy:</span>{" "}
-            {`${RETURN_POLICY_DAYS}-day easy return — return products within ${RETURN_POLICY_DAYS} days of delivery.`}
-          </p>
-          <p>
-            <span className="font-bold text-gray-900">Delivery:</span>{" "}
-            Delivery across Bangladesh — Cash on Delivery available.
-          </p>
-          <p>
-            <span className="font-bold text-gray-900">Warranty:</span>{" "}
-            Check the product page for warranty details before ordering.
-          </p>
-        </div>
-        <p className="mt-3 text-sm text-gray-600">
-          <span className="font-bold text-gray-900">Payment:</span> Cash on Delivery (COD).
-        </p>
-        <div className="mt-4">
-          <p className="text-sm font-extrabold text-gray-900">Useful Links</p>
-          <p className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm">
-            <a href={`/${vendor.store_slug}`} className="font-bold text-gray-700 hover:underline">
-              Home
-            </a>
-            <a href={`/${vendor.store_slug}#products`} className="font-bold text-gray-700 hover:underline">
-              All Products
-            </a>
-            {categoriesWithProducts.map(({ c }) => (
-              <a
-                key={c.id}
-                href={`/${vendor.store_slug}?category=${c.slug}`}
-                className="font-bold text-gray-700 hover:underline"
-              >
-                {c.name}
-              </a>
-            ))}
-            <a href="/account" className="font-bold text-gray-700 hover:underline">
-              My Account
-            </a>
-          </p>
-        </div>
-        <p className="mt-4 text-center text-xs text-gray-400">
-          © {new Date().getFullYear()} {displayName} · Powered by Love Bazar · Cash on Delivery available
-        </p>
-      </footer>
     </main>
   );
 }

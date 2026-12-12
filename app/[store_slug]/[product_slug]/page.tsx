@@ -345,17 +345,6 @@ function isColorAxisName(axis: string): boolean {
   return a === "color" || a === "colour";
 }
 
-function toTelLink(num: string | null | undefined): string | null {
-  if (!num) return null;
-  const d = num.replace(/\D/g, "");
-  if (!d) return null;
-  const intl = d.startsWith("880")
-    ? d
-    : d.startsWith("0")
-      ? `880${d.slice(1)}`
-      : d;
-  return `tel:+${intl}`;
-}
 
 type VideoEmbed = { kind: "youtube" | "facebook"; src: string } | null;
 
@@ -1737,8 +1726,6 @@ export default function ProductLandingPage() {
      shipping cards below are display-only until the district is
      cleared (e.g. by picking another division). */
   const zoneLocked = bdAddress.district !== "";
-  const contact = vendor ? vendor.whatsapp_number || vendor.phone : null;
-  const telLink = toTelLink(contact);
 
   /* ---- Landing-page renderer inputs (Module 6) ---- */
   const lpProduct = useMemo(
@@ -4178,26 +4165,6 @@ export default function ProductLandingPage() {
         </div>
       )}
 
-      {/* Floating Direct Call — orders stay inside Love Bazar, no WhatsApp.
-          Lifted above the sticky bar in non-LP mode so the bar never
-          covers it. */}
-      {telLink && (
-        <div
-          className={`fixed right-4 z-50 flex flex-col gap-2 ${
-            lpMode ? "bottom-4" : "bottom-[96px]"
-          }`}
-        >
-          <a
-            href={telLink}
-            aria-label="Call the store"
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 text-white shadow-lg"
-          >
-            <svg className="h-5 w-5" fill="currentColor" viewBox="0 0 24 24">
-              <path d="M6.62 10.79a15.05 15.05 0 006.59 6.59l2.2-2.2a1 1 0 011.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 011 1V20a1 1 0 01-1 1C10.4 21 3 13.6 3 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.24.2 2.45.57 3.57a1 1 0 01-.25 1.02l-2.2 2.2z" />
-            </svg>
-          </a>
-        </div>
-      )}
     </div>
   );
 }
