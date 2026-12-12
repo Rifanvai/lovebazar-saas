@@ -24,7 +24,7 @@
  * fix the slug and resubmit WITHOUT creating a second auth account.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -79,6 +79,29 @@ export default function SignupPage() {
   // retried without creating a second auth account.
   const [createdUserId, setCreatedUserId] = useState<string | null>(null);
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+
+  // Referral (migration 0026): /signup?ref=<referrer store slug>.
+  // Captured from the URL and kept in localStorage so it survives a
+  // detour (e.g. checking the store first); sent to the signup API,
+  // which resolves it and blocks self-referral server-side.
+  const [refCode, setRefCode] = useState("");
+  useEffect(() => {
+    try {
+      const fromUrl = new URLSearchParams(window.location.search)
+        .get("ref")
+        ?.trim()
+        .toLowerCase();
+      if (fromUrl && SLUG_RE.test(fromUrl)) {
+        setRefCode(fromUrl);
+        window.localStorage.setItem("lb_ref", fromUrl);
+      } else {
+        const saved = window.localStorage.getItem("lb_ref") ?? "";
+        if (saved && SLUG_RE.test(saved)) setRefCode(saved);
+      }
+    } catch {
+      /* referral capture must never break signup */
+    }
+  }, []);
 
   const onStoreNameChange = (value: string) => {
     setStoreName(value);
@@ -169,6 +192,7 @@ export default function SignupPage() {
           email: cleanEmail,
           storeName: cleanStoreName,
           storeSlug: cleanSlug,
+          refCode: refCode || undefined,
         }),
       });
       const json = (await res.json()) as { ok?: boolean; error?: string };
@@ -177,6 +201,11 @@ export default function SignupPage() {
       }
 
       // --- 4. Success ---
+      try {
+        window.localStorage.removeItem("lb_ref");
+      } catch {
+        /* ignore */
+      }
       setCreated(true);
       if (token) {
         // Session exists (email confirmation OFF) — go to the dashboard.
@@ -253,6 +282,12 @@ export default function SignupPage() {
                 Get 25 free credits — enough to unlock your first 25 orders.
                 No card required.
               </p>
+              {refCode && (
+                <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-center text-sm font-medium text-orange-800">
+                  You were invited by a Love Bazar seller. Create your store
+                  to get started.
+                </p>
+              )}
 
               <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                 <label className="block">

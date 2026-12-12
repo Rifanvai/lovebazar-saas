@@ -58,7 +58,7 @@ import { formatBdt, formatDate, productRevenue } from "../_lib/helpers";
 type CreditTxRow = {
   id: string;
   amount: number;
-  transaction_type: "signup_bonus" | "recharge" | "order_unlock" | "adjustment";
+  transaction_type: "signup_bonus" | "recharge" | "order_unlock" | "adjustment" | "referral_bonus";
   payment_method: string;
   sender_number: string | null;
   trx_id: string | null;
@@ -71,6 +71,7 @@ const TX_TYPE_LABEL: Record<CreditTxRow["transaction_type"], string> = {
   recharge: "Credit Recharge",
   order_unlock: "Order Unlock",
   adjustment: "Manual Adjustment",
+  referral_bonus: "Referral Bonus",
 };
 
 function TxStatusPill({ status }: { status: string }) {

@@ -12,6 +12,14 @@ export const SIGNUP_BONUS_CREDITS = 25;
 // Credits deducted to unlock one order (unlock_vendor_order RPC).
 export const UNLOCK_COST_CREDITS = 1;
 
+// Lifetime Referral Credit System (Md, 2026-12-12; migration 0026):
+// every 2 order UNLOCKS by a referred seller earn the referrer +1 free
+// credit, automatically, for life. Direct referral only, no expiry.
+// The DB award lives in unlock_vendor_order (v_unlocks_per_credit) —
+// keep these two values in sync with that function.
+export const REFERRAL_UNLOCKS_PER_CREDIT = 2;
+export const REFERRAL_CREDIT_REWARD = 1;
+
 // Credit packages offered in the recharge modal (Part 4).
 export const CREDIT_PACKAGES = [
   { credits: 20, bonus: 0, priceBdt: 100, label: "Starter" },
@@ -42,6 +50,8 @@ export const TRANSACTION_TYPES = [
   "signup_bonus",
   "recharge",
   "order_unlock",
+  "adjustment",
+  "referral_bonus",
 ] as const;
 
 export const TRANSACTION_STATUSES = [

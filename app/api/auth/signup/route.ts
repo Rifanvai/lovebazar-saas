@@ -16,8 +16,15 @@
  * source of truth.
  *
  * POST /api/auth/signup
- *   Body: { userId, accessToken?, fullName, phone, email, storeName, storeSlug }
+ *   Body: { userId, accessToken?, fullName, phone, email, storeName, storeSlug, refCode? }
  *   -> { ok: true } | { error: "..." } (400 validation, 401/404 bad user, 409 slug/phone taken)
+ *
+ * Referral (migration 0026): refCode is the referring seller's store
+ * slug (from /signup?ref=<slug>). It is resolved server-side and stored
+ * as vendors.referred_by. Self-referral (same account or same phone)
+ * and unknown codes are silently ignored — never a signup error. If
+ * migration 0026 has not run yet, the insert retries without
+ * referred_by so signup keeps working.
  *
  * The insert is idempotent per user: if a vendor row already exists for
  * this userId (e.g. a retry after a partial failure), it returns success
@@ -75,6 +82,11 @@ export async function POST(req: NextRequest) {
       typeof body.storeSlug === "string"
         ? body.storeSlug.trim().toLowerCase()
         : "";
+    // Referral code = referring seller's store slug (optional).
+    const refCode =
+      typeof body.refCode === "string"
+        ? body.refCode.trim().toLowerCase()
+        : "";
 
     // --- Validate input ---
     if (!userId) {
@@ -125,17 +137,49 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // --- Resolve the referrer (migration 0026). Unknown code,
+    // self-referral (same account or same phone) or a missing
+    // referred_by column all resolve to null — signup never fails
+    // because of a referral link. ---
+    let referredBy: string | null = null;
+    if (refCode && SLUG_RE.test(refCode) && refCode !== storeSlug) {
+      const { data: referrer } = await admin
+        .from("vendors")
+        .select("id, phone")
+        .eq("store_slug", refCode)
+        .maybeSingle();
+      if (referrer && referrer.id !== userId && referrer.phone !== phone) {
+        referredBy = referrer.id as string;
+      }
+    }
+
     // --- Insert the vendor row (service role bypasses RLS).
     // credit_balance is intentionally omitted: the column DEFAULT is 25
     // and the signup-bonus trigger writes the +25 ledger row. ---
-    const { error: insertError } = await admin.from("vendors").insert({
+    const vendorRow: Record<string, unknown> = {
       id: userId,
       full_name: fullName,
       phone,
       email,
       store_name: storeName,
       store_slug: storeSlug,
-    });
+    };
+    if (referredBy) vendorRow.referred_by = referredBy;
+
+    let { error: insertError } = await admin.from("vendors").insert(vendorRow);
+
+    // Fail-safe before migration 0026: if referred_by does not exist
+    // yet, retry the plain insert (referral link simply not recorded).
+    if (
+      insertError &&
+      referredBy &&
+      (insertError.code === "42703" ||
+        insertError.code === "PGRST204" ||
+        /referred_by/.test(insertError.message ?? ""))
+    ) {
+      delete vendorRow.referred_by;
+      ({ error: insertError } = await admin.from("vendors").insert(vendorRow));
+    }
 
     if (insertError) {
       // Unique violation (23505): distinguish the cause.
@@ -143,10 +187,24 @@ export async function POST(req: NextRequest) {
         // Idempotent retry: a row already exists for THIS user.
         const { data: existing } = await admin
           .from("vendors")
-          .select("id")
+          .select("id, created_at")
           .eq("id", userId)
           .maybeSingle();
         if (existing) {
+          // A retry shortly after signup (e.g. first attempt landed
+          // before migration 0026) may still record the referrer —
+          // only while referred_by is empty and the store is new
+          // (7 days), so established sellers cannot add one later.
+          if (referredBy) {
+            const createdAt = new Date(existing.created_at as string).getTime();
+            if (Date.now() - createdAt < 7 * 24 * 60 * 60 * 1000) {
+              await admin
+                .from("vendors")
+                .update({ referred_by: referredBy })
+                .eq("id", userId)
+                .is("referred_by", null);
+            }
+          }
           return NextResponse.json({ ok: true, already: true });
         }
         const msg = insertError.message ?? "";
