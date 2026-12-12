@@ -830,7 +830,11 @@ export default function DarazCloneHomepage() {
         )}
 
         {/* ===== Fixed Bottom Navigation ===== */}
-        <nav className="fixed bottom-0 left-1/2 z-50 flex h-[54px] w-[min(480px,100%)] -translate-x-1/2 items-center justify-around border-t border-gray-200 bg-white">
+        <nav
+          className="fixed bottom-0 left-1/2 z-50 flex w-[min(480px,100%)] -translate-x-1/2 items-center justify-around border-t border-gray-200 bg-white"
+          style={{ minHeight: 54, paddingBottom: "env(safe-area-inset-bottom)" }}
+          aria-label="Main"
+        >
           <a href="/" className="flex flex-col items-center text-[10px] font-bold" style={{ color: ORANGE }}>
             <span className="text-lg leading-none">🏠</span>Home
           </a>
