@@ -93,6 +93,9 @@ type Vendor = {
    * because migration 0016 has not exposed it in the view yet. */
   banner_url: string | null;
   phone: string | null;
+  /** Seller email for footer — defensive query like banner_url;
+   * hidden when view does not expose it. */
+  email: string | null;
   business_address: string | null;
   is_active: boolean;
   /** The vendor's own publish switch (migration 0014). The query
@@ -349,6 +352,7 @@ function VendorStorefrontPageInner() {
   // Chat (existing customer chat panel), Share (native share / copy).
   const [following, setFollowing] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
+  const [policy, setPolicy] = useState<string | null>(null);
   const [toast, setToast] = useState("");
   const toastTimer = useRef<number | null>(null);
   const showToast = (msg: string) => {
@@ -389,9 +393,9 @@ function VendorStorefrontPageInner() {
           setLoading(false);
           return;
         }
-        const vendorRow = { ...(v as Omit<Vendor, "banner_url">), banner_url: null };
+        const vendorRow = { ...(v as Omit<Vendor, "banner_url" | "email">), banner_url: null, email: null };
         setVendor(vendorRow);
-        const [pRes, cRes, rRes, sRes, bRes] = await Promise.all([
+        const [pRes, cRes, rRes, sRes, bRes, eRes] = await Promise.all([
           supabase
             .from("products")
             .select(
@@ -446,6 +450,13 @@ function VendorStorefrontPageInner() {
             .eq("is_active", true)
             .eq("is_published", true)
             .single(),
+          supabase
+            .from("public_stores")
+            .select("email")
+            .eq("store_slug", storeSlug)
+            .eq("is_active", true)
+            .eq("is_published", true)
+            .single(),
         ]);
         if (cancelled) return;
         if (pRes.error) throw pRes.error;
@@ -468,6 +479,13 @@ function VendorStorefrontPageInner() {
             : "";
         if (banner) {
           setVendor((prev) => (prev ? { ...prev, banner_url: banner } : prev));
+        }
+        const sellerEmail =
+          !eRes.error && eRes.data
+            ? String((eRes.data as { email?: unknown }).email ?? "").trim()
+            : "";
+        if (sellerEmail) {
+          setVendor((prev) => (prev ? { ...prev, email: sellerEmail } : prev));
         }
       } catch (e) {
         if (!cancelled) {
@@ -752,96 +770,66 @@ function VendorStorefrontPageInner() {
         Cash on Delivery available across Bangladesh
       </p>
 
-      {/* ---------- 2. Header: logo, store name, product count, search, account ----------
-          No cart icon anywhere — there is no cart (D2: COD-only). ---------- */}
-      <header className="flex flex-wrap items-center gap-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
-        {displayLogo ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={displayLogo}
-            alt={displayName}
-            className="h-16 w-16 shrink-0 rounded-2xl object-cover"
-          />
-        ) : (
-          <span
-            className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-2xl font-extrabold text-white"
-            style={{ backgroundColor: PRIMARY }}
-          >
-            {displayName.trim().charAt(0).toUpperCase()}
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate text-2xl font-extrabold tracking-tight text-gray-900">
+      {/* ---------- 2. Header (RelaxPro-style, Md 2026-12-12) ----------
+          White bar: store name bold left, globe EN + cart right;
+          big rounded search bar with blue button below. Middle
+          (categories/sections/products) unchanged. Cart: no real
+          cart exists (COD-only) — honest toast, never invented. */}
+      <header className="rounded-2xl border border-gray-200 bg-white px-5 py-4 shadow-sm">
+        <div className="flex items-center gap-3">
+          {displayLogo && (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={displayLogo} alt={displayName} className="h-10 w-10 shrink-0 rounded-xl object-cover" />
+          )}
+          <h1 className="min-w-0 flex-1 truncate text-xl font-extrabold tracking-tight text-gray-900 sm:text-2xl">
             {displayName}
           </h1>
-          <p className="mt-1 text-sm text-gray-600">
-            {`${products.length} product${products.length === 1 ? "" : "s"}`}
-          </p>
-        </div>
-        <a
-          href="/account"
-          className="shrink-0 rounded-full px-3 py-2 text-[13px] font-bold text-gray-700 transition hover:bg-gray-100 hover:text-gray-900"
-        >
-          My Account
-        </a>
-        {/* Follow / Chat / Share — full-width row so all three stay
-            comfortably tappable on mobile. Follow is device-local
-            (no followers table, no count shown); Chat opens the same
-            customer chat as the product page; Share uses the native
-            share sheet when available, else copies the store link. */}
-        <div className="flex w-full gap-2">
-          <button
-            type="button"
-            onClick={toggleFollow}
-            aria-pressed={following}
-            className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-bold ${
-              following
-                ? "bg-gray-100 text-gray-800 ring-1 ring-gray-300"
-                : "text-white"
-            }`}
-            style={following ? undefined : { backgroundColor: PRIMARY }}
-          >
-            {following ? "Following" : "Follow"}
-          </button>
-          <button
-            type="button"
-            onClick={() => setChatOpen(true)}
-            className="flex-1 rounded-xl px-4 py-2.5 text-sm font-bold text-white"
-            style={{ backgroundColor: NAVY }}
-          >
-            Chat
-          </button>
-          <button
-            type="button"
-            onClick={() => void shareStore()}
-            className="flex-1 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-gray-800 ring-1 ring-gray-300"
-          >
-            Share
-          </button>
-        </div>
-      </header>
-
-      {/* Search — real, live title filter over the vendor's products. */}
-      <div className="mt-4">
-        <label className="relative block">
-          <span className="sr-only">Search products in this store</span>
-          <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-gray-400">
-            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path
-                fillRule="evenodd"
-                d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z"
-                clipRule="evenodd"
-              />
+          <span className="flex shrink-0 items-center gap-1.5 text-sm font-bold text-gray-800" aria-label="Language: English">
+            <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z" />
             </svg>
+            EN
           </span>
+          <button
+            type="button"
+            aria-label="Cart"
+            onClick={() => showToast("Order directly from any product — Cash on Delivery, no cart needed.")}
+            className="shrink-0 rounded-full p-1.5 text-gray-900 transition hover:bg-gray-100"
+          >
+            <svg className="h-7 w-7" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <path d="M3 3h2l2.4 12.4a1.5 1.5 0 0 0 1.5 1.1h8.9a1.5 1.5 0 0 0 1.5-1.2L21 7H6" /><circle cx="9.5" cy="20.5" r="1.4" /><circle cx="17.5" cy="20.5" r="1.4" />
+            </svg>
+          </button>
+        </div>
+        {/* Search — same live in-store filter, reference styling. */}
+        <label className="mt-4 flex items-center gap-2 rounded-2xl border border-gray-200 bg-white p-1.5 pl-5 shadow-sm focus-within:border-blue-500">
+          <span className="sr-only">Search products in this store</span>
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search in ${displayName}…`}
-            className="w-full rounded-xl border border-gray-300 bg-white py-3 pl-11 pr-4 text-sm shadow-sm outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+            placeholder="Search your desired product"
+            className="min-w-0 flex-1 bg-transparent text-[15px] text-gray-900 outline-none placeholder:text-gray-400"
           />
+          <span className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xl bg-[#2563EB] text-white" aria-hidden="true">
+            <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fillRule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clipRule="evenodd" /></svg>
+          </span>
         </label>
-      </div>
+        <div className="mt-3 flex items-center gap-2">
+          <p className="min-w-0 flex-1 truncate text-[13px] text-gray-500">
+            {`${products.length} product${products.length === 1 ? "" : "s"}`} · Cash on Delivery
+          </p>
+          <a href="/account" className="shrink-0 rounded-full px-2 py-1.5 text-[13px] font-bold text-gray-700 hover:bg-gray-100">My Account</a>
+        </div>
+        <div className="mt-2 flex w-full gap-2">
+          <button type="button" onClick={toggleFollow} aria-pressed={following}
+            className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-bold ${following ? "bg-gray-100 text-gray-800 ring-1 ring-gray-300" : "text-white"}`}
+            style={following ? undefined : { backgroundColor: PRIMARY }}>
+            {following ? "Following" : "Follow"}
+          </button>
+          <button type="button" onClick={() => setChatOpen(true)} className="flex-1 rounded-xl px-4 py-2.5 text-sm font-bold text-white" style={{ backgroundColor: NAVY }}>Chat</button>
+          <button type="button" onClick={() => void shareStore()} className="flex-1 rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-gray-800 ring-1 ring-gray-300">Share</button>
+        </div>
+      </header>
 
       {/* ---------- 3. Nav + category chips ----------
           Simple nav (Home, All Products, top categories) + chips from
@@ -1125,22 +1113,62 @@ function VendorStorefrontPageInner() {
         </>
       )}
 
-      {/* ---------- Minimal footer ----------
-          Plain text only: store name, Love Bazar, COD / 7-day return
-          line, copyright. The trust cards and footer info card Md
-          ordered removed 2026-12-12 stay removed. ---------- */}
-      <footer className="mt-12 border-t border-gray-200 pb-2 pt-6 text-center">
-        <p className="text-sm font-extrabold text-gray-900">{displayName}</p>
-        <p className="mt-1 text-[13px] text-gray-600">
-          on <a href="/" className="font-bold text-gray-800">Love Bazar</a>
-        </p>
-        <p className="mt-2 text-[13px] text-gray-600">
-          Cash on Delivery across Bangladesh · 7-day return policy
-        </p>
-        <p className="mt-3 text-xs text-gray-500">
-          © {new Date().getFullYear()} {displayName} · Love Bazar. All rights reserved.
-        </p>
+      {/* ---------- Footer (RelaxPro-style, Md 2026-12-12) ----------
+          Real data only: address/email/phone shown only when the
+          seller set them. Policy items open honest in-page text —
+          no dead links. ---------- */}
+      <footer className="mt-12 rounded-t-2xl border border-gray-200 bg-white px-6 pb-6 pt-8">
+        <p className="text-xl font-extrabold text-gray-900">{displayName}</p>
+        <div className="mt-4 space-y-2.5 text-[15px] text-gray-600">
+          {(vendor.business_address ?? "").trim() && (
+            <p className="flex items-start gap-2.5">
+              <svg className="mt-0.5 h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M12 21s-7-5.5-7-11a7 7 0 1 1 14 0c0 5.5-7 11-7 11z" /><circle cx="12" cy="10" r="2.6" /></svg>
+              <span>{vendor.business_address}</span>
+            </p>
+          )}
+          {(vendor.email ?? "").trim() && (
+            <p className="flex items-center gap-2.5">
+              <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg>
+              <a href={`mailto:${vendor.email}`} className="break-all hover:text-gray-900">{vendor.email}</a>
+            </p>
+          )}
+          {(vendor.phone ?? "").trim() && (
+            <p className="flex items-center gap-2.5">
+              <svg className="h-5 w-5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a12 12 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z" /></svg>
+              <a href={`tel:${vendor.phone}`} className="hover:text-gray-900">{vendor.phone}</a>
+            </p>
+          )}
+        </div>
+        <h3 className="mt-8 text-base font-extrabold text-gray-900">Shop</h3>
+        <a href={`/${vendor.store_slug}#products`} className="mt-3 block text-[15px] text-gray-600 hover:text-gray-900">All products</a>
+        <h3 className="mt-8 text-base font-extrabold text-gray-900">Policies</h3>
+        <div className="mt-3 space-y-3">
+          {["About Us", "Privacy Policy", "Terms And Conditions", "Return And Cancellation Policy"].map((name) => (
+            <button key={name} type="button" onClick={() => setPolicy(name)} className="block text-left text-[15px] text-gray-600 hover:text-gray-900">{name}</button>
+          ))}
+        </div>
+        <div className="mt-8 border-t border-gray-200 pt-5">
+          <p className="text-sm text-gray-600">© Powered by {displayName} | {new Date().getFullYear()}</p>
+          <p className="mt-1 text-[13px] text-gray-500">on <a href="/" className="font-bold text-gray-700">Love Bazar</a> · Cash on Delivery across Bangladesh · 7-day return policy. All rights reserved.</p>
+        </div>
       </footer>
+
+      {policy && (
+        <div className="fixed inset-0 z-[95] flex items-end justify-center bg-black/50 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-label={policy}>
+          <div className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-6 sm:rounded-3xl">
+            <div className="flex items-start justify-between gap-3">
+              <h3 className="text-lg font-extrabold text-gray-900">{policy}</h3>
+              <button type="button" onClick={() => setPolicy(null)} aria-label="Close" className="rounded-full bg-gray-100 px-3 py-1.5 text-sm font-bold text-gray-700">✕</button>
+            </div>
+            <div className="mt-3 space-y-3 text-sm leading-6 text-gray-600">
+              {policy === "About Us" && <p>{displayName} is a store on Love Bazar. Order any product with Cash on Delivery anywhere in Bangladesh — pay when you receive your product.</p>}
+              {policy === "Privacy Policy" && <p>Your name, mobile number and delivery address are used only to deliver your order and to let the seller contact you about it. They are not sold to anyone.</p>}
+              {policy === "Terms And Conditions" && <p>Orders are Cash on Delivery unless another payment method is shown at checkout. Please check your product in front of the delivery person. Prices and delivery charges are shown before you confirm your order.</p>}
+              {policy === "Return And Cancellation Policy" && <p>You can return a product within 7 days if it is damaged, defective, or different from what you ordered. Contact the store through Chat to arrange a return. You may cancel an order before it is shipped by messaging the store.</p>}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Customer chat — same panel as the product page, with no
           product attached (store-level conversation). */}
