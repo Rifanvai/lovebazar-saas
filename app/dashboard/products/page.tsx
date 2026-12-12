@@ -118,6 +118,21 @@ type VariantAxis = { name: string; values: string[] };
  * input below the presets — the seller types the axis name. */
 const PRESET_VARIANT_AXES = ["Color", "Size", "Package", "Model", "Material"];
 
+/** Preset sizes (owner request 2026-12-12): like the district list
+ * in checkout, common sizes are already inside the form — the
+ * seller taps to select instead of typing. Groups are ordered by
+ * the chosen category (Footwear → Shoes first, Clothing →
+ * Clothing first); custom typed sizes still work as before. */
+const PRESET_SIZE_GROUPS: { label: string; sizes: string[] }[] = [
+  { label: "Clothing", sizes: ["S", "M", "L", "XL", "XXL", "3XL"] },
+  { label: "Shoes", sizes: ["39", "40", "41", "42", "43", "44", "45"] },
+  { label: "Pants / Waist", sizes: ["28", "30", "32", "34", "36", "38"] },
+  {
+    label: "Kids",
+    sizes: ["2-3 Years", "4-5 Years", "6-7 Years", "8-9 Years", "10-11 Years"],
+  },
+];
+
 /** M5 (§3E): axis names are case-normalized — first letter capital,
  * rest as typed ("storage" → "Storage"). */
 function normalizeAxisName(raw: string): string {
@@ -874,6 +889,31 @@ export default function ProductsPage() {
     () => (form.categoryId ? d.categories.filter((c) => c.parent_id === form.categoryId) : []),
     [d.categories, form.categoryId]
   );
+  /* Preset size groups, most relevant first for the chosen
+   * category (Footwear → Shoes, Clothing → Clothing, Kids → Kids).
+   * All groups stay visible — ordering only. */
+  const presetSizeGroups = useMemo(() => {
+    const names = [form.categoryId, form.subcategoryId]
+      .map((id) => d.categories.find((c) => c.id === id)?.name ?? "")
+      .join(" ")
+      .toLowerCase();
+    const first = /footwear|shoe|sneaker|sandal/.test(names)
+      ? "Shoes"
+      : /kid|child|baby|boy|girl/.test(names)
+        ? "Kids"
+        : /pant|trouser|jeans/.test(names)
+          ? "Pants / Waist"
+          : "Clothing";
+    return [
+      ...PRESET_SIZE_GROUPS.filter((g) => g.label === first),
+      ...PRESET_SIZE_GROUPS.filter((g) => g.label !== first),
+    ];
+  }, [d.categories, form.categoryId, form.subcategoryId]);
+  const selectedSizes = useMemo(
+    () =>
+      form.variantAxes.find((a) => a.name.toLowerCase() === "size")?.values ?? [],
+    [form.variantAxes]
+  );
   /* M4 (Product System §3C): the discount is COMPUTED from
    * regular/sale, never stored. discountPct is the whole-number %
    * off, or null when there is no real sale; saleTooHigh is the live
@@ -1141,6 +1181,25 @@ export default function ProductsPage() {
 
   function setAxisValues(name: string, values: string[]) {
     updateVariantAxes((axes) => axes.map((a) => (a.name === name ? { ...a, values } : a)));
+  }
+
+  /** Preset size chips: tapping a size adds it to the Size axis
+   * (creating the axis if needed) through the same updateVariantAxes
+   * path as typing + Enter, so combos rebuild identically; tapping
+   * a selected size removes it. Matching is case-insensitive so a
+   * typed "m" and the preset "M" never duplicate. */
+  function togglePresetSize(size: string) {
+    updateVariantAxes((axes) => {
+      const sizeAxis = axes.find((a) => a.name.toLowerCase() === "size");
+      if (!sizeAxis) return [...axes, { name: "Size", values: [size] }];
+      const existing = sizeAxis.values.find(
+        (v) => v.toLowerCase() === size.toLowerCase()
+      );
+      const values = existing
+        ? sizeAxis.values.filter((v) => v !== existing)
+        : [...sizeAxis.values, size];
+      return axes.map((a) => (a === sizeAxis ? { ...a, values } : a));
+    });
   }
 
   /** Patch one combo (matched by its canonical variant string).
@@ -2713,6 +2772,53 @@ export default function ProductsPage() {
                       </button>
                     </span>
                   </div>
+                  {/* Preset sizes: tap to select, like choosing a
+                      district in checkout — no typing needed. */}
+                  <div className="rounded-2xl border border-gray-200 bg-gray-50/70 p-3.5">
+                    <p className="text-[14px] font-extrabold text-gray-900">
+                      Select Sizes{" "}
+                      <span className="text-[12px] font-semibold text-gray-400">
+                        — tap a size to add it, tap again to remove
+                      </span>
+                    </p>
+                    <div className="mt-2.5 space-y-3">
+                      {presetSizeGroups.map((group) => (
+                        <div key={group.label}>
+                          <p className="text-[12px] font-bold uppercase tracking-wide text-gray-500">
+                            {group.label}
+                          </p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {group.sizes.map((size) => {
+                              const selected = selectedSizes.some(
+                                (v) => v.toLowerCase() === size.toLowerCase()
+                              );
+                              return (
+                                <button
+                                  key={size}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() => togglePresetSize(size)}
+                                  className={cn(
+                                    "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition",
+                                    selected
+                                      ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
+                                      : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
+                                  )}
+                                >
+                                  {selected && <Check size={14} />}
+                                  {size}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="mt-2.5 text-[12px] font-semibold text-gray-400">
+                      Need a different size? Add the Size option above and type
+                      your own size — e.g. 46, Free Size.
+                    </p>
+                  </div>
                   {/* One chip input per axis. */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {form.variantAxes.map((axis) => (
@@ -2740,7 +2846,9 @@ export default function ProductsPage() {
                       </div>
                       {axis.values.length === 0 && (
                         <p className="mt-1.5 text-[12px] font-semibold text-gray-400">
-                          Type a value and press Enter — e.g. {axis.name === "Color" ? "Maroon, Green" : axis.name === "Size" ? "M, L, XL" : "your values"}.
+                          {axis.name === "Size"
+                            ? "Tap sizes above to select, or type your own and press Enter — e.g. 46, Free Size."
+                            : `Type a value and press Enter — e.g. ${axis.name === "Color" ? "Maroon, Green" : "your values"}.`}
                         </p>
                       )}
                     </div>
