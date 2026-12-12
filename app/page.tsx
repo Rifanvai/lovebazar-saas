@@ -2,27 +2,18 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { Zap } from "lucide-react";
 import {
   PINK,
   ORANGE,
-  GREEN,
-  YELLOW,
-  CREAM,
-  COIN_TEXT,
   CANVAS,
   GOLD,
   PLACEHOLDERS,
-  PRODUCTS,
-  DAILY_DEALS,
-  FLASH_ITEMS,
-  RANKINGS,
-  QUICK_ACTIONS,
-  TABS,
   formatTaka,
 } from "@/lib/daraz-products";
-import type { Product, TabKey } from "@/lib/daraz-products";
-/* Real store products (Daraz model): same homepage card, real data. */
+/* Real store products (Daraz model): same homepage card, real data.
+ * The 12 hard-coded demo samples were removed on Md's order
+ * (2026-12-12): the homepage shows real seller products only, with
+ * an honest empty state until sellers add products. */
 import {
   fetchRealProducts,
   matchesRealProduct,
@@ -40,11 +31,13 @@ export default function DarazCloneHomepage() {
   }, []);
   const [query, setQuery] = useState("");
   const [phIdx, setPhIdx] = useState(0);
-  const [tab, setTab] = useState<TabKey>("foryou");
   /* Real store products for the Daraz-model feed. Loaded once on
    * mount through the public read path (lib/real-products.ts); an
-   * empty array on any failure — the samples below still render. */
+   * empty array on any failure. realLoaded separates "still
+   * loading" from "genuinely no products yet" so the empty state
+   * never flashes before the fetch lands. */
   const [realProducts, setRealProducts] = useState<RealProduct[]>([]);
+  const [realLoaded, setRealLoaded] = useState(false);
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -53,36 +46,21 @@ export default function DarazCloneHomepage() {
         if (!cancelled) setRealProducts(rows);
       } catch {
         if (!cancelled) setRealProducts([]);
+      } finally {
+        if (!cancelled) setRealLoaded(true);
       }
     })();
     return () => {
       cancelled = true;
     };
   }, []);
-  const [cart, setCart] = useState<Product[]>([]);
-  const [cartOpen, setCartOpen] = useState(false);
   const [toast, setToast] = useState("");
-  const [collected, setCollected] = useState(false);
   const [loginBar, setLoginBar] = useState(true);
-  const [countdown, setCountdown] = useState(15 * 3600 + 21 * 60 + 43);
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatMessages, setChatMessages] = useState<{ from: "me" | "seller" | "support"; text: string }[]>([
-    { from: "support", text: "Assalamu Alaikum! Welcome to Love Bazar Support. How can we help you today?" },
-    { from: "seller", text: "Hi! This is Gadget Zone BD. Ask us anything about our products." },
-  ]);
-  const [chatInput, setChatInput] = useState("");
-  const feedRef = useRef<HTMLDivElement>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Rotating placeholder
   useEffect(() => {
     const t = setInterval(() => setPhIdx((i) => (i + 1) % PLACEHOLDERS.length), 2500);
-    return () => clearInterval(t);
-  }, []);
-
-  // Live countdown (to midnight)
-  useEffect(() => {
-    const t = setInterval(() => setCountdown((c) => (c > 0 ? c - 1 : 15 * 3600 + 21 * 60 + 43)), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -92,117 +70,50 @@ export default function DarazCloneHomepage() {
     toastTimer.current = setTimeout(() => setToast(""), 2600);
   };
 
-  const hh = String(Math.floor(countdown / 3600)).padStart(2, "0");
-  const mm = String(Math.floor((countdown % 3600) / 60)).padStart(2, "0");
-  const ss = String(countdown % 60).padStart(2, "0");
-
   const q = query.trim().toLowerCase();
 
-  const sampleFiltered = useMemo(() => {
-    let list = PRODUCTS.filter((p) => (tab === "foryou" ? true : p.tab === tab));
-    if (q) list = list.filter((p) => p.title.toLowerCase().includes(q));
-    return list;
-  }, [q, tab]);
-
-  /** Real store products: newest first, in the For You feed — and in
-   * search results whatever tab is active, because a search must find
-   * them (products cannot live only inside stores). */
+  /** Real store products, newest first. Search finds them by title,
+   * brand, category or store name — products cannot live only
+   * inside stores. */
   const realFiltered = useMemo(() => {
-    if (tab !== "foryou" && !q) return [];
     if (!q) return realProducts;
     return realProducts.filter((r) => matchesRealProduct(r, q));
-  }, [q, tab, realProducts]);
+  }, [q, realProducts]);
 
-  const totalFound = realFiltered.length + sampleFiltered.length;
-
-  const addToCart = (p: Product) => {
-    setCart((c) => [...c, p]);
-    showToast(`Added to cart: ${p.title.slice(0, 28)}…`);
-  };
-
-  const cartTotal = cart.reduce((s, p) => s + p.price, 0);
-
-  const collectVouchers = () => {
-    if (collected) return;
-    setCollected(true);
-    showToast("Vouchers collected! 15% OFF + Free Delivery applied.");
-  };
+  const totalFound = realFiltered.length;
 
   const isSearching = query.trim().length > 0;
 
-  const sendChat = () => {
-    const text = chatInput.trim();
-    if (!text) return;
-    setChatMessages((m) => [...m, { from: "me", text }]);
-    setChatInput("");
-    setTimeout(() => {
-      setChatMessages((m) => [...m, { from: "support", text: "Thanks for your message! Our support team will reply within a few minutes." }]);
-    }, 900);
-  };
-
-  const goToDeals = () => {
-    setTab("daily");
-    setQuery("");
-    feedRef.current?.scrollIntoView({ behavior: "smooth" });
-  };
-
-  /** One card in the homepage feed, normalised so the 12 samples and
-   * the real store products render through the SAME homepage card —
-   * same tokens, same layout, same badges and price style. Only the
-   * data differs: a real product links to its store page
+  /** One card in the homepage feed: a real store product rendered
+   * through the SAME homepage card design (same tokens, same
+   * layout, same price style) — never the storefront's card. The
+   * card links to the product's store page
    * (/[store_slug]/[product_slug]) and shows Order Now / Out of
-   * Stock instead of the demo + Cart button. Never the storefront's
-   * card or sections: the homepage keeps its own design. */
+   * Stock. A rating is never invented: no approved reviews and no
+   * sales yet shows "New" instead. */
   type FeedCard = {
     key: string;
     href: string;
     img: string | null;
-    aspect: string;
-    badges: ("FREE DELIVERY" | "VOUCHER MAX")[];
     title: string;
-    coinTag: boolean;
     price: number;
-    /** 0 = no discount line. Samples always have one. */
+    /** 0 = no discount line (only when a real offer exists). */
     discount: number;
-    coinSave?: number;
     /** Rating/sold line after the star, e.g. "4.8 (118) · 524 Sold".
-     * Null = no real reviews/sales yet: the card shows "New" instead
-     * — a rating is never invented for a real product. */
+     * Null = no real reviews/sales yet: the card shows "New". */
     metaText: string | null;
     /** False when metaText is a plain label ("5 Sold", "New") with no star. */
     metaStar: boolean;
-    /** Real products only: which store sells it. */
-    storeLine?: string;
+    /** Which store sells it. */
+    storeLine: string;
     outOfStock: boolean;
-    /** Samples only: adds the item to the local demo cart. */
-    onAddToCart?: () => void;
   };
-
-  const sampleToFeed = (p: Product): FeedCard => ({
-    key: `sample-${p.id}`,
-    href: `/product/${p.id}`,
-    img: p.img,
-    aspect: p.aspect,
-    badges: p.badges,
-    title: p.title,
-    coinTag: p.tags.includes("COINS"),
-    price: p.price,
-    discount: p.discount,
-    coinSave: p.coinSave,
-    metaText: `${p.rating} (${p.reviews})\u00A0\u00B7\u00A0${p.sold}`,
-    metaStar: true,
-    outOfStock: false,
-    onAddToCart: () => addToCart(p),
-  });
 
   const realToFeed = (r: RealProduct): FeedCard => ({
     key: `real-${r.id}`,
     href: `/${r.storeSlug}/${r.slug}`,
     img: r.img,
-    aspect: "aspect-square",
-    badges: [],
     title: r.title,
-    coinTag: false,
     price: r.price,
     discount: r.discount,
     metaText: r.rating
@@ -220,7 +131,7 @@ export default function DarazCloneHomepage() {
   const feedCard = (f: FeedCard, idx = 0) => (
     <article key={f.key} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
       <Link href={f.href} className="block">
-        <div className={`relative w-full overflow-hidden ${f.aspect} bg-gray-100`}>
+        <div className="relative aspect-square w-full overflow-hidden bg-gray-100">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {/* Above-the-fold images load eagerly so the grid is not blank on first paint; the rest stay lazy. */}
           {f.img ? (
@@ -230,32 +141,12 @@ export default function DarazCloneHomepage() {
               No image
             </span>
           )}
-          <div className="absolute bottom-0 left-0 flex">
-            {f.badges.includes("FREE DELIVERY") && (
-              <span className="px-1.5 py-0.5 text-[9px] font-bold text-white" style={{ backgroundColor: GREEN }}>
-                FREE DELIVERY
-              </span>
-            )}
-            {f.badges.includes("VOUCHER MAX") && (
-              <span className="border px-1.5 py-0.5 text-[9px] font-bold" style={{ backgroundColor: "#fff", color: PINK, borderColor: PINK }}>
-                VOUCHER MAX
-              </span>
-            )}
-          </div>
         </div>
         <div className="rounded-b-lg bg-white p-2">
           <h3 className="text-[12px] leading-snug text-[#212121] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden">
-            {f.coinTag && (
-              <span className="mr-1 rounded px-1 py-0.5 text-[9px] font-bold" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
-                🪙 COINS
-              </span>
-            )}
-            {" "}
             {f.title}
           </h3>
-          {f.storeLine && (
-            <p className="mt-0.5 text-[10px] text-[#757575]">{f.storeLine}</p>
-          )}
+          <p className="mt-0.5 text-[10px] text-[#757575]">{f.storeLine}</p>
           <p className="mt-1 flex items-baseline gap-1.5">
             <span className="text-[15px] font-bold" style={{ color: ORANGE }}>
               {formatTaka(f.price)}
@@ -264,11 +155,6 @@ export default function DarazCloneHomepage() {
               <span className="text-[11px] text-[#757575]">-{f.discount}%</span>
             )}
           </p>
-          {f.coinSave !== undefined && (
-            <span className="mt-1 inline-block rounded px-1.5 py-0.5 text-[10px]" style={{ backgroundColor: CREAM, color: COIN_TEXT }}>
-              Coins save {formatTaka(f.coinSave)}
-            </span>
-          )}
           <p className="mt-1 flex items-center text-[10px] text-[#757575]">
             {f.metaText === null ? (
               "New"
@@ -286,15 +172,7 @@ export default function DarazCloneHomepage() {
         </div>
       </Link>
       <div className="bg-white px-2 pb-2">
-        {f.onAddToCart ? (
-          <button
-            onClick={f.onAddToCart}
-            className="w-full rounded-full py-1.5 text-[12px] font-bold text-white"
-            style={{ backgroundColor: ORANGE }}
-          >
-            + Cart
-          </button>
-        ) : f.outOfStock ? (
+        {f.outOfStock ? (
           <button
             type="button"
             disabled
@@ -376,174 +254,6 @@ export default function DarazCloneHomepage() {
           <span>↩️ Free Return</span>
         </div>
 
-        {/* ===== Section C: Quick-Action Icon Strip ===== */}
-        <div className="flex gap-1 overflow-x-auto bg-white px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {QUICK_ACTIONS.map((a) => (
-            <button key={a.label} className="flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center">
-              <span
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
-                style={{
-                  backgroundColor: a.label === "12.12" || a.label === "CHOICE" ? YELLOW : a.label === "Coins 99% Off" ? "#E6F7F3" : "#FFF0F3",
-                  color: a.label === "12.12" || a.label === "CHOICE" ? "#111" : PINK,
-                }}
-              >
-                {a.icon}
-              </span>
-              <span className="text-[11px] font-bold text-gray-800">{a.label}</span>
-              <span className="text-[9px] text-gray-500">{a.sub}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* ===== Sections D–H: hidden while searching (instant live search view) ===== */}
-        {!isSearching && (
-          <>
-        {/* ===== Section D: New User Voucher Box ===== */}
-        <section className="mx-[10px] my-2 rounded-[10px] bg-white p-[10px]" style={{ border: "1.5px solid #FF85A1" }}>
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[13px] font-bold text-gray-900">
-              Welcome: 15% OFF + Free Delivery{" "}
-              <span className="ml-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
-                12.12
-              </span>
-            </p>
-            <button className="shrink-0 text-[11px] font-bold" style={{ color: PINK }}>
-              More Voucher ›
-            </button>
-          </div>
-          <div className="mt-2 flex items-center justify-between gap-2">
-            <div className="flex flex-1 items-center">
-              <div className="flex-1">
-                <p className="text-[15px] font-bold" style={{ color: PINK }}>
-                  Up to ৳ 100
-                </p>
-                <p className="text-[10px] text-gray-500">New User Exclusive</p>
-              </div>
-              <div className="mx-2 h-8 border-l border-dashed border-gray-300" />
-              <div className="flex-1">
-                <p className="text-[15px] font-bold" style={{ color: GREEN }}>
-                  ৳95
-                </p>
-                <p className="text-[10px] text-gray-500">Save on Delivery</p>
-              </div>
-            </div>
-            <button
-              onClick={collectVouchers}
-              className="shrink-0 rounded-full px-4 py-2 text-[12px] font-bold text-white"
-              style={{
-                background: collected ? GREEN : `linear-gradient(90deg, ${ORANGE}, ${PINK})`,
-              }}
-            >
-              {collected ? "Collected ✓" : "Collect All"}
-            </button>
-          </div>
-        </section>
-
-        {/* ===== Section E: Mega Campaign Hero Banner ===== */}
-        <section className="mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[18px] font-extrabold leading-tight">12.12 GRAND YEAR END SALE</p>
-              <span className="mt-2 inline-block rounded-full bg-black px-3 py-1 text-[10px] font-bold text-white">
-                CAMPAIGN STARTS @ 11 DEC (8PM)
-              </span>
-            </div>
-            <div className="shrink-0 text-center">
-              <div className="text-4xl">🛍️</div>
-              <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: PINK }}>
-                ADD TO CART
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* ===== Section F: Daily Shera Deals ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
-          <div className="flex items-center justify-between">
-            <p className="text-[15px] font-bold text-gray-900">
-              Daily Shera Deals{" "}
-              <span className="ml-1 rounded px-1.5 py-0.5 text-[10px] font-extrabold text-black" style={{ backgroundColor: YELLOW }}>
-                CHOICE
-              </span>
-            </p>
-            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
-              12.12 Shop Now | Free Gift! ›
-            </span>
-          </div>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {DAILY_DEALS.map((d) => (
-              <div key={d.id}>
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={d.img} alt="Daily deal" className="aspect-square w-full rounded-md object-cover" loading="lazy" />
-                <div className="mt-1 flex items-center justify-between">
-                  <span className="text-[13px] font-bold text-gray-900">{formatTaka(d.price)}</span>
-                  <span className="rounded px-1 py-0.5 text-[10px] font-extrabold text-[#111]" style={{ backgroundColor: YELLOW }}>
-                    -{d.off}%
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ===== Section G: Flash Sale ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
-          <div className="flex items-center justify-between">
-            <p className="text-[15px] font-bold text-gray-900">
-              <Zap className="mr-1 inline h-4 w-4 align-[-2px]" style={{ color: ORANGE }} />
-              Flash Sale{" "}
-              <span className="ml-1 inline-flex items-center gap-0.5 text-[13px] font-bold" style={{ color: PINK }}>
-                <span className="rounded bg-pink-100 px-1.5 py-0.5">{hh}</span>:
-                <span className="rounded bg-pink-100 px-1.5 py-0.5">{mm}</span>:
-                <span className="rounded bg-pink-100 px-1.5 py-0.5">{ss}</span>
-              </span>
-            </p>
-            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
-              12.12 Shop More ›
-            </span>
-          </div>
-          <div className="mt-2 grid grid-cols-3 gap-2">
-            {FLASH_ITEMS.map((f) => (
-              <div key={f.id}>
-                <div className="relative">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={f.img} alt="Flash sale" className="aspect-square w-full rounded-md object-cover" loading="lazy" />
-                  <span className="absolute left-1 top-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-white" style={{ backgroundColor: PINK }}>
-                    -{f.off}%
-                  </span>
-                </div>
-                <p className="mt-1 text-[13px] font-bold text-gray-900">{formatTaka(f.price)}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* ===== Section H: Top Ranking ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
-          <div className="flex items-center justify-between">
-            <p className="text-[15px] font-bold text-gray-900">Top Ranking</p>
-            <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
-              12.12 Discover More Rankings ›
-            </span>
-          </div>
-          <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            {RANKINGS.map((r, i) => (
-              <div key={r.cat} className="w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-100">
-                <p className="bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.cat}</p>
-                <div className="relative">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={r.img} alt={r.cat} className="aspect-square w-full object-cover" loading="lazy" />
-                  <span className="absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-yellow-400 text-[11px] font-extrabold text-black shadow">
-                    #{i + 1}
-                  </span>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-          </>
-        )}
-
         {/* Search Results header — shown instantly at the top while typing */}
         {isSearching && (
           <div className="mx-[10px] mt-2 flex items-center justify-between rounded-[10px] bg-white p-3" style={{ border: "1px solid #EAEAEA" }}>
@@ -556,42 +266,34 @@ export default function DarazCloneHomepage() {
           </div>
         )}
 
-        {/* ===== Section I: Sticky Filter Tabs + Masonry Feed ===== */}
-        <div ref={feedRef} className="sticky top-[54px] z-40 flex gap-1 overflow-x-auto bg-white px-2 py-2 shadow-sm [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              onClick={() => setTab(t.key)}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${tab === t.key ? "border-b-2" : "text-gray-500"}`}
-              style={tab === t.key ? { color: PINK, borderColor: PINK } : undefined}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
+        {/* ===== Masonry Feed: real seller products only ===== */}
         <main className="columns-2 gap-2 px-[10px] pb-[110px] pt-2" style={{ backgroundColor: CANVAS }}>
-          {totalFound === 0 && (
-            <p className="col-span-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500">
+          {!realLoaded && (
+            <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
+              Loading products…
+            </p>
+          )}
+          {realLoaded && totalFound === 0 && isSearching && (
+            <p className="mb-2 rounded-lg bg-white p-4 text-center text-[13px] text-gray-500 [column-span:all]">
               No products match “{query}”. Try another search.
             </p>
           )}
-          {/* Real store products first (Daraz model), then the samples. */}
+          {realLoaded && totalFound === 0 && !isSearching && (
+            <div className="mb-2 rounded-lg bg-white p-6 text-center shadow-sm [column-span:all]">
+              <p className="text-[15px] font-extrabold text-gray-900">No products yet</p>
+              <p className="mt-1 text-[12px] leading-relaxed text-gray-500">
+                Sellers are setting up their shops on Love Bazar. New products will appear here soon.
+              </p>
+              <Link
+                href="/account"
+                className="mt-3 inline-block rounded-full px-4 py-2 text-[12px] font-bold text-white"
+                style={{ backgroundColor: ORANGE }}
+              >
+                Open your free shop
+              </Link>
+            </div>
+          )}
           {realFiltered.map((r, i) => feedCard(realToFeed(r), i))}
-          {sampleFiltered.map((p, i) => feedCard(sampleToFeed(p), realFiltered.length + i))}
-
-          {/* DarazMall promo card inside masonry */}
-          <div className="mb-2 break-inside-avoid overflow-hidden rounded-lg p-4 text-white shadow-sm" style={{ background: "linear-gradient(135deg, #2563EB, #FACC15)" }}>
-            <p className="text-[15px] font-extrabold leading-snug">DarazMall BRAND DAY</p>
-            <p className="mt-1 text-[12px] font-bold">BEST DEALS ARE LIVE!! 40% OFF</p>
-            <button
-              onClick={() => showToast("DarazMall Brand Day — 40% OFF deals are live!")}
-              className="mt-3 rounded-full bg-white px-4 py-1.5 text-[12px] font-extrabold"
-              style={{ color: PINK }}
-            >
-              Shop Now
-            </button>
-          </div>
         </main>
 
         {/* ===== Become a Seller Banner (above footer) ===== */}
@@ -686,126 +388,16 @@ export default function DarazCloneHomepage() {
           <a href="/" className="flex flex-col items-center text-[10px] font-bold" style={{ color: ORANGE }}>
             <span className="text-lg leading-none">🏠</span>Home
           </a>
-          <button onClick={() => setChatOpen(true)} className="flex flex-col items-center text-[10px] text-gray-500">
-            <span className="text-lg leading-none">💬</span>Messages
-          </button>
           <button
-            onClick={goToDeals}
-            className="relative -mt-6 h-12 w-12 overflow-hidden rounded-xl border-2 border-white shadow-lg"
-            aria-label="Today's deal"
+            onClick={() => showToast("Messages isn't available yet.")}
+            className="flex flex-col items-center text-[10px] text-gray-500"
           >
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="https://images.unsplash.com/photo-1590658268037-6bf12165a8df?auto=format&fit=crop&w=120&q=80" alt="Deal" className="h-full w-full object-cover" />
-          </button>
-          <button onClick={() => setCartOpen(true)} className="relative flex flex-col items-center text-[10px] text-gray-500">
-            <span className="text-lg leading-none">🛒</span>Cart
-            <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-              {cart.length}
-            </span>
+            <span className="text-lg leading-none">💬</span>Messages
           </button>
           <a href="/account" className="flex flex-col items-center text-[10px] text-gray-500">
             <span className="text-lg leading-none">👤</span>Account
           </a>
         </nav>
-
-        {/* ===== Cart Drawer ===== */}
-        {cartOpen && (
-          <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/40" onClick={() => setCartOpen(false)}>
-            <div className="w-[min(480px,100%)] rounded-t-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-center justify-between">
-                <p className="text-[15px] font-bold">Your Cart ({cart.length})</p>
-                <button onClick={() => setCartOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close cart">
-                  ×
-                </button>
-              </div>
-              {cart.length === 0 ? (
-                <p className="py-6 text-center text-[13px] text-gray-500">Your cart is empty. Tap “+ Cart” on a product to add it.</p>
-              ) : (
-                <>
-                  <div className="mt-3 max-h-[50vh] space-y-2 overflow-y-auto">
-                    {cart.map((c, i) => (
-                      <div key={`${c.id}-${i}`} className="flex items-center gap-2 rounded-lg border border-gray-100 p-2">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={c.img} alt={c.title} className="h-12 w-12 rounded object-cover" />
-                        <p className="min-w-0 flex-1 text-[12px] leading-snug">{c.title}</p>
-                        <span className="text-[13px] font-bold" style={{ color: ORANGE }}>
-                          {formatTaka(c.price)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="mt-3 flex items-center justify-between border-t pt-3">
-                    <span className="text-[13px] font-bold">Total</span>
-                    <span className="text-[16px] font-extrabold" style={{ color: ORANGE }}>
-                      {formatTaka(cartTotal)}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => showToast("Checkout is COD — place your order from the product page.")}
-                    className="mt-3 w-full rounded-full py-2.5 text-[14px] font-bold text-white"
-                    style={{ backgroundColor: ORANGE }}
-                  >
-                    Checkout (COD)
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ===== Chat Drawer (Messages) ===== */}
-        {chatOpen && (
-          <div className="fixed inset-0 z-[75] flex items-end justify-center bg-black/40" onClick={() => setChatOpen(false)}>
-            <div
-              className="flex h-[70vh] w-[min(480px,100%)] flex-col rounded-t-2xl bg-white"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3">
-                <p className="text-[15px] font-extrabold text-gray-900">💬 Messages — Seller & Support Chat</p>
-                <button onClick={() => setChatOpen(false)} className="text-xl leading-none text-gray-500" aria-label="Close chat">
-                  ×
-                </button>
-              </div>
-              <div className="flex-1 space-y-2 overflow-y-auto bg-gray-50 px-4 py-3">
-                {chatMessages.map((m, i) => (
-                  <div key={i} className={`flex ${m.from === "me" ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                        m.from === "me" ? "rounded-br-sm bg-[#F85606] text-white" : "rounded-bl-sm bg-white text-gray-800 shadow-sm"
-                      }`}
-                    >
-                      {m.from !== "me" && (
-                        <p className="mb-0.5 text-[10px] font-bold" style={{ color: m.from === "seller" ? ORANGE : GREEN }}>
-                          {m.from === "seller" ? "Gadget Zone BD (Seller)" : "Love Bazar Support"}
-                        </p>
-                      )}
-                      {m.text}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <div className="flex items-center gap-2 border-t border-gray-100 p-3">
-                <input
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") sendChat();
-                  }}
-                  placeholder="Type your message..."
-                  className="h-[44px] flex-1 rounded-full border border-gray-300 px-4 text-[13px] outline-none focus:border-[#F85606]"
-                />
-                <button
-                  onClick={sendChat}
-                  className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full text-[16px] text-white"
-                  style={{ backgroundColor: ORANGE }}
-                  aria-label="Send message"
-                >
-                  ➤
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* ===== Toast ===== */}
         {toast && (
