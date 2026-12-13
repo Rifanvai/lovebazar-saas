@@ -20,6 +20,7 @@ import {
   Box,
   Check,
   CheckCircle2,
+  ChevronRight,
   Clock,
   Copy,
   Eye,
@@ -39,6 +40,7 @@ import { useDashboard } from "./_lib/data";
 import {
   Card,
   EmptyState,
+  Modal,
   PageHeader,
   StatCard,
   StatusPill,
@@ -307,6 +309,7 @@ export default function DashboardOverviewPage() {
    * fresh from created_at with minutesSince) stay accurate while the
    * dashboard sits open, instead of freezing at their load-time value. */
   const [, setTick] = useState(0);
+  const [salesOpen, setSalesOpen] = useState(false);
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 60000);
     return () => window.clearInterval(id);
@@ -395,6 +398,33 @@ export default function DashboardOverviewPage() {
     month: "short",
     year: "numeric",
   }).format(now);
+  /* Clicking Today's Sales opens the full sales breakdown (Md):
+     today, yesterday, last 7 days, last 30 days (1 month), this
+     month, last month, this year and all time — every row real
+     sold orders, product revenue, Dhaka day boundaries. */
+  const dayMs = 24 * 60 * 60 * 1000;
+  const todayStart = dhakaDays.today.start;
+  const dhakaParts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit",
+  }).formatToParts(now);
+  const dYear = Number(dhakaParts.find((x) => x.type === "year")?.value ?? now.getFullYear());
+  const dMonth = Number(dhakaParts.find((x) => x.type === "month")?.value ?? now.getMonth() + 1);
+  const dhakaMonthStart = (y: number, m: number) =>
+    new Date(Date.UTC(y, m - 1, 1) - 6 * 60 * 60 * 1000);
+  const salesIn = (start: Date, end: Date) => {
+    const subset = orders.filter((o) => inMonthRange(o.created_at, { start, end }));
+    return { amount: soldRevenue(subset), count: soldOrders(subset).length };
+  };
+  const salesBreakdown = [
+    { label: "Today", sub: todayDhakaLabel, ...salesIn(todayStart, now) },
+    { label: "Yesterday", sub: "Full day", ...salesIn(new Date(todayStart.getTime() - dayMs), todayStart) },
+    { label: "Last 7 Days", sub: "Including today", ...salesIn(new Date(todayStart.getTime() - 6 * dayMs), now) },
+    { label: "Last 30 Days (1 Month)", sub: "Including today", ...salesIn(new Date(todayStart.getTime() - 29 * dayMs), now) },
+    { label: "This Month", sub: "1st to today (Dhaka)", ...salesIn(dhakaMonthStart(dYear, dMonth), now) },
+    { label: "Last Month", sub: "Full month (Dhaka)", ...salesIn(dhakaMonthStart(dYear, dMonth - 1), dhakaMonthStart(dYear, dMonth)) },
+    { label: "This Year", sub: `${dYear} to today (Dhaka)`, ...salesIn(dhakaMonthStart(dYear, 1), now) },
+    { label: "All Time", sub: "Since your store started", amount: soldRevenue(orders), count: soldOrders(orders).length },
+  ];
   const curDelivered = curMonthOrders.filter((o) => o.order_status === "delivered").length;
   const curCancelled = curMonthOrders.filter((o) => o.order_status === "cancelled").length;
   /* Card 3: active products only; "new this month" counts every
@@ -583,8 +613,15 @@ export default function DashboardOverviewPage() {
           Performance card below; low-stock detail is on Card 3 + the
           existing Smart To-Dos. ===== */}
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+        <button
+          type="button"
+          onClick={() => setSalesOpen(true)}
+          aria-haspopup="dialog"
+          aria-label="Today's Sales — tap to see 7 days, 1 month and all sales"
+          className="col-span-2 rounded-3xl text-left transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#F85606]/40 active:scale-[0.99] xl:col-span-1"
+        >
         <StatCard
-          className="col-span-2 xl:col-span-1"
+          className="h-full cursor-pointer"
           icon={<Wallet size={15} />}
           iconBg="#FFF1E6"
           iconColor="#F85606"
@@ -598,9 +635,13 @@ export default function DashboardOverviewPage() {
               </span>
               <br />
               Product revenue, delivery excluded
+              <span className="mt-1 flex items-center gap-0.5 font-extrabold text-[#F85606]">
+                Tap to see 7 days, 1 month &amp; all sales <ChevronRight size={13} />
+              </span>
             </>
           }
         />
+        </button>
 
         <StatCard
           icon={<TrendingUp size={15} />}
@@ -669,6 +710,32 @@ export default function DashboardOverviewPage() {
           }
         />
       </section>
+      {salesOpen && (
+        <Modal
+          title="Sales Breakdown"
+          subtitle="Real sold orders only — product revenue, delivery charge excluded. Days are counted in Dhaka time."
+          onClose={() => setSalesOpen(false)}
+        >
+          <div className="divide-y divide-gray-100">
+            {salesBreakdown.map((row) => (
+              <div key={row.label} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <p className="text-[13.5px] font-extrabold text-gray-900">{row.label}</p>
+                  <p className="text-[11.5px] text-gray-500">
+                    {row.sub} • {row.count} sold order{row.count === 1 ? "" : "s"}
+                  </p>
+                </div>
+                <p className="shrink-0 text-[16px] font-extrabold tracking-tight text-gray-900">
+                  {formatBdt(row.amount)}
+                </p>
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 rounded-2xl bg-orange-50 px-3.5 py-2.5 text-[12px] font-bold leading-relaxed text-gray-600">
+            Cancelled, returned, refunded, failed-delivery and return-requested orders are not counted as sales.
+          </p>
+        </Modal>
+      )}
       {d.ordersTruncated && (
         <p className="rounded-2xl border border-amber-100 bg-amber-50 px-4 py-2.5 text-[12px] font-bold leading-relaxed text-amber-800">
           Showing your latest 10,000 orders — totals above are a lower bound; older orders were not loaded.
