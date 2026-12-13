@@ -50,7 +50,7 @@ export async function middleware(request: NextRequest) {
 
   // --- Admin guard: /admin* ---
   if (pathname.startsWith("/admin")) {
-    const allowlist = (process.env.ADMIN_EMAILS ?? "")
+    const allowlist = (process.env.ADMIN_EMAILS ?? "mdrifan720@gmail.com")
       .split(",")
       .map((e) => e.trim().toLowerCase())
       .filter(Boolean);
