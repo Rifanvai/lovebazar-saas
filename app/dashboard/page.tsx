@@ -99,6 +99,37 @@ function GrowthComparison({ current, previous, vs = "vs last month" }: { current
   );
 }
 
+/* Md request: 1 Day / 7 Days / 30 Days options inside every
+   dashboard card where a period applies. One shared pill row so
+   every card looks the same. */
+type CardPeriod = "1d" | "7d" | "30d";
+const PERIOD_OPTIONS: Array<{ id: CardPeriod; label: string; days: number }> = [
+  { id: "1d", label: "1 Day", days: 1 },
+  { id: "7d", label: "7 Days", days: 7 },
+  { id: "30d", label: "30 Days", days: 30 },
+];
+function PeriodPills({ value, onChange, label }: { value: CardPeriod; onChange: (p: CardPeriod) => void; label: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label={`${label} period`}>
+      {PERIOD_OPTIONS.map((o) => (
+        <button
+          key={o.id}
+          type="button"
+          onClick={() => onChange(o.id)}
+          aria-pressed={value === o.id}
+          className={
+            value === o.id
+              ? "rounded-full bg-[#F85606] px-2.5 py-1 text-[10.5px] font-extrabold text-white"
+              : "rounded-full bg-gray-100 px-2.5 py-1 text-[10.5px] font-extrabold text-gray-500 transition hover:bg-gray-200"
+          }
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 /* M3 (§06): date-filter presets for the Sales Analytics chart.
    `short` is the range name used in the badge / comparison labels. */
 const CHART_FILTERS: Array<{ id: ChartFilter; label: string; short: string; badge: string }> = [
@@ -310,6 +341,10 @@ export default function DashboardOverviewPage() {
    * dashboard sits open, instead of freezing at their load-time value. */
   const [, setTick] = useState(0);
   const [salesOpen, setSalesOpen] = useState(false);
+  const [cardPeriods, setCardPeriods] = useState<Record<string, CardPeriod>>({});
+  const periodOf = (key: string): CardPeriod => cardPeriods[key] ?? "30d";
+  const setPeriod = (key: string) => (p: CardPeriod) =>
+    setCardPeriods((prev) => ({ ...prev, [key]: p }));
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 60000);
     return () => window.clearInterval(id);
@@ -425,6 +460,40 @@ export default function DashboardOverviewPage() {
     { label: "This Year", sub: `${dYear} to today (Dhaka)`, ...salesIn(dhakaMonthStart(dYear, 1), now) },
     { label: "All Time", sub: "Since your store started", amount: soldRevenue(orders), count: soldOrders(orders).length },
   ];
+  /* Per-card 1/7/30-day periods (Dhaka boundaries, today included;
+     previous = equal-length stretch immediately before). */
+  const periodData = (key: string) => {
+    const days = PERIOD_OPTIONS.find((o) => o.id === periodOf(key))?.days ?? 30;
+    const start = new Date(todayStart.getTime() - (days - 1) * dayMs);
+    const length = now.getTime() - start.getTime();
+    const prevStart = new Date(start.getTime() - length);
+    return {
+      days,
+      start,
+      end: now,
+      orders: orders.filter((o) => inMonthRange(o.created_at, { start, end: now })),
+      prevOrders: orders.filter((o) => inMonthRange(o.created_at, { start: prevStart, end: start })),
+      prevStart,
+      prevEnd: start,
+    };
+  };
+  const revenueP = periodData("revenue");
+  const ordersP = periodData("orders");
+  const productsP = periodData("products");
+  const customersP = periodData("customers");
+  const performanceP = periodData("performance");
+  const statusP = periodData("status");
+  const topP = periodData("top");
+  const periodLabel = (days: number) => (days === 1 ? "today" : `last ${days} days`);
+  const perfDelivered = performanceP.orders.filter((o) => o.order_status === "delivered").length;
+  const perfFailed = performanceP.orders.filter(
+    (o) => o.order_status === "cancelled" || o.order_status === "returned"
+  ).length;
+  const perfClosed = perfDelivered + perfFailed;
+  const perfSuccessRate = perfClosed > 0 ? Math.round((perfDelivered / perfClosed) * 1000) / 10 : null;
+  const perfSold = soldOrders(performanceP.orders);
+  const perfAvgOrder = perfSold.length > 0 ? Math.round(soldRevenue(performanceP.orders) / perfSold.length) : 0;
+  const perfRepeatBuyers = deriveVipPhones(performanceP.orders).size;
   const curDelivered = curMonthOrders.filter((o) => o.order_status === "delivered").length;
   const curCancelled = curMonthOrders.filter((o) => o.order_status === "cancelled").length;
   /* Card 3: active products only; "new this month" counts every
@@ -488,7 +557,7 @@ export default function DashboardOverviewPage() {
      has no product_id (legacy rows). */
   const topSellers = (() => {
     const map = new Map<string, { key: string; title: string; img: string; qty: number; revenue: number }>();
-    for (const o of soldOrders(orders)) {
+    for (const o of soldOrders(topP.orders)) {
       const key = o.product_id ? `id:${o.product_id}` : `title:${o.product_title}`;
       const cur = map.get(key) ?? { key, title: o.product_title, img: o.product_img, qty: 0, revenue: 0 };
       cur.qty += o.quantity;
@@ -512,7 +581,7 @@ export default function DashboardOverviewPage() {
      shows every locked order, not only pending ones. */
   const statusCounts = ORDER_STATUS_CARDS.map((card) => ({
     ...card,
-    count: orders.filter((o) => card.statuses.includes(o.order_status)).length,
+    count: statusP.orders.filter((o) => card.statuses.includes(o.order_status)).length,
     href:
       card.ordersFilter === null
         ? "/dashboard/orders"
@@ -648,9 +717,10 @@ export default function DashboardOverviewPage() {
           iconBg="#E6F7F3"
           iconColor="#008B74"
           label="Total Revenue"
-          value={formatBdt(curRevenue)}
-          comparison={<GrowthComparison current={curRevenue} previous={prevRevenue} />}
-          sub="Product revenue, delivery excluded; cancelled / returned / refunded / failed-delivery / return-requested orders excluded."
+          value={formatBdt(soldRevenue(revenueP.orders))}
+          comparison={<GrowthComparison current={soldRevenue(revenueP.orders)} previous={soldRevenue(revenueP.prevOrders)} vs={`vs previous ${revenueP.days === 1 ? "day" : `${revenueP.days} days`}`} />}
+          sub={`Product revenue ${periodLabel(revenueP.days)}, delivery excluded; cancelled / returned / refunded / failed-delivery / return-requested orders excluded.`}
+          footer={<PeriodPills label="Total Revenue" value={periodOf("revenue")} onChange={setPeriod("revenue")} />}
         />
 
         <StatCard
@@ -658,15 +728,19 @@ export default function DashboardOverviewPage() {
           iconBg="#FFF1E6"
           iconColor="#F85606"
           label="Total Orders"
-          value={curMonthOrders.length}
-          comparison={<GrowthComparison current={curMonthOrders.length} previous={prevMonthOrders.length} />}
+          value={ordersP.orders.length}
+          comparison={<GrowthComparison current={ordersP.orders.length} previous={ordersP.prevOrders.length} vs={`vs previous ${ordersP.days === 1 ? "day" : `${ordersP.days} days`}`} />}
           sub={
             <>
-              <span className="font-bold text-gray-700">{curDelivered} delivered • {curCancelled} cancelled</span>
+              <span className="font-bold text-gray-700">
+                {ordersP.orders.filter((o) => o.order_status === "delivered").length} delivered •{" "}
+                {ordersP.orders.filter((o) => o.order_status === "cancelled").length} cancelled
+              </span>
               <br />
-              Every order placed this month, any status
+              Every order placed {periodLabel(ordersP.days)}, any status
             </>
           }
+          footer={<PeriodPills label="Total Orders" value={periodOf("orders")} onChange={setPeriod("orders")} />}
         />
 
         <StatCard
@@ -691,9 +765,11 @@ export default function DashboardOverviewPage() {
                 </span>
               )}
               <br />
-              {newProductsThisMonth} new this month • {draftProducts.length} draft
+              {d.products.filter((pr) => pr.created_at !== "" && inMonthRange(pr.created_at, productsP)).length} new{" "}
+              {periodLabel(productsP.days)} • {draftProducts.length} draft
             </>
           }
+          footer={<PeriodPills label="Active Products" value={periodOf("products")} onChange={setPeriod("products")} />}
         />
 
         <StatCard
@@ -701,13 +777,20 @@ export default function DashboardOverviewPage() {
           iconBg="#F3E8FF"
           iconColor="#7C3AED"
           label="Total Customers"
-          value={customerBuckets.knownCount}
-          comparison={<GrowthComparison current={curAcquired} previous={prevAcquired} />}
-          sub={
-            customerBuckets.unknownOrderCount > 0
-              ? `${customerBuckets.unknownOrderCount} locked orders from unknown buyers`
-              : "Every known customer, from your orders"
+          value={splitCustomers(customersP.orders).knownCount}
+          comparison={
+            <GrowthComparison
+              current={customersAcquiredInPeriod(orders, customersP.start, customersP.end)}
+              previous={customersAcquiredInPeriod(orders, customersP.prevStart, customersP.prevEnd)}
+              vs={`new vs previous ${customersP.days === 1 ? "day" : `${customersP.days} days`}`}
+            />
           }
+          sub={
+            splitCustomers(customersP.orders).unknownOrderCount > 0
+              ? `Ordered ${periodLabel(customersP.days)} • ${splitCustomers(customersP.orders).unknownOrderCount} locked orders from unknown buyers`
+              : `Known customers who ordered ${periodLabel(customersP.days)}`
+          }
+          footer={<PeriodPills label="Total Customers" value={periodOf("customers")} onChange={setPeriod("customers")} />}
         />
       </section>
       {salesOpen && (
@@ -846,24 +929,29 @@ export default function DashboardOverviewPage() {
         </Card>
 
         <Card className="p-4 sm:p-5">
-          <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Store Performance</h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">Computed from your real orders</p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Store Performance</h2>
+              <p className="mt-0.5 text-[12px] text-gray-500">Computed from your real orders, {periodLabel(performanceP.days)}</p>
+            </div>
+            <PeriodPills label="Store Performance" value={periodOf("performance")} onChange={setPeriod("performance")} />
+          </div>
           <dl className="mt-4 space-y-3">
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <dt className="text-[13px] font-semibold text-gray-600">Delivery success rate</dt>
               <dd className="text-[14px] font-extrabold text-gray-900">
-                {successRate === null ? "—" : `${successRate}%`}
+                {perfSuccessRate === null ? "—" : `${perfSuccessRate}%`}
               </dd>
             </div>
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <dt className="text-[13px] font-semibold text-gray-600">Average order value</dt>
               <dd className="text-[14px] font-extrabold text-gray-900">
-                {sold.length === 0 ? "—" : formatBdt(avgOrder)}
+                {perfSold.length === 0 ? "—" : formatBdt(perfAvgOrder)}
               </dd>
             </div>
             <div className="flex items-center justify-between border-b border-gray-100 pb-3">
               <dt className="text-[13px] font-semibold text-gray-600">Repeat buyers</dt>
-              <dd className="text-[14px] font-extrabold text-gray-900">{repeatBuyers}</dd>
+              <dd className="text-[14px] font-extrabold text-gray-900">{perfRepeatBuyers}</dd>
             </div>
             <div className="flex items-center justify-between">
               <dt className="text-[13px] font-semibold text-gray-600">Products live</dt>
@@ -893,9 +981,12 @@ export default function DashboardOverviewPage() {
           the section stays visible with 0 counts + a "No orders yet"
           note and a Copy Store Link action — it is never hidden. */}
       <section>
-        <div>
-          <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Order Management</h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">Orders by status — tap a card to open it in Orders</p>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Order Management</h2>
+            <p className="mt-0.5 text-[12px] text-gray-500">Orders by status, {periodLabel(statusP.days)} — tap a card to open it in Orders</p>
+          </div>
+          <PeriodPills label="Order Management" value={periodOf("status")} onChange={setPeriod("status")} />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3">
           {statusCounts.map((card) => {
@@ -1025,11 +1116,16 @@ export default function DashboardOverviewPage() {
         </Card>
 
         <Card className="p-4 sm:p-5">
-          <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Top Selling Products</h2>
-          <p className="mt-0.5 text-[12px] text-gray-500">By product revenue from real orders (delivery excluded)</p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Top Selling Products</h2>
+              <p className="mt-0.5 text-[12px] text-gray-500">By product revenue, {periodLabel(topP.days)} (delivery excluded)</p>
+            </div>
+            <PeriodPills label="Top Selling Products" value={periodOf("top")} onChange={setPeriod("top")} />
+          </div>
           {topSellers.length === 0 ? (
             <p className="mt-4 rounded-2xl bg-gray-50 px-3 py-5 text-center text-[12.5px] leading-relaxed text-gray-500" style={{ border: "1px dashed #D1D5DB" }}>
-              No sales yet — your best sellers will rank here once orders come in.
+              No sales in this period — your best sellers will rank here once orders come in.
             </p>
           ) : (
             <ul className="mt-3 space-y-3">

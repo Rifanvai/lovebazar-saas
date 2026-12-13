@@ -229,6 +229,7 @@ export function StatCard({
   value,
   comparison,
   sub,
+  footer,
   className,
 }: {
   icon: ReactNode;
@@ -242,6 +243,7 @@ export function StatCard({
      comparison (e.g. Active Products has no growth %). */
   comparison?: ReactNode;
   sub?: ReactNode;
+  footer?: ReactNode;
   className?: string;
 }) {
   return (
@@ -260,6 +262,7 @@ export function StatCard({
       </p>
       {comparison && <div className="mt-2.5">{comparison}</div>}
       {sub && <div className="mt-2 text-[12px] leading-relaxed text-gray-500">{sub}</div>}
+      {footer && <div className="mt-3">{footer}</div>}
     </Card>
   );
 }
