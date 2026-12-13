@@ -23,6 +23,7 @@ import { getDashboardSupabase, useDashboard } from "../_lib/data";
 import { Card, EmptyState, PageHeader, SetupNote, TOKENS } from "../_lib/ui";
 import { minutesSince, timeAgo } from "../_lib/helpers";
 import { chatPreview, cleanChatBody } from "@/lib/chat-core";
+import AdminChat from "../_lib/admin-chat";
 
 type ConversationRow = {
   id: string;
@@ -291,6 +292,7 @@ export default function MessagesPage() {
         subtitle="Customers message you from your product pages — reply here and they will see it when they return."
       />
 
+      <div className="mb-4"><AdminChat /></div>
       {tableMissing && (
         <div className="mb-4">
           <SetupNote>

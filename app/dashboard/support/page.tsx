@@ -30,6 +30,7 @@ import {
 } from "../_lib/ui";
 import { formatDate } from "../_lib/helpers";
 import { cn } from "../../../lib/utils/cn";
+import AdminChat from "../_lib/admin-chat";
 
 type TicketStatus = "open" | "answered" | "closed";
 
@@ -345,6 +346,7 @@ export default function SupportPage() {
         </SetupNote>
       )}
 
+      <AdminChat />
       <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
         {/* FAQ */}
         <Card className="p-4 sm:p-5">

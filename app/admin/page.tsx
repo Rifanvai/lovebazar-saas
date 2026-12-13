@@ -503,7 +503,7 @@ export default function AdminPage() {
           <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
-            {["Dashboard Overview","Best Selling Products","Pending Actions","Payment Requests","Support Tickets","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
+            {["Dashboard Overview","Best Selling Products","Pending Actions","Payment Requests","Seller Chat","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
               <a key={m} href={"#admin-"+i} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
@@ -622,7 +622,7 @@ export default function AdminPage() {
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               ["Payment Requests", overview?.pending.paymentRequests, "#admin-3"],
-              ["Support Tickets", overview?.pending.supportTickets, "#admin-4"],
+              ["Seller Chat", overview?.pending.supportTickets, "#admin-4"],
               ["Locked Orders", overview?.pending.lockedOrders, "#admin-2"],
               ["Suspended Sellers", overview?.pending.suspendedSellers, "#admin-5"],
             ].map(([label,val,href])=>(
@@ -781,16 +781,16 @@ export default function AdminPage() {
 
         {/* 3. Support tickets queue */}
         <section id="admin-4" className="mt-8">
-          <h2 className="text-lg font-bold text-slate-900">Support Tickets</h2>
+          <h2 className="text-lg font-bold text-slate-900">Seller Chat</h2><p className="mt-1 text-sm text-slate-500">Sellers message you from their dashboard — reply here and they see it in their chat box.</p>
           {loading && tickets.length === 0 ? (
             <div className="mt-3"><ListSkeleton rows={3} /></div>
           ) : tickets.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold text-slate-800">
-                No support tickets
+                No seller messages yet
               </p>
               <p className="mt-1 text-sm text-slate-500">
-                Vendor support tickets will appear here.
+                Seller chat messages will appear here.
               </p>
             </div>
           ) : (
@@ -835,7 +835,7 @@ export default function AdminPage() {
                         onClick={() => void handleOpenTicket(t)}
                         className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white"
                       >
-                        {isOpen ? "Hide Thread" : "View Thread & Reply"}
+                        {isOpen ? "Hide Thread" : "Open Chat & Reply"}
                       </button>
                       {t.status === "open" && (
                         <button
@@ -913,7 +913,7 @@ export default function AdminPage() {
                               htmlFor={`reply-${openTicket.id}`}
                               className="text-xs font-medium text-slate-500"
                             >
-                              Reply as Support
+                              Reply to seller
                             </label>
                             <textarea
                               id={`reply-${openTicket.id}`}
@@ -921,7 +921,7 @@ export default function AdminPage() {
                               onChange={(e) => setReplyBody(e.target.value)}
                               rows={3}
                               maxLength={2000}
-                              placeholder="Write your reply to the vendor…"
+                              placeholder="Type a message…"
                               className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
                             />
                             <p className="mt-1 text-right text-xs text-slate-400">
