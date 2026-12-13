@@ -27,15 +27,12 @@ import {
   ChevronRight,
   Droplets,
   Feather,
-  FileText,
   Gem,
   Heart,
   MessageCircle,
   Monitor,
-  Settings,
   ShieldCheck,
   ShoppingCart,
-  Truck,
   Volume2,
   Wifi,
   Zap,
@@ -526,7 +523,6 @@ export default function ProductLandingPage() {
    * cards start open; return details start collapsed. */
   const [descOpen, setDescOpen] = useState(false);
   const [specsOpen, setSpecsOpen] = useState(false);
-  const [deliveryOpen, setDeliveryOpen] = useState(true);
   const [returnOpen, setReturnOpen] = useState(false);
   const [variantOpen, setVariantOpen] = useState(true);
   const [reviewsAll, setReviewsAll] = useState(false);
@@ -1783,26 +1779,88 @@ export default function ProductLandingPage() {
   const specRows = useMemo(() => {
     if (!product) return [];
     const rows: { key: string; value: string }[] = [];
+    const seen = new Set<string>();
     const push = (key: string, value: string | null | undefined) => {
       const v = (value ?? "").trim();
-      if (v !== "") rows.push({ key, value: v });
+      const k = key.trim().toLowerCase();
+      if (v !== "" && !seen.has(k)) {
+        seen.add(k);
+        rows.push({ key: key.trim(), value: v });
+      }
     };
+    /* Category-specific ordering (Md, 2026-12-13): the seller's own
+     * specification rows are ordered by what matters for this
+     * product's category — e.g. a dress reads Fabric, Dress Type,
+     * Gender, Sleeve, Neck Type, Pattern, Size & Fit, Length, Care
+     * Instructions first. Rows are NEVER invented: only values the
+     * seller actually entered (plus the real fields below) appear,
+     * so a dress with no Fabric entered simply has no Fabric row. */
+    const family = [
+      categoryName ?? "",
+      subcategoryName ?? "",
+      product.product_type ?? "",
+      product.title ?? "",
+    ]
+      .join(" ")
+      .toLowerCase();
+    const isFashion =
+      /fashion|clothing|dress|kurti|saree|shirt|panjabi|bra|inner|wear|shoe|sneaker|bag|watch.*fashion/.test(
+        family
+      );
+    const isElectronics =
+      /electronic|gadget|earbud|speaker|kettle|smart ?watch|phone|mobile|headphone|charger/.test(
+        family
+      );
+    const order = isFashion
+      ? [
+          "fabric", "material", "dress type", "type", "gender", "sleeve",
+          "neck type", "neck", "pattern", "size & fit", "size", "length",
+          "fit", "color", "colour", "care instructions", "care", "brand",
+          "model",
+        ]
+      : isElectronics
+        ? [
+            "brand", "model", "display", "screen", "battery", "charging",
+            "connectivity", "bluetooth", "capacity", "power", "material",
+            "color", "colour", "warranty",
+          ]
+        : ["brand", "model", "material", "size", "color", "colour", "type"];
+    const sellerSpecs = (product.specifications ?? []).filter(
+      (x) => x && (x.key?.trim() || x.value?.trim())
+    );
+    const rank = (key: string) => {
+      const k = key.trim().toLowerCase();
+      const i = order.findIndex((o) => k === o || k.includes(o));
+      return i === -1 ? order.length : i;
+    };
+    const orderedSellerSpecs = [...sellerSpecs].sort(
+      (a, b) => rank(a.key ?? "") - rank(b.key ?? "")
+    );
+    for (const sp of orderedSellerSpecs) {
+      push(sp.key?.trim() || "Specification", sp.value);
+    }
+    /* Real product fields after the category-specific rows. */
     push("Brand", product.brand);
     push("Product Type", product.product_type);
-    push("SKU", displaySku || null);
-    if (categoryName) rows.push({ key: "Category", value: categoryName });
-    if (subcategoryName)
-      rows.push({ key: "Subcategory", value: subcategoryName });
-    for (const s of product.specifications ?? []) {
-      if (s && (s.key?.trim() || s.value?.trim())) {
-        rows.push({
-          key: s.key?.trim() || "Specification",
-          value: s.value?.trim() ?? "",
-        });
-      }
+    if (categoryName) push("Category", categoryName);
+    if (subcategoryName) push("Subcategory", subcategoryName);
+    /* Real variant choices (e.g. Size: M, L, XL) when configured. */
+    for (const axis of hasRealVariants ? displayAxes : []) {
+      const values = variantValuesOf(variants, axis);
+      if (values.length > 0) push(axis, values.join(", "));
     }
+    if (product.weight_kg != null && Number(product.weight_kg) > 0)
+      push("Weight", `${Number(product.weight_kg)} kg`);
+    const dims = [
+      product.package_length_cm,
+      product.package_width_cm,
+      product.package_height_cm,
+    ].filter((n) => n != null && Number(n) > 0);
+    if (dims.length === 3)
+      push("Package Size", `${dims.map((n) => Number(n)).join(" × ")} cm`);
+    push("SKU", displaySku || null);
     return rows;
-  }, [product, displaySku, categoryName, subcategoryName]);
+  }, [product, displaySku, categoryName, subcategoryName, displayAxes, variants, hasRealVariants]);
   /* Return & Warranty summary line (reference: "7 Days Return Policy
    * • 6 Months Warranty"). Return is the platform-standard 7 days
    * unless the seller set their own period; warranty appears ONLY
@@ -1810,13 +1868,6 @@ export default function ProductLandingPage() {
   const warrantySummary = product?.warranty_duration?.trim()
     ? `${product.warranty_duration.trim()} Warranty`
     : product?.warranty?.trim() || "";
-  const returnSummary = [
-    product?.return_period?.trim() ||
-      `${RETURN_POLICY_DAYS} Days Return Policy`,
-    warrantySummary,
-  ]
-    .filter(Boolean)
-    .join(" • ");
   const hasReturnDetails = Boolean(
     product?.return_policy?.trim() ||
       product?.refund_policy?.trim() ||
@@ -3825,274 +3876,284 @@ export default function ProductLandingPage() {
         </div>
         )}
 
-        {/* Delivery Information card — the real per-product charges,
-            processing time and conditions. "Estimated delivery" shows
-            the seller's processing_time ONLY when they set it — never
-            an invented 1–3 days. The green pill shows only when the
-            product is in stock. */}
+        {/* ===== Product Information (Md, 2026-12-13) =====
+            STRICT DESIGN MATCH: ONE compact white section below the
+            unchanged upper product page — main heading 17px, section
+            headings 14px, information text 12px, supporting text
+            11px, divider lines between sections, two-column rows
+            (label left, value right). Real data only: delivery
+            charges, description, category-specific specifications,
+            return/warranty — empty parts hide, nothing is invented. */}
         {!lpMode && (
-        <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
-          <button
-            type="button"
-            onClick={() => setDeliveryOpen((o) => !o)}
-            className="flex w-full items-center justify-between gap-2"
-            aria-expanded={deliveryOpen}
-          >
-            <span className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
-              <Truck className="h-5 w-5" style={{ color: BRAND }} />
-              Delivery Information
-            </span>
-            <span className="flex shrink-0 items-center gap-2">
+        <section className="mt-3 bg-white px-4 py-3 sm:rounded-2xl">
+          <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
+            Product Information
+          </h2>
+
+          {/* Delivery Information — two-column rows. */}
+          <div className="mt-3 border-t border-gray-200 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[14px] font-bold text-gray-900">
+                Delivery Information
+              </h3>
               {galleryInStock && (
-                <span className="rounded-full bg-green-100 px-2.5 py-1 text-[12px] font-bold text-green-700">
+                <span className="shrink-0 rounded-full bg-green-100 px-2 py-0.5 text-[11px] font-bold text-green-700">
                   ✓ Delivery Available
                 </span>
               )}
-              <ChevronRight
-                className={`h-5 w-5 text-gray-400 transition-transform ${
-                  deliveryOpen ? "rotate-90" : ""
-                }`}
-              />
-            </span>
-          </button>
-          {deliveryOpen && (
-            <div className="mt-3 space-y-1.5 text-[13px] text-gray-600">
-              <p>
-                Inside Dhaka{" "}
-                {product.delivery_inside_dhaka > 0
-                  ? fmt(product.delivery_inside_dhaka)
-                  : "Free"}{" "}
-                / Outside Dhaka{" "}
-                {product.delivery_outside_dhaka > 0
-                  ? fmt(product.delivery_outside_dhaka)
-                  : "Free"}
-              </p>
+            </div>
+            <dl className="mt-1.5">
+              <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
+                <dt className="text-[12px] text-gray-500">Inside Dhaka</dt>
+                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  {product.delivery_inside_dhaka > 0
+                    ? fmt(product.delivery_inside_dhaka)
+                    : "Free"}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
+                <dt className="text-[12px] text-gray-500">Outside Dhaka</dt>
+                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  {product.delivery_outside_dhaka > 0
+                    ? fmt(product.delivery_outside_dhaka)
+                    : "Free"}
+                </dd>
+              </div>
               {product.free_delivery_above !== null &&
                 product.free_delivery_above !== undefined && (
-                  <p>
-                    FREE delivery on orders of {fmt(Number(product.free_delivery_above))} or more
-                  </p>
+                  <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
+                    <dt className="text-[12px] text-gray-500">Free Delivery</dt>
+                    <dd className="text-right text-[12px] font-semibold text-gray-800">
+                      Orders of {fmt(Number(product.free_delivery_above))} or more
+                    </dd>
+                  </div>
                 )}
-              {product.processing_time && product.processing_time.trim() !== "" && (
-                <p>Estimated delivery: {product.processing_time.trim()}</p>
+              {product.processing_time?.trim() && (
+                <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
+                  <dt className="text-[12px] text-gray-500">Estimated Delivery</dt>
+                  <dd className="text-right text-[12px] font-semibold text-gray-800">
+                    {product.processing_time.trim()}
+                  </dd>
+                </div>
               )}
-              {product.delivery_info && product.delivery_info.trim() !== "" && (
-                <p className="whitespace-pre-line">{product.delivery_info.trim()}</p>
-              )}
-              <p>Cash on Delivery — pay when you receive the product.</p>
-            </div>
-          )}
-        </section>
-        )}
-
-        {/* Product Description card — short preview + "Read More"
-            expanding in place (no new page); the seller's Benefits
-            and Usage Instructions follow when provided. Hidden
-            entirely when the seller entered none of the three. */}
-        {!lpMode && hasDescriptionContent && (
-        <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
-              <FileText className="h-5 w-5" style={{ color: BRAND }} />
-              Product Description
-            </h2>
-            {product.description?.trim() && (
-              <button
-                type="button"
-                onClick={() => setDescOpen((o) => !o)}
-                className="shrink-0 text-[13px] font-bold"
-                style={{ color: BRAND }}
-              >
-                {descOpen ? "Read Less" : "Read More"}
-              </button>
-            )}
-          </div>
-          {product.description?.trim() && (
-            <p
-              className={`mt-2 whitespace-pre-line text-[14px] leading-relaxed text-gray-700 ${
-                descOpen ? "" : "line-clamp-2"
-              }`}
-            >
-              {product.description.trim()}
+              <div className="flex items-start justify-between gap-4 py-1.5">
+                <dt className="text-[12px] text-gray-500">Payment</dt>
+                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  Cash on Delivery
+                </dd>
+              </div>
+            </dl>
+            <p className="text-[11px] leading-snug text-gray-500">
+              Pay when you receive the product.
             </p>
-          )}
-          {benefits.length > 0 && (
-            <>
-              <h3 className="mt-4 text-[15px] font-extrabold text-gray-900">
-                Benefits
-              </h3>
-              <ul className="mt-1.5 space-y-2">
-                {benefits.map((b, i) => (
-                  <li
-                    key={i}
-                    className="flex items-start gap-2.5 text-[14px] text-gray-800"
-                  >
-                    <span
-                      className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white"
-                      style={{ backgroundColor: BRAND }}
-                    >
-                      <Check className="h-3 w-3" strokeWidth={3.5} />
-                    </span>
-                    <span>{b}</span>
-                  </li>
-                ))}
-              </ul>
-            </>
-          )}
-          {product.usage_instructions?.trim() && (
-            <>
-              <h3 className="mt-4 text-[15px] font-extrabold text-gray-900">
-                Usage Instructions
-              </h3>
-              <p className="mt-1.5 whitespace-pre-line text-[14px] leading-relaxed text-gray-700">
-                {product.usage_instructions.trim()}
+            {product.delivery_info?.trim() && (
+              <p className="mt-1 whitespace-pre-line text-[11px] leading-snug text-gray-500">
+                {product.delivery_info.trim()}
               </p>
-            </>
-          )}
-        </section>
-        )}
-
-        {/* Specifications card — preview shows the first 3 rows
-            inline ("Brand: Urban Tech | Model: WT-1025 | Material:
-            Silicone"); "View All" reveals the full table. Hidden
-            entirely when there are no specs to show. */}
-        {!lpMode && specRows.length > 0 && (
-        <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-[16px] font-extrabold text-gray-900">
-              <Settings className="h-5 w-5" style={{ color: BRAND }} />
-              Specifications
-            </h2>
-            {specRows.length > 3 && (
-              <button
-                type="button"
-                onClick={() => setSpecsOpen((o) => !o)}
-                className="shrink-0 text-[13px] font-bold"
-                style={{ color: BRAND }}
-              >
-                {specsOpen ? "Show Less" : "View All"}
-              </button>
             )}
           </div>
-          {!specsOpen ? (
-            <p className="mt-2 line-clamp-2 text-[13px] leading-relaxed text-gray-600">
-              {specRows
-                .slice(0, 3)
-                .map((s) => `${s.key}: ${s.value}`)
-                .join(" | ")}
-            </p>
-          ) : (
-            <table className="mt-2 w-full text-[13px]">
-              <tbody>
-                {specRows.map((s, i) => (
-                  <tr key={i} className="border-b border-gray-200/70 last:border-0">
-                    <td className="py-2 pr-2 font-bold text-gray-500">{s.key}</td>
-                    <td className="py-2 text-gray-800">{s.value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </section>
-        )}
 
-        {/* Return & Warranty card — return is the platform-standard
-            7 days unless the seller set their own period; warranty
-            appears ONLY when the seller configured one. Tapping the
-            header expands the seller's full policy texts, when any
-            exist. */}
-        {!lpMode && (
-        <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
-          <button
-            type="button"
-            onClick={() => setReturnOpen((o) => !o)}
-            className="flex w-full items-center justify-between gap-2"
-            aria-expanded={returnOpen}
-            disabled={!hasReturnDetails}
-          >
-            <span className="flex items-center gap-2 text-left text-[16px] font-extrabold text-gray-900">
-              <ShieldCheck className="h-5 w-5 shrink-0" style={{ color: BRAND }} />
-              Return &amp; Warranty
-            </span>
-            {hasReturnDetails && (
-              <ChevronRight
-                className={`h-5 w-5 shrink-0 text-gray-400 transition-transform ${
-                  returnOpen ? "rotate-90" : ""
-                }`}
-              />
-            )}
-          </button>
-          <p className="mt-2 text-[13px] text-gray-600">{returnSummary}</p>
-          {returnOpen && hasReturnDetails && (
-            <div className="mt-2 space-y-1.5 text-[13px] leading-relaxed text-gray-600">
-              {product.return_policy?.trim() && (
-                <p className="whitespace-pre-line">{product.return_policy.trim()}</p>
+          {/* Product Description + Benefits + Usage. */}
+          {hasDescriptionContent && (
+            <div className="mt-3 border-t border-gray-200 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[14px] font-bold text-gray-900">
+                  Product Description
+                </h3>
+                {product.description?.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setDescOpen((o) => !o)}
+                    className="shrink-0 text-[12px] font-bold"
+                    style={{ color: BRAND }}
+                  >
+                    {descOpen ? "Read Less" : "Read More"}
+                  </button>
+                )}
+              </div>
+              {product.description?.trim() && (
+                <p
+                  className={`mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-gray-700 ${
+                    descOpen ? "" : "line-clamp-3"
+                  }`}
+                >
+                  {product.description.trim()}
+                </p>
               )}
-              {product.refund_policy?.trim() && (
-                <p className="whitespace-pre-line">{product.refund_policy.trim()}</p>
+              {benefits.length > 0 && (
+                <>
+                  <h4 className="mt-2.5 text-[14px] font-bold text-gray-900">
+                    Benefits
+                  </h4>
+                  <ul className="mt-1 space-y-1">
+                    {benefits.map((b, i) => (
+                      <li
+                        key={i}
+                        className="flex items-start gap-2 text-[12px] leading-snug text-gray-700"
+                      >
+                        <span
+                          className="mt-px flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-white"
+                          style={{ backgroundColor: BRAND }}
+                        >
+                          <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
+                        </span>
+                        <span>{b}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
               )}
-              {product.replacement_policy?.trim() && (
-                <p className="whitespace-pre-line">{product.replacement_policy.trim()}</p>
-              )}
-              {product.warranty_details?.trim() && (
-                <p className="whitespace-pre-line">{product.warranty_details.trim()}</p>
+              {product.usage_instructions?.trim() && (
+                <>
+                  <h4 className="mt-2.5 text-[14px] font-bold text-gray-900">
+                    Usage Instructions
+                  </h4>
+                  <p className="mt-1 whitespace-pre-line text-[12px] leading-relaxed text-gray-700">
+                    {product.usage_instructions.trim()}
+                  </p>
+                </>
               )}
             </div>
           )}
+
+          {/* Specifications — category-specific two-column rows,
+              label left / value right, divider under every row. */}
+          {specRows.length > 0 && (
+            <div className="mt-3 border-t border-gray-200 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-[14px] font-bold text-gray-900">
+                  Specifications
+                </h3>
+                {specRows.length > 8 && (
+                  <button
+                    type="button"
+                    onClick={() => setSpecsOpen((o) => !o)}
+                    className="shrink-0 text-[12px] font-bold"
+                    style={{ color: BRAND }}
+                  >
+                    {specsOpen ? "Show Less" : "View All"}
+                  </button>
+                )}
+              </div>
+              <dl className="mt-1.5">
+                {(specsOpen ? specRows : specRows.slice(0, 8)).map((s, i, arr) => (
+                  <div
+                    key={i}
+                    className={`flex items-start justify-between gap-4 py-1.5 ${
+                      i < arr.length - 1 ? "border-b border-gray-100" : ""
+                    }`}
+                  >
+                    <dt className="shrink-0 text-[12px] text-gray-500">{s.key}</dt>
+                    <dd className="text-right text-[12px] font-semibold text-gray-800">
+                      {s.value}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+          )}
+
+          {/* Return & Warranty — two-column rows + seller policy text. */}
+          <div className="mt-3 border-t border-gray-200 pt-3">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[14px] font-bold text-gray-900">
+                Return &amp; Warranty
+              </h3>
+              {hasReturnDetails && (
+                <button
+                  type="button"
+                  onClick={() => setReturnOpen((o) => !o)}
+                  className="shrink-0 text-[12px] font-bold"
+                  style={{ color: BRAND }}
+                  aria-expanded={returnOpen}
+                >
+                  {returnOpen ? "Show Less" : "View Details"}
+                </button>
+              )}
+            </div>
+            <dl className="mt-1.5">
+              <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
+                <dt className="text-[12px] text-gray-500">Return</dt>
+                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  {product.return_period?.trim() ||
+                    `${RETURN_POLICY_DAYS} Days Return Policy`}
+                </dd>
+              </div>
+              <div className="flex items-start justify-between gap-4 py-1.5">
+                <dt className="text-[12px] text-gray-500">Warranty</dt>
+                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  {warrantySummary || "No warranty"}
+                </dd>
+              </div>
+            </dl>
+            {returnOpen && hasReturnDetails && (
+              <div className="mt-1 space-y-1 text-[11px] leading-snug text-gray-500">
+                {product.return_policy?.trim() && (
+                  <p className="whitespace-pre-line">{product.return_policy.trim()}</p>
+                )}
+                {product.refund_policy?.trim() && (
+                  <p className="whitespace-pre-line">{product.refund_policy.trim()}</p>
+                )}
+                {product.replacement_policy?.trim() && (
+                  <p className="whitespace-pre-line">{product.replacement_policy.trim()}</p>
+                )}
+                {product.warranty_details?.trim() && (
+                  <p className="whitespace-pre-line">{product.warranty_details.trim()}</p>
+                )}
+              </div>
+            )}
+          </div>
         </section>
         )}
 
-        {/* Customer reviews (approved only) + write a review.
-            Rating breakdown is computed from the real approved
-            reviews. NO "Verified Purchase" label: the reviews table
-            (migration 0007) has no order link and no verified flag,
-            and /api/reviews never sees an order — there is no honest
-            way to know a reviewer bought this product, so the label
-            is never shown. NO customer review images: /api/reviews
-            POST accepts no images and the reviews table stores none.
-            NO invented names / text / ratings — the empty state says
-            so plainly. */}
+        {/* Customer Reviews — same compact design. Approved real
+            reviews only; no "Verified Purchase" label (no order link
+            exists to prove it), no invented names/ratings. */}
         {!lpMode && (
-        <section className="mt-3 rounded-2xl bg-white p-3 sm:p-4">
+        <section className="mt-3 bg-white px-4 py-3 sm:rounded-2xl">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-lg font-extrabold">Customer Reviews</h2>
+            <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
+              Customer Reviews
+            </h2>
             {approvedReviews.length > 3 && (
               <button
                 type="button"
                 onClick={() => setReviewsAll((v) => !v)}
-                className="flex shrink-0 items-center gap-0.5 text-[13px] font-bold"
+                className="flex shrink-0 items-center gap-0.5 text-[12px] font-bold"
                 style={{ color: BRAND }}
               >
                 {reviewsAll ? "Show Less" : "View All"}
-                <ChevronRight className="h-4 w-4" />
+                <ChevronRight className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
           {reviewsLoading ? (
             <div className="mt-2"><LinesSkeleton lines={3} /></div>
           ) : approvedReviews.length === 0 ? (
-            <p className="mt-2 text-sm text-gray-600">Be the first to review this product.</p>
+            <p className="mt-1.5 text-[12px] text-gray-600">
+              No reviews yet. Be the first to review this product.
+            </p>
           ) : (
             <>
-              <div className="mt-2 flex items-end gap-3">
-                <span className="text-[32px] font-extrabold leading-none text-gray-900">
+              <div className="mt-2 flex items-end gap-2.5 border-b border-gray-100 pb-2.5">
+                <span className="text-[24px] font-extrabold leading-none text-gray-900">
                   {avgRating.toFixed(1)}
                 </span>
-                <span className="pb-0.5">
+                <span className="pb-px">
                   <span
-                    className="text-lg font-bold leading-none"
+                    className="text-[14px] font-bold leading-none"
                     style={{ color: GOLD }}
                     aria-label={`${avgRating.toFixed(1)} out of 5 stars`}
                   >
                     {"★".repeat(Math.round(avgRating))}
                     {"☆".repeat(5 - Math.round(avgRating))}
                   </span>
-                  <span className="block text-[13px] text-gray-500">
+                  <span className="block text-[11px] text-gray-500">
                     ({approvedReviews.length.toLocaleString("en-US")} Reviews)
                   </span>
                 </span>
               </div>
-              <div className="mt-3 space-y-1.5" aria-label="Rating breakdown">
+              <div className="mt-2 space-y-1" aria-label="Rating breakdown">
                 {[5, 4, 3, 2, 1].map((stars) => {
                   const count = ratingBreakdown[stars - 1];
                   const pct =
@@ -4100,55 +4161,58 @@ export default function ProductLandingPage() {
                       ? Math.round((count / approvedReviews.length) * 100)
                       : 0;
                   return (
-                    <div key={stars} className="flex items-center gap-2 text-xs">
-                      <span className="w-7 shrink-0 font-bold text-gray-700">
+                    <div key={stars} className="flex items-center gap-2 text-[11px]">
+                      <span className="w-6 shrink-0 font-bold text-gray-700">
                         {stars} ★
                       </span>
-                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-gray-200">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-200">
                         <div
                           className="h-full rounded-full bg-amber-500"
                           style={{ width: `${pct}%` }}
                         />
                       </div>
-                      <span className="w-6 shrink-0 text-right font-bold text-gray-500">
+                      <span className="w-5 shrink-0 text-right font-bold text-gray-500">
                         {count}
                       </span>
                     </div>
                   );
                 })}
               </div>
-              <ul className="mt-3 space-y-3">
-                {(reviewsAll ? approvedReviews : approvedReviews.slice(0, 3)).map((r, i) => (
-                  <li key={i} className="rounded-xl p-3.5" style={{ backgroundColor: CARD }}>
-                    <div className="flex items-center gap-2.5">
+              <ul className="mt-1">
+                {(reviewsAll ? approvedReviews : approvedReviews.slice(0, 3)).map((r, i, arr) => (
+                  <li
+                    key={i}
+                    className={`py-2.5 ${i < arr.length - 1 ? "border-b border-gray-100" : ""}`}
+                  >
+                    <div className="flex items-center gap-2">
                       <span
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-extrabold text-white"
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[12px] font-extrabold text-white"
                         style={{ backgroundColor: BRAND }}
                       >
                         {(r.customer_name || "?").charAt(0).toUpperCase()}
                       </span>
                       <div className="min-w-0">
-                        <span className="block truncate text-sm font-bold text-gray-800">
+                        <span className="block truncate text-[12px] font-bold leading-snug text-gray-800">
                           {r.customer_name}
                         </span>
-                        <span className="text-sm font-bold text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
+                        <span className="text-[12px] font-bold leading-none text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
                           {"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}
                           {"☆".repeat(5 - Math.max(0, Math.min(5, Number(r.rating) || 0)))}
                         </span>
                       </div>
+                      {r.created_at && (
+                        <span className="ml-auto shrink-0 text-[11px] text-gray-400">
+                          {new Date(r.created_at).toLocaleDateString("en-GB", {
+                            day: "numeric",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </span>
+                      )}
                     </div>
-                    <p className="mt-2 whitespace-pre-line text-sm text-gray-700">
+                    <p className="mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-gray-700">
                       {r.comment}
                     </p>
-                    {r.created_at && (
-                      <p className="mt-1.5 text-xs text-gray-400">
-                        {new Date(r.created_at).toLocaleDateString("en-GB", {
-                          day: "numeric",
-                          month: "short",
-                          year: "numeric",
-                        })}
-                      </p>
-                    )}
                   </li>
                 ))}
               </ul>
@@ -4161,77 +4225,133 @@ export default function ProductLandingPage() {
 
         {lpMode && reviewForm}
 
-        {/* Sold By — public facts only: store name, logo and a Visit
-            Store button. No phone, no payment details. NO feedback
-            percentage: no store-level feedback metric exists, so
-            none is shown. NO "Verified Seller" badge: the vendors
-            table has no verified flag (migration 0001) and no
-            verification process exists, so showing one would be a
-            fake claim. */}
+        {/* More From This Seller + You May Also Like — same compact
+            design. Both grids are this store's real published
+            products (the related pool): the first four under More
+            From This Seller, the next four under You May Also Like,
+            so no product is shown twice. "View More" expands More
+            From This Seller to the full pool. No fake feedback %,
+            no "Verified Seller" badge (no such flag exists). */}
         {!lpMode && (
-        <section className="mt-3 rounded-2xl p-4" style={{ backgroundColor: CARD }}>
-          <h2 className="text-lg font-extrabold">Sold By</h2>
-          <div className="mt-3 flex items-center gap-3">
+        <section className="mt-3 bg-white px-4 py-3 sm:rounded-2xl">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
+              More From This Seller
+            </h2>
+            {filteredRelated.length > 4 && !searchQuery.trim() && (
+              <button
+                type="button"
+                onClick={() => setRelatedAll((v) => !v)}
+                className="flex shrink-0 items-center gap-0.5 text-[12px] font-bold"
+                style={{ color: BRAND }}
+              >
+                {relatedAll ? "Show Less" : "View More"}
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="mt-2.5 flex items-center gap-2.5 border-b border-gray-100 pb-2.5">
             {vendor.logo_url ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={vendor.logo_url}
                 alt={vendor.store_name}
-                className="h-11 w-11 shrink-0 rounded-full object-cover"
+                className="h-9 w-9 shrink-0 rounded-full object-cover"
               />
             ) : (
               <div
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-extrabold text-white"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[14px] font-extrabold text-white"
                 style={{ backgroundColor: BRAND }}
               >
                 {vendor.store_name.charAt(0).toUpperCase()}
               </div>
             )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold text-gray-900">
-                {vendor.store_name}
-              </p>
-            </div>
+            <p className="min-w-0 flex-1 truncate text-[12px] font-bold text-gray-900">
+              {vendor.store_name}
+            </p>
             <a
               href={`/${vendor.store_slug}`}
-              className="shrink-0 rounded-full border-2 px-4 py-1.5 text-[13px] font-bold"
+              className="shrink-0 rounded-full border px-3 py-1 text-[11px] font-bold"
               style={{ color: BRAND, borderColor: BRAND }}
             >
               Visit Store
             </a>
           </div>
-        </section>
-        )}
-
-        {/* You May Also Like — same store, same category family (see
-            the load effect), real published products only. Nothing
-            renders when there are none. */}
-        {!lpMode && relatedProducts.length > 0 && (
-          <section id="related-grid" className="mt-3 scroll-mt-20 rounded-2xl bg-white p-3 sm:p-4">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-lg font-extrabold">You May Also Like</h2>
-              {filteredRelated.length > 4 && !searchQuery.trim() && (
-                <button
-                  type="button"
-                  onClick={() => setRelatedAll((v) => !v)}
-                  className="flex shrink-0 items-center gap-0.5 text-[13px] font-bold"
-                  style={{ color: BRAND }}
-                >
-                  {relatedAll ? "Show Less" : "View More"}
-                  <ChevronRight className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-            {filteredRelated.length === 0 ? (
-              <p className="py-8 text-center text-[13px] text-gray-500">
+          {relatedProducts.length > 0 &&
+            (filteredRelated.length === 0 ? (
+              <p className="py-6 text-center text-[12px] text-gray-500">
                 No products match “{searchQuery}”. Try another keyword.
               </p>
             ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3">
-              {(searchQuery.trim() || relatedAll
-                ? filteredRelated
-                : filteredRelated.slice(0, 4)
-              ).map((r) => {
+              <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                {(searchQuery.trim() || relatedAll
+                  ? filteredRelated
+                  : filteredRelated.slice(0, 4)
+                ).map((r) => {
+                  const rImg = (r.images ?? []).filter(Boolean)[0];
+                  const rPrice = r.offer_price ?? r.regular_price;
+                  const rDiscount =
+                    r.offer_price !== null && r.offer_price < r.regular_price;
+                  const rPct = rDiscount
+                    ? Math.round(
+                        ((r.regular_price - rPrice) / r.regular_price) * 100
+                      )
+                    : 0;
+                  return (
+                    <a
+                      key={r.id}
+                      href={`/${vendor.store_slug}/${r.slug}`}
+                      className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white"
+                    >
+                      {rImg ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={rImg}
+                          alt={r.title}
+                          loading="lazy"
+                          className="aspect-square w-full object-cover"
+                        />
+                      ) : (
+                        <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-[11px] text-gray-500">
+                          No image
+                        </span>
+                      )}
+                      <span className="line-clamp-2 px-2 pt-1.5 text-[12px] font-semibold leading-snug text-gray-900">
+                        {r.title}
+                      </span>
+                      <span className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-0.5">
+                        <span
+                          className="text-[12px] font-extrabold"
+                          style={{ color: BRAND }}
+                        >
+                          {fmt(rPrice)}
+                        </span>
+                        {rDiscount && (
+                          <>
+                            <span className="text-[11px] font-normal text-gray-400 line-through">
+                              {fmt(r.regular_price)}
+                            </span>
+                            <span className="rounded bg-green-600 px-1 py-px text-[11px] font-extrabold text-white">
+                              {rPct}% OFF
+                            </span>
+                          </>
+                          )}
+                      </span>
+                    </a>
+                  );
+                })}
+              </div>
+            ))}
+        </section>
+        )}
+
+        {!lpMode && !relatedAll && !searchQuery.trim() && filteredRelated.length > 4 && (
+          <section id="related-grid" className="mt-3 scroll-mt-20 bg-white px-4 py-3 sm:rounded-2xl">
+            <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
+              You May Also Like
+            </h2>
+            <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+              {filteredRelated.slice(4, 8).map((r) => {
                 const rImg = (r.images ?? []).filter(Boolean)[0];
                 const rPrice = r.offer_price ?? r.regular_price;
                 const rDiscount =
@@ -4245,7 +4365,7 @@ export default function ProductLandingPage() {
                   <a
                     key={r.id}
                     href={`/${vendor.store_slug}/${r.slug}`}
-                    className="flex flex-col overflow-hidden rounded-xl border border-gray-200 bg-white"
+                    className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white"
                   >
                     {rImg ? (
                       // eslint-disable-next-line @next/next/no-img-element
@@ -4256,26 +4376,26 @@ export default function ProductLandingPage() {
                         className="aspect-square w-full object-cover"
                       />
                     ) : (
-                      <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-xs text-gray-500">
+                      <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-[11px] text-gray-500">
                         No image
                       </span>
                     )}
-                    <span className="line-clamp-2 px-2.5 pt-2 text-[13px] font-bold leading-snug text-gray-900">
+                    <span className="line-clamp-2 px-2 pt-1.5 text-[12px] font-semibold leading-snug text-gray-900">
                       {r.title}
                     </span>
-                    <span className="flex flex-wrap items-center gap-1.5 px-2.5 pb-2.5 pt-1">
+                    <span className="flex flex-wrap items-center gap-1 px-2 pb-2 pt-0.5">
                       <span
-                        className="text-sm font-extrabold"
+                        className="text-[12px] font-extrabold"
                         style={{ color: BRAND }}
                       >
                         {fmt(rPrice)}
                       </span>
                       {rDiscount && (
                         <>
-                          <span className="text-xs font-normal text-gray-400 line-through">
+                          <span className="text-[11px] font-normal text-gray-400 line-through">
                             {fmt(r.regular_price)}
                           </span>
-                          <span className="rounded bg-green-600 px-1 py-0.5 text-[11px] font-extrabold text-white">
+                          <span className="rounded bg-green-600 px-1 py-px text-[11px] font-extrabold text-white">
                             {rPct}% OFF
                           </span>
                         </>
@@ -4285,7 +4405,6 @@ export default function ProductLandingPage() {
                 );
               })}
             </div>
-            )}
           </section>
         )}
 
