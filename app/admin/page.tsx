@@ -271,7 +271,7 @@ export default function AdminPage() {
     setLoading(true);
     setError(null);
     try {
-      await Promise.all([
+      await Promise.allSettled([
         loadStats(),
         loadQueue(),
         loadVendors(),
@@ -314,7 +314,7 @@ export default function AdminPage() {
       setNotice(
         `Approved — ${req.amount} credits added to ${req.vendors?.store_slug ?? "vendor"} (new balance: ${result?.new_balance ?? "?"}).`
       );
-      await Promise.all([loadQueue(), loadVendors(), loadStats()]);
+      await Promise.allSettled([loadQueue(), loadVendors(), loadStats()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not approve.");
     } finally {
@@ -332,7 +332,7 @@ export default function AdminPage() {
         body: JSON.stringify({ action: "reject", transaction_id: req.id }),
       });
       setNotice(`Rejected TrxID ${req.trx_id ?? req.id} — no credits added.`);
-      await Promise.all([loadQueue(), loadVendors()]);
+      await Promise.allSettled([loadQueue(), loadVendors()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not reject.");
     } finally {
@@ -377,7 +377,7 @@ export default function AdminPage() {
       setOpenTicket((prev) =>
         prev ? { ...prev, status: "answered" } : prev
       );
-      await Promise.all([loadThread(openTicket.id), loadTickets()]);
+      await Promise.allSettled([loadThread(openTicket.id), loadTickets()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not send reply.");
     } finally {
@@ -445,7 +445,7 @@ export default function AdminPage() {
         `${sign > 0 ? "Added" : "Deducted"} ${amount} credits ${sign > 0 ? "to" : "from"} ${vendor.store_slug ?? vendor.phone} (new balance: ${result?.new_balance ?? "?"}).`
       );
       setAdjustAmounts((prev) => ({ ...prev, [vendor.id]: "" }));
-      await Promise.all([loadVendors(), loadStats()]);
+      await Promise.allSettled([loadVendors(), loadStats()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not adjust credits.");
     } finally {
