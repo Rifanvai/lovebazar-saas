@@ -1,23 +1,23 @@
 /**
  * Love Bazar SaaS — customer <-> seller chat API (pre-order)
  * POST /api/chat with { action, ... }:
- *   start  { name, phone, store_slug, product_id?, message }
+ *   start  { store_slug, product_id?, message }
  *          -> { conversation, token, messages }   (token shown once)
  *   thread { token } -> { conversation, messages } (marks read)
  *   send   { token, message } -> { message }
  *   list   { tokens[] } -> { conversations[] }     (customer inbox)
  *
- * Guest customers have no account: the random access token issued at
+ * Guest customers have no account, and no name or mobile number is
+ * asked for (Md, 2026-12-13): the random access token issued at
  * `start` is the credential, sent in the POST body (never a URL).
- * Only its SHA-256 hash is stored. There is deliberately NO
- * phone-number-only recovery — anyone who knows a number could
- * otherwise read that customer's threads.
+ * Only its SHA-256 hash is stored. Conversations are stored under a
+ * "Guest Customer" placeholder with an empty phone so the existing
+ * schema (migration 0024, NOT NULL columns) is preserved unchanged.
  *
  * Customers have no direct table access (migration 0024 grants anon
  * nothing); this route uses the service role after validating input
  * and the token. Sellers use the dashboard with RLS instead.
- * Customer phone numbers never leave this route: summaries exclude
- * name/phone/token hash.
+ * Summaries exclude name/phone/token hash.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -25,9 +25,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   chatPreview,
   cleanChatBody,
-  cleanCustomerName,
   isChatTokenShape,
-  normalizeBdPhone,
   type ChatConversationSummary,
   type ChatMessage,
 } from "@/lib/chat-core";
@@ -162,10 +160,10 @@ async function startChat(
   req: NextRequest,
   body: Record<string, unknown>
 ) {
-  const name = cleanCustomerName(body.name);
-  const phone = normalizeBdPhone(
-    typeof body.phone === "string" ? body.phone : ""
-  );
+  /* No name/mobile is collected — any name/phone a stale client
+   * still sends is ignored, never stored. */
+  const name = "Guest Customer";
+  const phone = "";
   const storeSlug =
     typeof body.store_slug === "string" ? body.store_slug.trim() : "";
   const productId =
@@ -174,15 +172,13 @@ async function startChat(
       : null;
   const message = cleanChatBody(body.message);
 
-  if (!name) return fail(400, "Please enter your name.");
-  if (!phone) return fail(400, "Please enter a valid mobile number.");
   if (!storeSlug) return fail(400, "Store is missing.");
   if (productId && !UUID_RE.test(productId)) {
     return fail(400, "Product is invalid.");
   }
   if (!message) return fail(400, "Please write a message.");
 
-  if (rateLimited(`start:${clientIp(req)}:${phone}`, 5, 10 * 60 * 1000)) {
+  if (rateLimited(`start:${clientIp(req)}:${storeSlug}`, 5, 10 * 60 * 1000)) {
     return fail(429, "Too many new chats. Please wait a little and try again.");
   }
 

@@ -534,7 +534,7 @@ export default function ProductLandingPage() {
    * the landing-page renderer hosts the form visibly as before. */
   const [checkoutRevealed, setCheckoutRevealed] = useState(false);
   /* Md (2026-12-12): pre-order seller chat — the bottom-bar Chat
-   * button opens the real message panel (guest name + mobile, no
+   * button opens the real message panel (product card + quick/custom message, no name/mobile, no
    * account; seller replies from the dashboard). Message only,
    * no calling option on this page. */
   const [sellerChatOpen, setSellerChatOpen] = useState(false);

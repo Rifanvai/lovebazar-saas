@@ -1,15 +1,13 @@
 /**
  * Love Bazar — customer chat: browser-side storage + API client.
  *
- * Guest customers have no account. When a conversation starts, the
- * server issues a random access token; this module keeps it (plus the
- * name/phone the customer typed, for prefill) in localStorage so the
- * customer returns straight to their thread and sees seller replies.
+ * Guest customers have no account, and no name or mobile number is
+ * asked for. When a conversation starts, the server issues a random
+ * access token; this module keeps it in localStorage so the customer
+ * returns straight to their thread and sees seller replies.
  *
- * Recovery honesty: there is deliberately NO phone-number-only
- * recovery. Anyone who knows a phone number could otherwise read
- * that customer's threads. Chats live on the device/browser that
- * started them; the UI copy says so plainly.
+ * Recovery honesty: chats live on the device/browser that started
+ * them; the UI copy says so plainly.
  */
 import type { ChatConversationSummary, ChatMessage } from "./chat-core";
 
@@ -26,7 +24,6 @@ export type SavedChat = {
 };
 
 const CHATS_KEY = "lb_customer_chats_v1";
-const IDENTITY_KEY = "lb_customer_identity_v1";
 
 export function loadSavedChats(): SavedChat[] {
   try {
@@ -85,28 +82,6 @@ export function findSavedChat(
   );
 }
 
-export function loadIdentity(): { name: string; phone: string } {
-  try {
-    const raw = window.localStorage.getItem(IDENTITY_KEY);
-    if (!raw) return { name: "", phone: "" };
-    const parsed = JSON.parse(raw) as { name?: unknown; phone?: unknown };
-    return {
-      name: typeof parsed.name === "string" ? parsed.name : "",
-      phone: typeof parsed.phone === "string" ? parsed.phone : "",
-    };
-  } catch {
-    return { name: "", phone: "" };
-  }
-}
-
-export function saveIdentity(name: string, phone: string): void {
-  try {
-    window.localStorage.setItem(IDENTITY_KEY, JSON.stringify({ name, phone }));
-  } catch {
-    /* ignore */
-  }
-}
-
 /* ------------------------------------------------------------------ */
 /* API client — every call is POST /api/chat with an action, so the   */
 /* access token travels in the body, never in a URL (logs/history).   */
@@ -163,16 +138,12 @@ export type StartChatResponse = {
 };
 
 export function startChat(input: {
-  name: string;
-  phone: string;
   storeSlug: string;
   productId: string | null;
   message: string;
 }): Promise<ChatApiResult<StartChatResponse>> {
   return chatApi<StartChatResponse>({
     action: "start",
-    name: input.name,
-    phone: input.phone,
     store_slug: input.storeSlug,
     product_id: input.productId,
     message: input.message,

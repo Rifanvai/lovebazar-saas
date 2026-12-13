@@ -5,22 +5,20 @@ import { ChatSkeleton, ListSkeleton } from "@/components/skeleton";
  * Love Bazar — customer chat panels (pre-order seller messaging).
  *
  * ProductChatPanel: opened from the product-page Chat button. First
- * visit asks name + mobile + first message (no account); returning
- * customers (token in localStorage) go straight to the thread and
- * see seller replies. CustomerInboxPanel: homepage Messages — the
- * customer's saved conversations on this device.
+ * visit shows only the product card, quick messages and a custom
+ * message box — no account, name or mobile number is asked for.
+ * Returning customers (token in localStorage) go straight to the
+ * thread and see seller replies. CustomerInboxPanel: homepage
+ * Messages — the customer's saved conversations on this device.
  *
- * Recovery honesty: chats are saved on this device/browser only.
- * There is no phone-number-only recovery (anyone who knows a number
- * could otherwise read the threads) — the empty-state copy says so.
+ * Recovery honesty: chats are saved on this device/browser only;
+ * the empty-state copy says so.
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, MessageCircle, Send, X } from "lucide-react";
 import {
   cleanChatBody,
-  cleanCustomerName,
-  normalizeBdPhone,
   type ChatConversationSummary,
   type ChatMessage,
 } from "@/lib/chat-core";
@@ -28,16 +26,47 @@ import {
   fetchThread,
   findSavedChat,
   listMyChats,
-  loadIdentity,
   loadSavedChats,
   saveChat,
-  saveIdentity,
   sendChatMessage,
   startChat,
   type SavedChat,
 } from "@/lib/customer-chat";
 
 const ORANGE = "#F85606";
+
+/** One-tap messages a customer can send the seller about a product. */
+const QUICK_MESSAGES = [
+  "Assalamu Alaikum, is this product available?",
+  "What is the delivery charge?",
+  "How long will delivery take?",
+  "Is cash on delivery available?",
+  "Can you give me a discount?",
+];
+
+function QuickMessages({
+  onPick,
+  disabled,
+}: {
+  onPick: (message: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {QUICK_MESSAGES.map((q) => (
+        <button
+          key={q}
+          type="button"
+          disabled={disabled}
+          onClick={() => onPick(q)}
+          className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[12px] font-semibold text-gray-800 transition hover:border-[#F85606] disabled:opacity-50"
+        >
+          {q}
+        </button>
+      ))}
+    </div>
+  );
+}
 
 export type ChatContext = {
   storeSlug: string;
@@ -166,8 +195,8 @@ function ThreadView({
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages.length, loading]);
 
-  const send = async () => {
-    const body = cleanChatBody(input);
+  const send = async (preset?: string) => {
+    const body = cleanChatBody(preset ?? input);
     if (!body || sending) return;
     setSending(true);
     setError("");
@@ -258,8 +287,14 @@ function ThreadView({
           {error}
         </p>
       )}
+      <div className="border-t border-gray-100 px-3 pt-2.5">
+        <QuickMessages
+          disabled={sending}
+          onPick={(q) => void send(q)}
+        />
+      </div>
       <div
-        className="flex items-end gap-2 border-t border-gray-100 p-3"
+        className="flex items-end gap-2 p-3"
         style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom))" }}
       >
         <textarea
@@ -301,32 +336,21 @@ export function ProductChatPanel({
 }) {
   const [saved, setSaved] = useState<SavedChat | null>(null);
   const [checked, setChecked] = useState(false);
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
 
   useEffect(() => {
     setSaved(findSavedChat(context.storeSlug, context.productId));
-    const identity = loadIdentity();
-    setName(identity.name);
-    setPhone(identity.phone);
     setChecked(true);
   }, [context.storeSlug, context.productId]);
 
-  const start = async () => {
-    const cleanName = cleanCustomerName(name);
-    const cleanPhone = normalizeBdPhone(phone);
-    const cleanMessage = cleanChatBody(message);
-    if (!cleanName) return setError("Please enter your name.");
-    if (!cleanPhone) return setError("Please enter a valid mobile number.");
+  const start = async (preset?: string) => {
+    const cleanMessage = cleanChatBody(preset ?? message);
     if (!cleanMessage) return setError("Please write a message.");
     setSending(true);
     setError("");
     const res = await startChat({
-      name: cleanName,
-      phone: cleanPhone,
       storeSlug: context.storeSlug,
       productId: context.productId,
       message: cleanMessage,
@@ -345,7 +369,6 @@ export function ProductChatPanel({
       savedAt: new Date().toISOString(),
     };
     saveChat(chat);
-    saveIdentity(cleanName, cleanPhone);
     setSaved(chat);
   };
 
@@ -383,31 +406,16 @@ export function ProductChatPanel({
           )}
           <p className="text-[13px] leading-relaxed text-gray-600">
             {context.productTitle
-              ? "Ask the seller anything about this product. No account needed — just your name and mobile number."
-              : "Ask the seller anything about this store. No account needed — just your name and mobile number."}
+              ? "Ask the seller anything about this product — tap a quick message or write your own."
+              : "Ask the seller anything about this store — tap a quick message or write your own."}
           </p>
+          <div className="mt-3">
+            <QuickMessages
+              disabled={sending}
+              onPick={(q) => void start(q)}
+            />
+          </div>
           <label className="mt-4 block text-[12px] font-bold text-gray-700">
-            Your name
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Rahim Uddin"
-              maxLength={80}
-              className="mt-1.5 h-[46px] w-full rounded-xl border border-gray-300 px-3.5 text-[14px] font-normal outline-none focus:border-[#F85606]"
-            />
-          </label>
-          <label className="mt-3 block text-[12px] font-bold text-gray-700">
-            Mobile number
-            <input
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="01XXXXXXXXX"
-              inputMode="tel"
-              autoComplete="tel"
-              className="mt-1.5 h-[46px] w-full rounded-xl border border-gray-300 px-3.5 text-[14px] font-normal outline-none focus:border-[#F85606]"
-            />
-          </label>
-          <label className="mt-3 block text-[12px] font-bold text-gray-700">
             Message
             <textarea
               value={message}

@@ -5,15 +5,15 @@ import { ChatSkeleton, ListSkeleton } from "@/components/skeleton";
  * Love Bazar Seller Dashboard — Messages
  * Route: app/dashboard/messages/page.tsx
  *
- * Pre-order customer chat (Md, 2026-12-12): customers message the
- * seller from the product-page Chat button with no account (name +
- * mobile only); the seller reads and replies here. Message only —
- * no calling option is offered to customers.
+ * Pre-order customer chat (Md, 2026-12-12; no name/mobile since
+ * 2026-12-13): customers message the seller from the product-page
+ * Chat button with no account, name or mobile number — they appear
+ * as "Guest Customer". The seller reads and replies here. Message
+ * only — no calling option is offered to customers.
  *
  * Data: chat_conversations / chat_messages (migration 0024), read
  * and written directly under RLS — a seller only ever sees their
- * own store's conversations (vendor_id = auth.uid()). Customer
- * phone numbers are visible to the owning seller only.
+ * own store's conversations (vendor_id = auth.uid()).
  * Until 0024 runs, the page degrades honestly with a setup note.
  */
 
