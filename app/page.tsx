@@ -143,6 +143,10 @@ export default function DarazCloneHomepage() {
       /* storage unavailable — treat as not dismissed */
     }
     if (dismissed) return;
+    try {
+      const hasAuth = Object.keys(window.localStorage).some((k) => k.startsWith("sb-") && k.endsWith("-auth-token"));
+      if (hasAuth) return;
+    } catch {}
     let sb: ReturnType<typeof createBrowserClient>;
     try {
       sb = createBrowserClient();

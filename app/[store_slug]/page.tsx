@@ -619,7 +619,7 @@ function VendorStorefrontPageInner() {
               className={`relative h-[110px] w-[110px] shrink-0 overflow-hidden rounded-2xl bg-gradient-to-b from-gray-200 via-gray-300 to-gray-400 ${isActive ? "ring-4 ring-blue-600" : "ring-1 ring-gray-200"}`}>
               {tileImg ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={tileImg} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover opacity-70" />
+                <img src={tileImg} alt={c.name} loading="lazy" className="absolute inset-0 h-full w-full object-cover" />
               ) : (
                 <span className="absolute inset-0 flex items-center justify-center pb-5 text-gray-500" aria-hidden="true">
                   <svg className="h-9 w-9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6"><rect x="3" y="5" width="18" height="14" rx="2" /><circle cx="9" cy="10" r="1.8" /><path d="m5 19 5-5 3 3 3-3 3 3" /></svg>
