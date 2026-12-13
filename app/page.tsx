@@ -43,6 +43,19 @@ export default function DarazCloneHomepage() {
   }, []);
   const [query, setQuery] = useState("");
   const [phIdx, setPhIdx] = useState(0);
+  /* Hero banner carousel (Md, 2026-12-13): original campaign banner
+   * plus his 3 uploaded promo banners, rotating fast (every 2s).
+   * Pauses while the visitor touches/hovers the banner. */
+  const [bannerIdx, setBannerIdx] = useState(0);
+  const [bannerPaused, setBannerPaused] = useState(false);
+  useEffect(() => {
+    if (bannerPaused) return;
+    const id = window.setInterval(
+      () => setBannerIdx((i) => (i + 1) % 4),
+      2000
+    );
+    return () => window.clearInterval(id);
+  }, [bannerPaused]);
   const [tab, setTab] = useState<TabKey>("foryou");
   /* Quick-action strip filter (Fashion / Beauty / Official Mobile /
    * Best Choice): a real category/keyword filter over the same
@@ -588,22 +601,76 @@ export default function DarazCloneHomepage() {
           </div>
         </section>
 
-        {/* ===== Section E: Mega Campaign Hero Banner ===== */}
-        <section className="lb-banner lb-shine mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)", animationDelay: "60ms" }}>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">Love Bazar</p>
-              <p className="text-[18px] font-extrabold leading-tight">12.12 GRAND YEAR END SALE</p>
-              <span className="mt-2 inline-block rounded-full bg-black px-3 py-1 text-[10px] font-bold text-white">
-                CAMPAIGN STARTS @ 11 DEC (8PM)
-              </span>
+        {/* ===== Section E: Hero Banner Carousel =====
+            Original campaign banner (slide 1, unchanged) + Md's 3
+            uploaded promo banners, auto-rotating every 2 seconds. */}
+        <section
+          className="relative mx-[10px] mb-2 overflow-hidden rounded-[10px]"
+          onMouseEnter={() => setBannerPaused(true)}
+          onMouseLeave={() => setBannerPaused(false)}
+          onTouchStart={() => setBannerPaused(true)}
+          onTouchEnd={() => setBannerPaused(false)}
+          aria-label="Promotions"
+        >
+          <div
+            className="flex transition-transform duration-500 ease-out"
+            style={{ transform: `translateX(-${bannerIdx * 100}%)` }}
+          >
+            {/* Slide 1: original banner, kept as it was */}
+            <div
+              className="lb-banner lb-shine relative aspect-[12/5] w-full shrink-0 overflow-hidden p-4 text-white"
+              style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}
+            >
+              <div className="flex h-full items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">Love Bazar</p>
+                  <p className="text-[18px] font-extrabold leading-tight">12.12 GRAND YEAR END SALE</p>
+                  <span className="mt-2 inline-block rounded-full bg-black px-3 py-1 text-[10px] font-bold text-white">
+                    CAMPAIGN STARTS @ 11 DEC (8PM)
+                  </span>
+                </div>
+                <div className="shrink-0 text-center">
+                  <div className="lb-float text-4xl">🛍️</div>
+                  <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: PINK }}>
+                    ADD TO CART
+                  </span>
+                </div>
+              </div>
             </div>
-            <div className="shrink-0 text-center">
-              <div className="lb-float text-4xl">🛍️</div>
-              <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: PINK }}>
-                ADD TO CART
-              </span>
-            </div>
+            {/* Slides 2-4: Md's uploaded banners (/banners/1..3) */}
+            {[
+              { src: "/banners/1", alt: "Your Business Online — Open Free Store in 2 Minutes", href: "/signup" },
+              { src: "/banners/2", alt: "Flash Sale — Limited Time, Order Now", href: "#flash-sale" },
+              { src: "/banners/3", alt: "Your Own Store — 25 Free Credits, Start Selling", href: "/signup" },
+            ].map((b) => (
+              <Link key={b.src} href={b.href} className="block aspect-[12/5] w-full shrink-0">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={b.src}
+                  alt={b.alt}
+                  className="h-full w-full object-cover"
+                  loading="eager"
+                  draggable={false}
+                />
+              </Link>
+            ))}
+          </div>
+          {/* Dots */}
+          <div className="absolute bottom-1.5 left-1/2 flex -translate-x-1/2 gap-1.5">
+            {[0, 1, 2, 3].map((i) => (
+              <button
+                key={i}
+                type="button"
+                aria-label={`Banner ${i + 1}`}
+                onClick={() => setBannerIdx(i)}
+                className="h-1.5 rounded-full transition-all"
+                style={{
+                  width: bannerIdx === i ? 16 : 6,
+                  backgroundColor: bannerIdx === i ? "#fff" : "rgba(255,255,255,0.55)",
+                  boxShadow: "0 1px 3px rgba(0,0,0,0.35)",
+                }}
+              />
+            ))}
           </div>
         </section>
 
@@ -649,7 +716,7 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Section G: Flash Sale ===== */}
-        <section className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+        <section id="flash-sale" className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
             <p className="text-[15px] font-bold text-gray-900">
               <Zap className="lb-zap mr-1 inline h-4 w-4 align-[-2px]" style={{ color: ORANGE }} />
