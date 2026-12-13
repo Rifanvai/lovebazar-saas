@@ -210,6 +210,22 @@ async function adminFetch(
 /* Page                                                                */
 /* ------------------------------------------------------------------ */
 
+function OptionRow({title,badge,open,onToggle}:{title:string;badge?:string;open:boolean;onToggle:()=>void}) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle}
+      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-orange-200">
+      <span className="flex items-center gap-3">
+        <span className="h-8 w-1 rounded-full bg-[#F97316]"/>
+        <span className="text-base font-bold text-slate-900 sm:text-lg">{title}</span>
+      </span>
+      <span className="flex shrink-0 items-center gap-2">
+        {badge && <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{badge}</span>}
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={open?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
+      </span>
+    </button>
+  );
+}
+
 export default function AdminPage() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -233,8 +249,9 @@ export default function AdminPage() {
     {}
   );
   const [confirmToggle, setConfirmToggle] = useState<VendorRow | null>(null);
-  const [showStores, setShowStores] = useState(false);
-  const [showProducts, setShowProducts] = useState(false);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ "admin-0": true });
+  const toggleSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: !prev[id] }));
+  const openSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: true }));
 
   /* Ticket thread (one open at a time). */
   const [openTicket, setOpenTicket] = useState<SupportTicket | null>(null);
@@ -565,7 +582,7 @@ export default function AdminPage() {
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
             {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
-              <a key={m} href={href} onClick={()=>{ if(m==="All Stores") setShowStores(true); if(m==="All Products") setShowProducts(true); }} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
+              <a key={m} href={href} onClick={()=>openSection(href.slice(1))} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
           <p className="mt-auto text-xs text-white/50">Phase 1 · More modules coming one by one</p>
@@ -592,9 +609,8 @@ export default function AdminPage() {
 
         {/* 1. Revenue & analytics overview */}
         <section id="admin-0" className="mt-6">
-          <h2 className="text-lg font-bold text-slate-900">
-            Platform Overview
-          </h2>
+          <OptionRow title="Platform Overview" open={!!openSections["admin-0"]} onToggle={()=>toggleSection("admin-0")} />
+          {openSections["admin-0"] && (<>
           {loading && !stats ? (
             <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4"><CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton /></div>
           ) : (
@@ -633,11 +649,7 @@ export default function AdminPage() {
               </div>
             </div>
           )}
-        </section>
-
-        {/* KPI row 2 + Best Selling + Pending (Phase 1) */}
-        <section id="admin-1" className="mt-6">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               ["Total Sellers", overview?.kpi.totalSellers], ["Total Customers", overview?.kpi.totalCustomers],
               ["Total Products", overview?.kpi.totalProducts], ["Total Returns", overview?.kpi.totalReturns],
@@ -651,8 +663,13 @@ export default function AdminPage() {
             ))}
           </div>
 
-          <h2 className="mt-8 text-lg font-bold">Best Selling Products</h2>
-          <p className="text-xs text-[#64748B]">Delivered orders only · revenue excludes delivery charge</p>
+          </>)}
+        </section>
+
+        <section id="admin-1" className="mt-4">
+          <OptionRow title="Best Selling Products" badge={overview?.bestSelling?.length ? `${overview.bestSelling.length} products` : undefined} open={!!openSections["admin-1"]} onToggle={()=>toggleSection("admin-1")} />
+          {openSections["admin-1"] && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Delivered orders only · revenue excludes delivery charge</p>
           {!overview || overview.bestSelling.length===0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold">No delivered sales yet</p>
@@ -679,7 +696,12 @@ export default function AdminPage() {
             </div>
           )}
 
-          <h2 id="admin-2" className="mt-8 text-lg font-bold">Pending Actions</h2>
+          </>)}
+        </section>
+
+        <section id="admin-2" className="mt-4">
+          <OptionRow title="Pending Actions" open={!!openSections["admin-2"]} onToggle={()=>toggleSection("admin-2")} />
+          {openSections["admin-2"] && (<>
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
               ["Payment Requests", overview?.pending.paymentRequests, "#admin-6"],
@@ -687,7 +709,7 @@ export default function AdminPage() {
               ["Locked Orders", overview?.pending.lockedOrders, "#admin-3"],
               ["Suspended Sellers", overview?.pending.suspendedSellers, "#admin-8"],
             ].map(([label,val,href])=>(
-              <a key={label as string} href={href as string} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <a key={label as string} href={href as string} onClick={()=>openSection((href as string).slice(1))} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                 <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
                 <p className="mt-1 text-2xl font-bold text-[#F97316]">{Number(val ?? 0)}</p>
               </a>
@@ -710,13 +732,14 @@ export default function AdminPage() {
               </ul>
             </div>
           </div>
+          </>)}
         </section>
 
-
         {/* All Orders / Customer List */}
-        <section id="admin-3" className="mt-8">
-          <h2 className="text-lg font-bold">All Orders</h2>
-          <p className="text-xs text-[#64748B]">Latest 100 orders from every seller · locked customer phone stays hidden</p>
+        <section id="admin-3" className="mt-4">
+          <OptionRow title="All Orders" badge={`${overview?.allOrders?.length ?? 0} orders`} open={!!openSections["admin-3"]} onToggle={()=>toggleSection("admin-3")} />
+          {openSections["admin-3"] && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Latest 100 orders from every seller · locked customer phone stays hidden</p>
           {!overview?.allOrders?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No orders yet</p></div>
           ) : (
@@ -735,11 +758,13 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+          </>)}
         </section>
 
-        <section id="admin-5" className="mt-8">
-          <h2 className="text-lg font-bold">Customer List</h2>
-          <p className="text-xs text-[#64748B]">Customers from real orders · spent counts delivered orders only</p>
+        <section id="admin-5" className="mt-4">
+          <OptionRow title="Customer List" badge={`${overview?.customerList?.length ?? 0} customers`} open={!!openSections["admin-5"]} onToggle={()=>toggleSection("admin-5")} />
+          {openSections["admin-5"] && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Customers from real orders · spent counts delivered orders only</p>
           {!overview?.customerList?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No customers yet</p></div>
           ) : (
@@ -758,13 +783,16 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+          </>)}
         </section>
 
         {/* Fraud Checker + Send Notification */}
-        <section className="mt-8 grid gap-3 lg:grid-cols-2">
-          <div id="admin-9" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-            <h2 className="text-lg font-bold">Fraud Checker</h2>
-            <p className="mt-1 text-sm text-[#64748B]">Check a customer mobile number before delivery.</p>
+        <section className="mt-4 grid items-start gap-3 lg:grid-cols-2">
+          <div id="admin-9">
+            <OptionRow title="Fraud Checker" open={!!openSections["admin-9"]} onToggle={()=>toggleSection("admin-9")} />
+            {openSections["admin-9"] && (
+            <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <p className="text-sm text-[#64748B]">Check a customer mobile number before delivery.</p>
             <div className="mt-3 flex gap-2">
               <input value={fraudPhone} onChange={e=>setFraudPhone(e.target.value)} placeholder="01XXXXXXXXX" inputMode="numeric"
                 className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm"/>
@@ -777,9 +805,12 @@ export default function AdminPage() {
                     <div key={l as string} className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-[#64748B]">{l}</p><p className="font-bold">{v}</p></div>))}
                   <p className="col-span-4 font-bold">Success rate: {fraud.successRate===null?"—":fraud.successRate+"%"}</p>
                 </div>)}
+            </div>)}
           </div>
-          <div id="admin-10" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-            <h2 className="text-lg font-bold">Send Notification</h2>
+          <div id="admin-10">
+            <OptionRow title="Send Notification" open={!!openSections["admin-10"]} onToggle={()=>toggleSection("admin-10")} />
+            {openSections["admin-10"] && (
+            <div className="mt-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
             <select value={notifAudience} onChange={e=>setNotifAudience(e.target.value)} className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
               <option value="all_sellers">All Sellers</option><option value="specific_seller">Specific Seller</option>
             </select>
@@ -795,14 +826,15 @@ export default function AdminPage() {
             <button type="button" disabled={notifSending} onClick={()=>void handleSendNotification()}
               className="mt-2 rounded-xl bg-[#F97316] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">
               {notifSending?"Sending…":"Send Notification"}</button>
+            </div>)}
           </div>
         </section>
 
         {/* 2. Credit recharge approval queue */}
-        <section id="admin-6" className="mt-8">
-          <h2 className="text-lg font-bold text-slate-900">
-            Credit Recharge Approval Queue
-          </h2>
+        <section id="admin-6" className="mt-4">
+          <OptionRow title="Payment Requests" badge={`${queue.length} pending`} open={!!openSections["admin-6"]} onToggle={()=>toggleSection("admin-6")} />
+          {openSections["admin-6"] && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Credit Recharge Approval Queue</p>
           {loading && queue.length === 0 ? (
             <div className="mt-3"><ListSkeleton rows={3} /></div>
           ) : queue.length === 0 ? (
@@ -886,12 +918,14 @@ export default function AdminPage() {
               ))}
             </div>
           )}
+          </>)}
         </section>
 
         {/* 3. Seller Chat — Messenger-style: seller list, tap to chat */}
-        <section id="admin-7" className="mt-8">
-          <h2 className="text-lg font-bold text-slate-900">Seller Chat</h2>
-          <p className="mt-1 text-sm text-slate-500">
+        <section id="admin-7" className="mt-4">
+          <OptionRow title="Seller Chat" badge={tickets.filter(t=>t.status==="open").length ? `${tickets.filter(t=>t.status==="open").length} open` : undefined} open={!!openSections["admin-7"]} onToggle={()=>toggleSection("admin-7")} />
+          {openSections["admin-7"] && (<>
+          <p className="mt-2 text-sm text-slate-500">
             Sellers message you from their dashboard — tap a seller to open
             the chat and reply.
           </p>
@@ -1126,14 +1160,14 @@ export default function AdminPage() {
               )}
             </div>
           )}
+          </>)}
         </section>
 
         {/* 4. Vendor management table */}
-        <section id="admin-8" className="mt-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-bold text-slate-900">
-              Vendor Management
-            </h2>
+        <section id="admin-8" className="mt-4">
+          <OptionRow title="Seller Management" badge={`${vendors.length} sellers`} open={!!openSections["admin-8"]} onToggle={()=>toggleSection("admin-8")} />
+          {openSections["admin-8"] && (<>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
             <input
               type="search"
               value={search}
@@ -1240,19 +1274,13 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+          </>)}
         </section>
 
         {/* All Stores — inside its option, real data */}
         <section id="admin-11" className="mt-4">
-          <button type="button" aria-expanded={showStores} onClick={()=>setShowStores(!showStores)}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200">
-            <span className="text-lg font-bold">All Stores</span>
-            <span className="flex items-center gap-2">
-              <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{overview?.allStores?.length ?? 0} stores</span>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={showStores?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
-            </span>
-          </button>
-          {showStores && (<>
+          <OptionRow title="All Stores" badge={`${overview?.allStores?.length ?? 0} stores`} open={!!openSections["admin-11"]} onToggle={()=>toggleSection("admin-11")} />
+          {openSections["admin-11"] && (<>
           <p className="mt-2 text-xs text-[#64748B]">Every seller store on Love Bazar · click a store name to open it · revenue counts delivered orders only</p>
           {!overview?.allStores?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No stores yet</p></div>
@@ -1279,15 +1307,8 @@ export default function AdminPage() {
 
         {/* All Products — kept at the very bottom, inside its option */}
         <section id="admin-4" className="mt-4">
-          <button type="button" aria-expanded={showProducts} onClick={()=>setShowProducts(!showProducts)}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200">
-            <span className="text-lg font-bold">All Products</span>
-            <span className="flex items-center gap-2">
-              <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{overview?.kpi.totalProducts ?? overview?.allProducts?.length ?? 0} products</span>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={showProducts?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
-            </span>
-          </button>
-          {showProducts && (<>
+          <OptionRow title="All Products" badge={`${overview?.kpi.totalProducts ?? overview?.allProducts?.length ?? 0} products`} open={!!openSections["admin-4"]} onToggle={()=>toggleSection("admin-4")} />
+          {openSections["admin-4"] && (<>
           <p className="mt-2 text-xs text-[#64748B]">Latest 100 products from every seller</p>
           {!overview?.allProducts?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No products yet</p></div>
