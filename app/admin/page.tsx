@@ -31,7 +31,7 @@ import { CardSkeleton, ListSkeleton, ChatSkeleton } from "@/components/skeleton"
  * withdrawal request can exist and no payout queue is kept here.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -113,6 +113,7 @@ type SupportTicket = {
   message: string;
   status: string;
   created_at: string;
+  updated_at?: string;
   vendors: { store_name: string | null; store_slug: string | null } | null;
 };
 
@@ -144,6 +145,21 @@ function formatDateTime(iso: string): string {
     minute: "2-digit",
     hour12: true,
   });
+}
+
+/** Messenger-style time: clock time today, short date before that. */
+function formatChatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) {
+    return d.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    });
+  }
+  return d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
 }
 
 /** Pill colours for the ticket queue. */
@@ -226,6 +242,13 @@ export default function AdminPage() {
   const [threadLoading, setThreadLoading] = useState(false);
   const [replyBody, setReplyBody] = useState("");
   const [replySending, setReplySending] = useState(false);
+  const threadBoxRef = useRef<HTMLDivElement | null>(null);
+
+  /* Keep the newest chat message in view, like Messenger. */
+  useEffect(() => {
+    const box = threadBoxRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [thread, openTicket?.id, threadLoading]);
 
   /* ---- Loaders ---------------------------------------------------- */
   const loadStats = useCallback(async () => {
@@ -501,6 +524,38 @@ export default function AdminPage() {
     } catch (e) { setError(e instanceof Error ? e.message : "Could not send notification."); }
     finally { setNotifSending(false); }
   }
+  /* Seller Chat: one Messenger-style row per seller, newest first. */
+  const ticketTime = (t: SupportTicket) => t.updated_at ?? t.created_at;
+  const sellerChats = Array.from(
+    tickets
+      .reduce((map, t) => {
+        const list = map.get(t.vendor_id) ?? [];
+        list.push(t);
+        map.set(t.vendor_id, list);
+        return map;
+      }, new Map<string, SupportTicket[]>())
+      .entries()
+  )
+    .map(([vendorId, list]) => {
+      const sorted = [...list].sort((a, b) =>
+        ticketTime(b).localeCompare(ticketTime(a))
+      );
+      const latest = sorted[0];
+      return {
+        vendorId,
+        storeName:
+          latest.vendors?.store_name ?? latest.vendors?.store_slug ?? "Vendor",
+        storeSlug: latest.vendors?.store_slug ?? null,
+        tickets: sorted,
+        latest,
+        openCount: sorted.filter((t) => t.status === "open").length,
+      };
+    })
+    .sort((a, b) => ticketTime(b.latest).localeCompare(ticketTime(a.latest)));
+  const openSeller = openTicket
+    ? sellerChats.find((c) => c.vendorId === openTicket.vendor_id) ?? null
+    : null;
+
   /* ---- Render ------------------------------------------------------ */
   return (
     <main className="min-h-screen bg-[#F7F8FA] text-[#172033]">
@@ -833,11 +888,17 @@ export default function AdminPage() {
           )}
         </section>
 
-        {/* 3. Support tickets queue */}
+        {/* 3. Seller Chat — Messenger-style: seller list, tap to chat */}
         <section id="admin-7" className="mt-8">
-          <h2 className="text-lg font-bold text-slate-900">Seller Chat</h2><p className="mt-1 text-sm text-slate-500">Sellers message you from their dashboard — reply here and they see it in their chat box.</p>
+          <h2 className="text-lg font-bold text-slate-900">Seller Chat</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Sellers message you from their dashboard — tap a seller to open
+            the chat and reply.
+          </p>
           {loading && tickets.length === 0 ? (
-            <div className="mt-3"><ListSkeleton rows={3} /></div>
+            <div className="mt-3">
+              <ListSkeleton rows={3} />
+            </div>
           ) : tickets.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
               <p className="font-semibold text-slate-800">
@@ -847,161 +908,222 @@ export default function AdminPage() {
                 Seller chat messages will appear here.
               </p>
             </div>
+          ) : !openTicket || !openSeller ? (
+            /* ---- Seller list (one row per seller) ---- */
+            <div className="mt-3 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <ul className="divide-y divide-slate-100">
+                {sellerChats.map((c) => (
+                  <li key={c.vendorId}>
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenTicket(c.latest)}
+                      className="flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-slate-50 active:bg-slate-100"
+                    >
+                      <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#142B4A] text-lg font-bold text-white">
+                        {c.storeName.charAt(0).toUpperCase()}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-baseline justify-between gap-2">
+                          <span className="truncate font-semibold text-slate-900">
+                            {c.storeName}
+                          </span>
+                          <span className="shrink-0 text-xs text-slate-400">
+                            {formatChatTime(ticketTime(c.latest))}
+                          </span>
+                        </span>
+                        <span className="mt-0.5 flex items-center gap-2">
+                          <span
+                            className={`min-w-0 flex-1 truncate text-sm ${
+                              c.openCount > 0
+                                ? "font-semibold text-slate-800"
+                                : "text-slate-500"
+                            }`}
+                          >
+                            {c.latest.subject === "Admin Chat"
+                              ? c.latest.message
+                              : `${c.latest.subject} · ${c.latest.message}`}
+                          </span>
+                          {c.openCount > 0 && (
+                            <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-blue-600 px-1 text-[11px] font-bold text-white">
+                              {c.openCount}
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
           ) : (
-            <div className="mt-3 space-y-3">
-              {tickets.map((t) => {
-                const isOpen = openTicket?.id === t.id;
-                const storeName =
-                  t.vendors?.store_name ?? t.vendors?.store_slug ?? "Vendor";
-                return (
-                  <article
-                    key={t.id}
-                    className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200"
-                  >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-xs text-slate-500">
-                          {storeName}
-                          {t.vendors?.store_slug
-                            ? ` · ${t.vendors.store_slug}`
-                            : ""}
-                        </p>
-                        <p className="mt-0.5 font-semibold text-slate-900">
-                          {t.subject}
-                        </p>
-                        <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">
-                          {t.message}
-                        </p>
-                        <p className="mt-1 text-xs text-slate-500">
-                          {formatDateTime(t.created_at)}
-                        </p>
+            /* ---- One seller's chat thread ---- */
+            <div className="mt-3 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <div className="flex items-center gap-3 border-b border-slate-200 px-3 py-2.5">
+                <button
+                  type="button"
+                  aria-label="Back to seller list"
+                  onClick={() => void handleOpenTicket(openTicket)}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xl font-bold text-slate-700 hover:bg-slate-100"
+                >
+                  ←
+                </button>
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#142B4A] font-bold text-white">
+                  {openSeller.storeName.charAt(0).toUpperCase()}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold text-slate-900">
+                    {openSeller.storeName}
+                  </span>
+                  {openSeller.storeSlug && (
+                    <span className="block truncate text-xs text-slate-500">
+                      {openSeller.storeSlug}
+                    </span>
+                  )}
+                </span>
+                <span
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold capitalize ${statusPillClasses(openTicket.status)}`}
+                >
+                  {openTicket.status}
+                </span>
+              </div>
+
+              {openSeller.tickets.length > 1 && (
+                <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-2.5">
+                  {openSeller.tickets.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        if (t.id !== openTicket.id) void handleOpenTicket(t);
+                      }}
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold ring-1 ${
+                        t.id === openTicket.id
+                          ? "bg-[#142B4A] text-white ring-[#142B4A]"
+                          : "bg-white text-slate-600 ring-slate-200 hover:bg-slate-50"
+                      }`}
+                    >
+                      {t.subject} · {formatChatTime(ticketTime(t))}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div ref={threadBoxRef} className="max-h-[480px] space-y-3 overflow-y-auto px-4 py-4">
+                {threadLoading ? (
+                  <ChatSkeleton />
+                ) : (
+                  <>
+                    {openTicket.subject !== "Admin Chat" && (
+                      <p className="text-center text-xs font-semibold text-slate-400">
+                        {openTicket.subject}
+                      </p>
+                    )}
+                    {/* The ticket itself is the first message. */}
+                    <div className="flex flex-col items-start">
+                      <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-slate-100 px-3.5 py-2.5 text-sm text-slate-800">
+                        {openTicket.message}
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full px-3 py-1 text-xs font-bold capitalize ${statusPillClasses(t.status)}`}
-                      >
-                        {t.status}
+                      <span className="mt-1 text-[11px] text-slate-400">
+                        {formatDateTime(openTicket.created_at)}
                       </span>
                     </div>
+                    {thread.map((r) =>
+                      r.author_role === "admin" ? (
+                        <div key={r.id} className="flex flex-col items-end">
+                          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-blue-600 px-3.5 py-2.5 text-sm text-white">
+                            {r.body}
+                          </div>
+                          <span className="mt-1 text-[11px] text-slate-400">
+                            You · {formatDateTime(r.created_at)}
+                          </span>
+                        </div>
+                      ) : (
+                        <div key={r.id} className="flex flex-col items-start">
+                          <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-bl-md bg-slate-100 px-3.5 py-2.5 text-sm text-slate-800">
+                            {r.body}
+                          </div>
+                          <span className="mt-1 text-[11px] text-slate-400">
+                            {formatDateTime(r.created_at)}
+                          </span>
+                        </div>
+                      )
+                    )}
+                    {thread.length === 0 && (
+                      <p className="text-center text-sm text-slate-400">
+                        No replies yet.
+                      </p>
+                    )}
+                  </>
+                )}
+              </div>
 
-                    <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                      <button
-                        type="button"
-                        onClick={() => void handleOpenTicket(t)}
-                        className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-bold text-white"
-                      >
-                        {isOpen ? "Hide Thread" : "Open Chat & Reply"}
-                      </button>
-                      {t.status === "open" && (
+              {openTicket.status !== "closed" ? (
+                <div className="border-t border-slate-200 px-3 py-3">
+                  <div className="flex items-end gap-2">
+                    <label htmlFor={`reply-${openTicket.id}`} className="sr-only">
+                      Reply to seller
+                    </label>
+                    <textarea
+                      id={`reply-${openTicket.id}`}
+                      value={replyBody}
+                      onChange={(e) => setReplyBody(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey) {
+                          e.preventDefault();
+                          if (!replySending && replyBody.trim().length > 0) {
+                            void handleSendReply();
+                          }
+                        }
+                      }}
+                      rows={1}
+                      maxLength={2000}
+                      placeholder="Type a message…"
+                      className="max-h-28 min-w-0 flex-1 resize-none rounded-3xl border border-slate-300 bg-white px-4 py-2.5 text-sm"
+                    />
+                    <button
+                      type="button"
+                      disabled={replySending || replyBody.trim().length === 0}
+                      onClick={() => void handleSendReply()}
+                      className="shrink-0 rounded-full bg-blue-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                    >
+                      {replySending ? "Sending…" : "Send"}
+                    </button>
+                  </div>
+                  <div className="mt-2 flex items-center justify-between px-1">
+                    <span className="flex gap-3">
+                      {openTicket.status === "open" && (
                         <button
                           type="button"
-                          disabled={actionId === t.id}
+                          disabled={actionId === openTicket.id}
                           onClick={() =>
-                            void handleTicketStatus(t, "ticket_answered")
+                            void handleTicketStatus(openTicket, "ticket_answered")
                           }
-                          className="rounded-xl bg-blue-50 px-4 py-2.5 text-sm font-bold text-blue-700 ring-1 ring-blue-200 disabled:opacity-60"
+                          className="text-xs font-bold text-blue-700 disabled:opacity-60"
                         >
                           Mark Answered
                         </button>
                       )}
-                      {t.status !== "closed" && (
-                        <button
-                          type="button"
-                          disabled={actionId === t.id}
-                          onClick={() =>
-                            void handleTicketStatus(t, "ticket_close")
-                          }
-                          className="rounded-xl bg-slate-100 px-4 py-2.5 text-sm font-bold text-slate-700 disabled:opacity-60"
-                        >
-                          Close Ticket
-                        </button>
-                      )}
-                    </div>
-
-                    {isOpen && openTicket && (
-                      <div className="mt-4 border-t border-slate-200 pt-4">
-                        {threadLoading ? (
-                          <ChatSkeleton />
-                        ) : (
-                          <div className="space-y-3">
-                            {/* The ticket itself is the first message. */}
-                            <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200">
-                              <p className="text-xs font-bold text-slate-500">
-                                {storeName} ·{" "}
-                                {formatDateTime(openTicket.created_at)}
-                              </p>
-                              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">
-                                {openTicket.message}
-                              </p>
-                            </div>
-                            {thread.map((r) => (
-                              <div
-                                key={r.id}
-                                className={`rounded-xl p-3 ring-1 ${
-                                  r.author_role === "admin"
-                                    ? "bg-blue-50 ring-blue-200"
-                                    : "bg-slate-50 ring-slate-200"
-                                }`}
-                              >
-                                <p className="text-xs font-bold text-slate-500">
-                                  {r.author_role === "admin"
-                                    ? "Support"
-                                    : storeName}{" "}
-                                  · {formatDateTime(r.created_at)}
-                                </p>
-                                <p className="mt-1 whitespace-pre-wrap text-sm text-slate-800">
-                                  {r.body}
-                                </p>
-                              </div>
-                            ))}
-                            {thread.length === 0 && (
-                              <p className="text-sm text-slate-500">
-                                No replies yet.
-                              </p>
-                            )}
-                          </div>
-                        )}
-
-                        {openTicket.status !== "closed" ? (
-                          <div className="mt-4">
-                            <label
-                              htmlFor={`reply-${openTicket.id}`}
-                              className="text-xs font-medium text-slate-500"
-                            >
-                              Reply to seller
-                            </label>
-                            <textarea
-                              id={`reply-${openTicket.id}`}
-                              value={replyBody}
-                              onChange={(e) => setReplyBody(e.target.value)}
-                              rows={3}
-                              maxLength={2000}
-                              placeholder="Type a message…"
-                              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"
-                            />
-                            <p className="mt-1 text-right text-xs text-slate-400">
-                              {replyBody.length}/2000
-                            </p>
-                            <button
-                              type="button"
-                              disabled={
-                                replySending || replyBody.trim().length === 0
-                              }
-                              onClick={() => void handleSendReply()}
-                              className="mt-1 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60"
-                            >
-                              {replySending ? "Sending…" : "Send Reply"}
-                            </button>
-                          </div>
-                        ) : (
-                          <p className="mt-4 text-sm text-slate-500">
-                            This ticket is closed — no further replies.
-                          </p>
-                        )}
-                      </div>
-                    )}
-                  </article>
-                );
-              })}
+                      <button
+                        type="button"
+                        disabled={actionId === openTicket.id}
+                        onClick={() =>
+                          void handleTicketStatus(openTicket, "ticket_close")
+                        }
+                        className="text-xs font-bold text-slate-500 disabled:opacity-60"
+                      >
+                        Close Ticket
+                      </button>
+                    </span>
+                    <span className="text-[11px] text-slate-400">
+                      {replyBody.length}/2000
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="border-t border-slate-200 px-4 py-3 text-center text-sm text-slate-500">
+                  This ticket is closed — no further replies.
+                </p>
+              )}
             </div>
           )}
         </section>
