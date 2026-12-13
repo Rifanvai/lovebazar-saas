@@ -602,6 +602,33 @@ export function monthRanges(now: Date = new Date()): {
   };
 }
 
+/** Today (Asia/Dhaka) vs the same elapsed stretch of yesterday.
+ * Dhaka is UTC+6 year-round (no DST), so Dhaka midnight for the
+ * Dhaka calendar date containing `now` is Date.UTC(y, m-1, d) - 6h.
+ * The Dhaka Y/M/D come from Intl so a seller in any timezone still
+ * sees the Bangladesh day. today = [Dhaka midnight, now);
+ * yesterday = [yesterday Dhaka midnight, +same elapsed time) — a
+ * fair partial-day comparison, never partial vs full day. */
+export function dhakaDayRanges(now: Date = new Date()): {
+  today: DateRange;
+  yesterday: DateRange;
+} {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Dhaka",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? 0);
+  const start = new Date(Date.UTC(get("year"), get("month") - 1, get("day")) - 6 * 60 * 60 * 1000);
+  const elapsed = now.getTime() - start.getTime();
+  const yStart = new Date(start.getTime() - 24 * 60 * 60 * 1000);
+  return {
+    today: { start, end: now },
+    yesterday: { start: yStart, end: new Date(yStart.getTime() + elapsed) },
+  };
+}
+
 export type ChartFilter = "today" | "7d" | "30d" | "90d" | "year" | "custom";
 
 /** The selected range plus the immediately prior EQUAL-LENGTH range.

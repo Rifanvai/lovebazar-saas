@@ -43,7 +43,7 @@ import {
   StatCard,
   StatusPill,
 } from "./_lib/ui";
-import { ORDER_STATUS_CARDS, bucketSeries, chooseBucket, customersAcquiredInPeriod, deriveVipPhones, formatBdt, formatDate, growthPct, minutesSince, monthRanges, noRecentSalesProducts, productAmount, rangeForFilter, soldOrders, soldRevenue, splitCustomers, timeAgo } from "./_lib/helpers";
+import { ORDER_STATUS_CARDS, bucketSeries, chooseBucket, customersAcquiredInPeriod, deriveVipPhones, dhakaDayRanges, formatBdt, formatDate, growthPct, minutesSince, monthRanges, noRecentSalesProducts, productAmount, rangeForFilter, soldOrders, soldRevenue, splitCustomers, timeAgo } from "./_lib/helpers";
 import type { BucketPoint, ChartFilter, OrderStatusCardId } from "./_lib/helpers";
 import { LOW_STOCK_AT, FALLBACK_IMG } from "./_lib/types";
 /* M6 (§11): the notifications digest below is a READ of the existing
@@ -379,6 +379,22 @@ export default function DashboardOverviewPage() {
   const prevMonthOrders = orders.filter((o) => inMonthRange(o.created_at, prevMonth));
   const curRevenue = soldRevenue(curMonthOrders);
   const prevRevenue = soldRevenue(prevMonthOrders);
+  /* Today's Sales (Md request): real sold orders placed today in
+     Asia/Dhaka, same D12 sold definition + product revenue
+     (delivery excluded) as every other revenue number here.
+     Comparison is yesterday's same elapsed stretch (dhakaDayRanges). */
+  const dhakaDays = dhakaDayRanges(now);
+  const todayOrders = orders.filter((o) => inMonthRange(o.created_at, dhakaDays.today));
+  const yesterdayOrders = orders.filter((o) => inMonthRange(o.created_at, dhakaDays.yesterday));
+  const todaySales = soldRevenue(todayOrders);
+  const yesterdaySales = soldRevenue(yesterdayOrders);
+  const todaySoldCount = soldOrders(todayOrders).length;
+  const todayDhakaLabel = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Dhaka",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(now);
   const curDelivered = curMonthOrders.filter((o) => o.order_status === "delivered").length;
   const curCancelled = curMonthOrders.filter((o) => o.order_status === "cancelled").length;
   /* Card 3: active products only; "new this month" counts every
@@ -561,12 +577,31 @@ export default function DashboardOverviewPage() {
         </Card>
       )}
 
-      {/* ===== M2 (§05) KPI cards — exactly 4, this month vs last month.
+      {/* ===== M2 (§05) KPI cards — Today's Sales first, then 4 this-month vs last-month cards.
           No insight was deleted: delivery success rate, average order
           value, repeat buyers and products-live still live in the Store
           Performance card below; low-stock detail is on Card 3 + the
           existing Smart To-Dos. ===== */}
-      <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+      <section className="grid grid-cols-2 gap-3 xl:grid-cols-5">
+        <StatCard
+          className="col-span-2 xl:col-span-1"
+          icon={<Wallet size={15} />}
+          iconBg="#FFF1E6"
+          iconColor="#F85606"
+          label="Today's Sales"
+          value={formatBdt(todaySales)}
+          comparison={<GrowthComparison current={todaySales} previous={yesterdaySales} vs="vs yesterday" />}
+          sub={
+            <>
+              <span className="font-bold text-gray-700">
+                {todaySoldCount} sold order{todaySoldCount === 1 ? "" : "s"} today • {todayDhakaLabel} (Dhaka)
+              </span>
+              <br />
+              Product revenue, delivery excluded
+            </>
+          }
+        />
+
         <StatCard
           icon={<TrendingUp size={15} />}
           iconBg="#E6F7F3"

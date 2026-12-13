@@ -229,6 +229,7 @@ export function StatCard({
   value,
   comparison,
   sub,
+  className,
 }: {
   icon: ReactNode;
   iconBg: string;
@@ -241,9 +242,10 @@ export function StatCard({
      comparison (e.g. Active Products has no growth %). */
   comparison?: ReactNode;
   sub?: ReactNode;
+  className?: string;
 }) {
   return (
-    <Card className="p-4 sm:p-5">
+    <Card className={cn("p-4 sm:p-5", className)}>
       <p className="flex items-center gap-2 text-[12px] font-bold text-gray-500">
         <span
           className="flex h-8 w-8 items-center justify-center rounded-xl"
