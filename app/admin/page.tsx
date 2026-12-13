@@ -72,6 +72,7 @@ type Overview = {
   allOrders?: Array<{id:string;order_number:number;product:string;store:string;customer:string;phone:string|null;quantity:number;total:number;status:string;unlocked:boolean;payment:string;created_at:string}>;
   allProducts?: Array<{id:string;title:string;image:string|null;store:string;store_slug:string|null;slug:string;price:number;stock:number;is_active:boolean;created_at:string}>;
   customerList?: Array<{name:string;phone:string;orders:number;delivered:number;cancelled:number;spent:number;last:string}>;
+  allStores?: Array<{id:string;store_name:string|null;store_slug:string|null;owner:string|null;phone:string|null;credits:number;is_active:boolean;products:number;orders:number;revenue:number;created_at:string}>;
 };
 type FraudResult = {phone:string;total:number;delivered:number;cancelled:number;returned:number;successRate:number|null;isNew:boolean};
 type Stats = {
@@ -506,8 +507,8 @@ export default function AdminPage() {
           <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
-            {["Dashboard Overview","Best Selling Products","Pending Actions","All Orders","All Products","Customer List","Payment Requests","Seller Chat","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
-              <a key={m} href={"#admin-"+i} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
+            {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
+              <a key={m} href={href} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
           <p className="mt-auto text-xs text-white/50">Phase 1 · More modules coming one by one</p>
@@ -533,7 +534,7 @@ export default function AdminPage() {
         )}
 
         {/* 1. Revenue & analytics overview */}
-        <section className="mt-6">
+        <section id="admin-0" className="mt-6">
           <h2 className="text-lg font-bold text-slate-900">
             Platform Overview
           </h2>
@@ -655,7 +656,7 @@ export default function AdminPage() {
         </section>
 
 
-        {/* All Orders / All Products / Customer List */}
+        {/* All Orders / Customer List */}
         <section id="admin-3" className="mt-8">
           <h2 className="text-lg font-bold">All Orders</h2>
           <p className="text-xs text-[#64748B]">Latest 100 orders from every seller · locked customer phone stays hidden</p>
@@ -673,28 +674,6 @@ export default function AdminPage() {
                     <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(o.total)}</td>
                     <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${statusPillClasses(o.status)}`}>{o.status}</span></td>
                     <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(o.created_at)}</td>
-                  </tr>))}</tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <section id="admin-4" className="mt-8">
-          <h2 className="text-lg font-bold">All Products</h2>
-          <p className="text-xs text-[#64748B]">Latest 100 products from every seller</p>
-          {!overview?.allProducts?.length ? (
-            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No products yet</p></div>
-          ) : (
-            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
-              <table className="w-full min-w-[680px] text-left text-sm">
-                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Product</th><th className="px-4 py-3">Store</th><th className="px-4 py-3">Price</th><th className="px-4 py-3">Stock</th><th className="px-4 py-3">Status</th></tr></thead>
-                <tbody>{overview.allProducts.map(pr=>(
-                  <tr key={pr.id} className="border-b border-slate-100">
-                    <td className="px-4 py-3"><div className="flex items-center gap-3">{pr.image ? <img src={pr.image} alt="" className="h-10 w-10 rounded-lg object-cover"/> : <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs">No img</span>}{pr.store_slug ? <a className="font-semibold text-[#142B4A] underline" href={`/${pr.store_slug}/${pr.slug}`} target="_blank" rel="noreferrer">{pr.title}</a> : <span className="font-semibold">{pr.title}</span>}</div></td>
-                    <td className="px-4 py-3">{pr.store}</td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(pr.price)}</td>
-                    <td className="px-4 py-3">{pr.stock}</td>
-                    <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${pr.is_active?"bg-green-100 text-green-700":"bg-slate-100 text-slate-700"}`}>{pr.is_active?"Active":"Hidden"}</span></td>
                   </tr>))}</tbody>
               </table>
             </div>
@@ -1134,6 +1113,55 @@ export default function AdminPage() {
                     </tr>
                   ))}
                 </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* All Stores — every seller store, real data */}
+        <section id="admin-11" className="mt-8">
+          <h2 className="text-lg font-bold">All Stores</h2>
+          <p className="text-xs text-[#64748B]">Every seller store on Love Bazar · click a store name to open it · revenue counts delivered orders only</p>
+          {!overview?.allStores?.length ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No stores yet</p></div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Store</th><th className="px-4 py-3">Owner / Phone</th><th className="px-4 py-3">Products</th><th className="px-4 py-3">Orders</th><th className="px-4 py-3">Delivered Revenue</th><th className="px-4 py-3">Credits</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Joined</th></tr></thead>
+                <tbody>{overview.allStores.map(st=>(
+                  <tr key={st.id} className="border-b border-slate-100">
+                    <td className="px-4 py-3">{st.store_slug ? <a className="font-semibold text-[#142B4A] underline" href={`/${st.store_slug}`} target="_blank" rel="noreferrer">{st.store_name ?? st.store_slug}</a> : <span className="font-semibold">{st.store_name ?? "—"}</span>}<span className="block text-xs text-[#64748B]">/{st.store_slug ?? "—"}</span></td>
+                    <td className="px-4 py-3">{st.owner ?? "—"}<span className="block text-xs text-[#64748B]">{st.phone ?? "—"}</span></td>
+                    <td className="px-4 py-3 font-bold">{st.products}</td>
+                    <td className="px-4 py-3">{st.orders}</td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(st.revenue)}</td>
+                    <td className="px-4 py-3 font-bold text-orange-600">{st.credits}</td>
+                    <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${st.is_active?"bg-green-100 text-green-700":"bg-red-100 text-red-700"}`}>{st.is_active?"Active":"Suspended"}</span></td>
+                    <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(st.created_at)}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* All Products — kept at the very bottom */}
+        <section id="admin-4" className="mt-8">
+          <h2 className="text-lg font-bold">All Products</h2>
+          <p className="text-xs text-[#64748B]">Latest 100 products from every seller</p>
+          {!overview?.allProducts?.length ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No products yet</p></div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Product</th><th className="px-4 py-3">Store</th><th className="px-4 py-3">Price</th><th className="px-4 py-3">Stock</th><th className="px-4 py-3">Status</th></tr></thead>
+                <tbody>{overview.allProducts.map(pr=>(
+                  <tr key={pr.id} className="border-b border-slate-100">
+                    <td className="px-4 py-3"><div className="flex items-center gap-3">{pr.image ? <img src={pr.image} alt="" className="h-10 w-10 rounded-lg object-cover"/> : <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs">No img</span>}{pr.store_slug ? <a className="font-semibold text-[#142B4A] underline" href={`/${pr.store_slug}/${pr.slug}`} target="_blank" rel="noreferrer">{pr.title}</a> : <span className="font-semibold">{pr.title}</span>}</div></td>
+                    <td className="px-4 py-3">{pr.store}</td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(pr.price)}</td>
+                    <td className="px-4 py-3">{pr.stock}</td>
+                    <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${pr.is_active?"bg-green-100 text-green-700":"bg-slate-100 text-slate-700"}`}>{pr.is_active?"Active":"Hidden"}</span></td>
+                  </tr>))}</tbody>
               </table>
             </div>
           )}
