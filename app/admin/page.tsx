@@ -69,6 +69,9 @@ type Overview = {
   bestSelling: Array<{id:string;title:string;image:string|null;store_name:string|null;store_slug:string|null;slug:string|null;units:number;revenue:number;stock:number|null;is_active:boolean|null}>;
   recent: Array<{kind:string;label:string;at:string}>;
   newSellers: Array<{id:string;store_name:string|null;store_slug:string|null;is_active:boolean;created_at:string;referred:boolean}>;
+  allOrders?: Array<{id:string;order_number:number;product:string;store:string;customer:string;phone:string|null;quantity:number;total:number;status:string;unlocked:boolean;payment:string;created_at:string}>;
+  allProducts?: Array<{id:string;title:string;image:string|null;store:string;store_slug:string|null;slug:string;price:number;stock:number;is_active:boolean;created_at:string}>;
+  customerList?: Array<{name:string;phone:string;orders:number;delivered:number;cancelled:number;spent:number;last:string}>;
 };
 type FraudResult = {phone:string;total:number;delivered:number;cancelled:number;returned:number;successRate:number|null;isNew:boolean};
 type Stats = {
@@ -503,7 +506,7 @@ export default function AdminPage() {
           <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
-            {["Dashboard Overview","Best Selling Products","Pending Actions","Payment Requests","Seller Chat","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
+            {["Dashboard Overview","Best Selling Products","Pending Actions","All Orders","All Products","Customer List","Payment Requests","Seller Chat","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
               <a key={m} href={"#admin-"+i} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
@@ -621,10 +624,10 @@ export default function AdminPage() {
           <h2 id="admin-2" className="mt-8 text-lg font-bold">Pending Actions</h2>
           <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[
-              ["Payment Requests", overview?.pending.paymentRequests, "#admin-3"],
-              ["Seller Chat", overview?.pending.supportTickets, "#admin-4"],
-              ["Locked Orders", overview?.pending.lockedOrders, "#admin-2"],
-              ["Suspended Sellers", overview?.pending.suspendedSellers, "#admin-5"],
+              ["Payment Requests", overview?.pending.paymentRequests, "#admin-6"],
+              ["Seller Chat", overview?.pending.supportTickets, "#admin-7"],
+              ["Locked Orders", overview?.pending.lockedOrders, "#admin-3"],
+              ["Suspended Sellers", overview?.pending.suspendedSellers, "#admin-8"],
             ].map(([label,val,href])=>(
               <a key={label as string} href={href as string} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                 <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
@@ -651,9 +654,79 @@ export default function AdminPage() {
           </div>
         </section>
 
+
+        {/* All Orders / All Products / Customer List */}
+        <section id="admin-3" className="mt-8">
+          <h2 className="text-lg font-bold">All Orders</h2>
+          <p className="text-xs text-[#64748B]">Latest 100 orders from every seller · locked customer phone stays hidden</p>
+          {!overview?.allOrders?.length ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No orders yet</p></div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Order</th><th className="px-4 py-3">Product / Store</th><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Total</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Date</th></tr></thead>
+                <tbody>{overview.allOrders.map(o=>(
+                  <tr key={o.id} className="border-b border-slate-100">
+                    <td className="px-4 py-3 font-bold">#LB-{o.order_number}<span className="block text-xs font-normal text-[#64748B]">{o.unlocked?"Unlocked":"Locked"} · {o.payment}</span></td>
+                    <td className="px-4 py-3"><span className="font-semibold">{o.product}</span><span className="block text-xs text-[#64748B]">{o.store} · Qty {o.quantity}</span></td>
+                    <td className="px-4 py-3">{o.customer}<span className="block text-xs text-[#64748B]">{o.phone ?? "Phone hidden (locked)"}</span></td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(o.total)}</td>
+                    <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${statusPillClasses(o.status)}`}>{o.status}</span></td>
+                    <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(o.created_at)}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section id="admin-4" className="mt-8">
+          <h2 className="text-lg font-bold">All Products</h2>
+          <p className="text-xs text-[#64748B]">Latest 100 products from every seller</p>
+          {!overview?.allProducts?.length ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No products yet</p></div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Product</th><th className="px-4 py-3">Store</th><th className="px-4 py-3">Price</th><th className="px-4 py-3">Stock</th><th className="px-4 py-3">Status</th></tr></thead>
+                <tbody>{overview.allProducts.map(pr=>(
+                  <tr key={pr.id} className="border-b border-slate-100">
+                    <td className="px-4 py-3"><div className="flex items-center gap-3">{pr.image ? <img src={pr.image} alt="" className="h-10 w-10 rounded-lg object-cover"/> : <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs">No img</span>}{pr.store_slug ? <a className="font-semibold text-[#142B4A] underline" href={`/${pr.store_slug}/${pr.slug}`} target="_blank" rel="noreferrer">{pr.title}</a> : <span className="font-semibold">{pr.title}</span>}</div></td>
+                    <td className="px-4 py-3">{pr.store}</td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(pr.price)}</td>
+                    <td className="px-4 py-3">{pr.stock}</td>
+                    <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${pr.is_active?"bg-green-100 text-green-700":"bg-slate-100 text-slate-700"}`}>{pr.is_active?"Active":"Hidden"}</span></td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section id="admin-5" className="mt-8">
+          <h2 className="text-lg font-bold">Customer List</h2>
+          <p className="text-xs text-[#64748B]">Customers from real orders · spent counts delivered orders only</p>
+          {!overview?.customerList?.length ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No customers yet</p></div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[680px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]"><th className="px-4 py-3">Customer</th><th className="px-4 py-3">Orders</th><th className="px-4 py-3">Delivered</th><th className="px-4 py-3">Cancelled</th><th className="px-4 py-3">Spent</th><th className="px-4 py-3">Last Order</th></tr></thead>
+                <tbody>{overview.customerList.map(c=>(
+                  <tr key={c.phone} className="border-b border-slate-100">
+                    <td className="px-4 py-3"><span className="font-semibold">{c.name}</span><span className="block text-xs text-[#64748B]">{c.phone}</span></td>
+                    <td className="px-4 py-3 font-bold">{c.orders}</td>
+                    <td className="px-4 py-3">{c.delivered}</td>
+                    <td className="px-4 py-3">{c.cancelled}</td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(c.spent)}</td>
+                    <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(c.last)}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
         {/* Fraud Checker + Send Notification */}
         <section className="mt-8 grid gap-3 lg:grid-cols-2">
-          <div id="admin-6" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+          <div id="admin-9" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
             <h2 className="text-lg font-bold">Fraud Checker</h2>
             <p className="mt-1 text-sm text-[#64748B]">Check a customer mobile number before delivery.</p>
             <div className="mt-3 flex gap-2">
@@ -669,7 +742,7 @@ export default function AdminPage() {
                   <p className="col-span-4 font-bold">Success rate: {fraud.successRate===null?"—":fraud.successRate+"%"}</p>
                 </div>)}
           </div>
-          <div id="admin-7" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+          <div id="admin-10" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
             <h2 className="text-lg font-bold">Send Notification</h2>
             <select value={notifAudience} onChange={e=>setNotifAudience(e.target.value)} className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
               <option value="all_sellers">All Sellers</option><option value="specific_seller">Specific Seller</option>
@@ -690,7 +763,7 @@ export default function AdminPage() {
         </section>
 
         {/* 2. Credit recharge approval queue */}
-        <section id="admin-3" className="mt-8">
+        <section id="admin-6" className="mt-8">
           <h2 className="text-lg font-bold text-slate-900">
             Credit Recharge Approval Queue
           </h2>
@@ -780,7 +853,7 @@ export default function AdminPage() {
         </section>
 
         {/* 3. Support tickets queue */}
-        <section id="admin-4" className="mt-8">
+        <section id="admin-7" className="mt-8">
           <h2 className="text-lg font-bold text-slate-900">Seller Chat</h2><p className="mt-1 text-sm text-slate-500">Sellers message you from their dashboard — reply here and they see it in their chat box.</p>
           {loading && tickets.length === 0 ? (
             <div className="mt-3"><ListSkeleton rows={3} /></div>
@@ -953,7 +1026,7 @@ export default function AdminPage() {
         </section>
 
         {/* 4. Vendor management table */}
-        <section id="admin-5" className="mt-8">
+        <section id="admin-8" className="mt-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-900">
               Vendor Management

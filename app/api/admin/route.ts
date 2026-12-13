@@ -230,8 +230,8 @@ export async function GET(req: NextRequest) {
       const day = 86400000;
       const [vendorsR, productsR, ordersR, txR, ticketsR] = await Promise.all([
         service.from("vendors").select("id, store_name, store_slug, is_active, created_at, referred_by"),
-        service.from("products").select("id, title, vendor_id, stock_quantity, is_active, images, slug, regular_price, offer_price"),
-        service.from("orders").select("id, order_number, vendor_id, product_id, quantity, total_amount, delivery_charge, discount_amount, order_status, is_unlocked, customer_phone, created_at"),
+        service.from("products").select("id, title, vendor_id, stock_quantity, is_active, images, slug, regular_price, offer_price, created_at"),
+        service.from("orders").select("id, order_number, vendor_id, product_id, quantity, total_amount, delivery_charge, discount_amount, order_status, is_unlocked, customer_name, customer_phone, payment_method, created_at"),
         service.from("credit_transactions").select("amount, status, transaction_type, created_at").eq("transaction_type","recharge"),
         service.from("support_tickets").select("id, status, created_at"),
       ]);
@@ -281,6 +281,9 @@ export async function GET(req: NextRequest) {
           suspendedSellers: vendors.filter(v=>!v.is_active).length,
         },
         bestSelling, recent,
+        allOrders: orders.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,100).map(o=>{const pr:any=prodMap.get(o.product_id);const v:any=vendMap.get(o.vendor_id);return{id:o.id,order_number:o.order_number,product:pr?.title??"Deleted product",store:v?.store_name??v?.store_slug??"—",customer:o.customer_name??"—",phone:o.is_unlocked?o.customer_phone:null,quantity:o.quantity,total:o.total_amount,status:o.order_status,unlocked:o.is_unlocked,payment:o.payment_method,created_at:o.created_at};}),
+        allProducts: products.slice().sort((a:any,b:any)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,100).map((pr:any)=>{const v:any=vendMap.get(pr.vendor_id);return{id:pr.id,title:pr.title,image:Array.isArray(pr.images)?pr.images[0]??null:null,store:v?.store_name??v?.store_slug??"—",store_slug:v?.store_slug??null,slug:pr.slug,price:pr.offer_price??pr.regular_price,stock:pr.stock_quantity,is_active:pr.is_active,created_at:pr.created_at};}),
+        customerList: (()=>{const m=new Map<string,any>();for(const o of orders){if(!o.customer_phone)continue;const c=m.get(o.customer_phone)??{name:o.customer_name??"—",phone:o.customer_phone,orders:0,delivered:0,cancelled:0,spent:0,last:o.created_at};c.orders++;if(o.order_status==="delivered"){c.delivered++;c.spent+=Math.max(0,(o.total_amount??0)-(o.delivery_charge??0));}if(o.order_status==="cancelled")c.cancelled++;if(+new Date(o.created_at)>+new Date(c.last)){c.last=o.created_at;c.name=o.customer_name??c.name;}m.set(o.customer_phone,c);}return[...m.values()].sort((a,b)=>+new Date(b.last)-+new Date(a.last)).slice(0,100);})(),
         newSellers: vendors.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5)
           .map(v=>({id:v.id,store_name:v.store_name,store_slug:v.store_slug,is_active:v.is_active,created_at:v.created_at,referred:!!v.referred_by})),
       });
