@@ -4,7 +4,7 @@
    - Page navigations: network-first, offline.html fallback.
    - API / auth / dashboard data: network only — NEVER cached, so no
      authenticated or order data is ever stored on the device by the SW. */
-const CACHE = "love-bazar-v1";
+const CACHE = "love-bazar-v2";
 const OFFLINE_URL = "/offline.html";
 const PRECACHE = [OFFLINE_URL, "/manifest.webmanifest", "/icons/icon.svg", "/icons/icon-maskable.svg"];
 
