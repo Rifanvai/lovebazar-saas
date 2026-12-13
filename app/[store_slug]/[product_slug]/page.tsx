@@ -1917,15 +1917,22 @@ export default function ProductLandingPage() {
      * for the sticky header button and the landing-page renderer's
      * Order Now buttons. */
     sendLpEvent("cta_click");
-    /* Md (2026-12-12): reveal the hidden checkout form first (normal
-     * product page), then scroll it into view once it has rendered.
+    /* Md (2026-12-12, refined 2026-12-13): checkout is NOT a section
+     * appended below the product page / You May Also Like — scrolling
+     * the product page must never reach it. On the normal product
+     * page, revealing checkout replaces the product view with the
+     * checkout view (see the main render below), so jump to the top.
      * In LP mode the form is already visible, so this only scrolls. */
     if (!checkoutRevealed) {
       setCheckoutRevealed(true);
       window.setTimeout(() => {
-        document
-          .getElementById("order-form")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        if (lpMode) {
+          document
+            .getElementById("order-form")
+            ?.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          window.scrollTo({ top: 0 });
+        }
       }, 60);
       return;
     }
@@ -3375,7 +3382,7 @@ export default function ProductLandingPage() {
           <button
             type="button"
             onClick={() =>
-              showToast("No cart yet — Add to Cart and Buy Now open the order form below.")
+              showToast("No cart yet — Add to Cart and Buy Now open the order form.")
             }
             className="relative flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-md border border-gray-200 bg-white"
             aria-label="Cart"
@@ -3387,6 +3394,14 @@ export default function ProductLandingPage() {
       )}
 
       <main className="mx-auto w-full max-w-3xl px-3 pb-36 lg:max-w-6xl">
+        {/* Md (2026-12-13): once Buy Now / Add to Cart reveals
+            checkout on the normal product page, the product sections
+            (including You May Also Like) unmount and only the
+            checkout view shows — checkout is never reached by
+            scrolling the product page, and the two never stack on
+            one page. LP mode is unchanged. */}
+        {(!checkoutRevealed || lpMode) && (
+        <>
         {/* No breadcrumb: the reference product page has none. */}
         {/* (2) Product hero & media showcase */}
         {/* Landing-page mode (Module 6): when a published landing
@@ -4274,10 +4289,30 @@ export default function ProductLandingPage() {
           </section>
         )}
 
+        </>
+        )}
+
         {/* Checkout/order form: hidden until the customer taps
-            Buy Now or Add to Cart (Md, 2026-12-12). LP mode hosts
-            the same slot visibly inside the renderer above. */}
-        {!lpMode && checkoutRevealed && purchaseSlot}
+            Buy Now or Add to Cart (Md, 2026-12-12), then it replaces
+            the product view above instead of sitting below it
+            (Md, 2026-12-13). Back to product returns to the product
+            view with the form state kept. LP mode hosts the same
+            slot visibly inside the renderer above. */}
+        {!lpMode && checkoutRevealed && (
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setCheckoutRevealed(false);
+                window.scrollTo({ top: 0 });
+              }}
+              className="mt-3 text-[13px] font-bold text-gray-700"
+            >
+              ← Back to product
+            </button>
+            {purchaseSlot}
+          </>
+        )}
       </main>
 
       {/* Sticky bottom bar (non-LP only) — the reference page's fixed
