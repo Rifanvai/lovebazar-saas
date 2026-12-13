@@ -217,6 +217,8 @@ export default function AdminPage() {
     {}
   );
   const [confirmToggle, setConfirmToggle] = useState<VendorRow | null>(null);
+  const [showStores, setShowStores] = useState(false);
+  const [showProducts, setShowProducts] = useState(false);
 
   /* Ticket thread (one open at a time). */
   const [openTicket, setOpenTicket] = useState<SupportTicket | null>(null);
@@ -508,7 +510,7 @@ export default function AdminPage() {
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
             {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
-              <a key={m} href={href} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
+              <a key={m} href={href} onClick={()=>{ if(m==="All Stores") setShowStores(true); if(m==="All Products") setShowProducts(true); }} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
           <p className="mt-auto text-xs text-white/50">Phase 1 · More modules coming one by one</p>
@@ -1118,10 +1120,18 @@ export default function AdminPage() {
           )}
         </section>
 
-        {/* All Stores — every seller store, real data */}
-        <section id="admin-11" className="mt-8">
-          <h2 className="text-lg font-bold">All Stores</h2>
-          <p className="text-xs text-[#64748B]">Every seller store on Love Bazar · click a store name to open it · revenue counts delivered orders only</p>
+        {/* All Stores — inside its option, real data */}
+        <section id="admin-11" className="mt-4">
+          <button type="button" aria-expanded={showStores} onClick={()=>setShowStores(!showStores)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200">
+            <span className="text-lg font-bold">All Stores</span>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{overview?.allStores?.length ?? 0} stores</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={showStores?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+          </button>
+          {showStores && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Every seller store on Love Bazar · click a store name to open it · revenue counts delivered orders only</p>
           {!overview?.allStores?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No stores yet</p></div>
           ) : (
@@ -1142,12 +1152,21 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+          </>)}
         </section>
 
-        {/* All Products — kept at the very bottom */}
-        <section id="admin-4" className="mt-8">
-          <h2 className="text-lg font-bold">All Products</h2>
-          <p className="text-xs text-[#64748B]">Latest 100 products from every seller</p>
+        {/* All Products — kept at the very bottom, inside its option */}
+        <section id="admin-4" className="mt-4">
+          <button type="button" aria-expanded={showProducts} onClick={()=>setShowProducts(!showProducts)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200">
+            <span className="text-lg font-bold">All Products</span>
+            <span className="flex items-center gap-2">
+              <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{overview?.kpi.totalProducts ?? overview?.allProducts?.length ?? 0} products</span>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={showProducts?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
+            </span>
+          </button>
+          {showProducts && (<>
+          <p className="mt-2 text-xs text-[#64748B]">Latest 100 products from every seller</p>
           {!overview?.allProducts?.length ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200"><p className="font-semibold">No products yet</p></div>
           ) : (
@@ -1165,6 +1184,7 @@ export default function AdminPage() {
               </table>
             </div>
           )}
+          </>)}
         </section>
         </div>
       </div>
