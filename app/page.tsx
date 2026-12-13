@@ -394,7 +394,7 @@ export default function DarazCloneHomepage() {
   });
 
   const feedCard = (f: FeedCard, idx = 0) => (
-    <article key={f.key} className="mb-2 break-inside-avoid overflow-hidden rounded-lg border border-gray-200 bg-white">
+    <article key={f.key} className="lb-card lb-rise mb-2 break-inside-avoid overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: `${Math.min(idx, 11) * 45}ms` }}>
       <Link href={f.href} className="block">
         <div className={`relative w-full overflow-hidden ${f.aspect} bg-gray-100`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -528,9 +528,9 @@ export default function DarazCloneHomepage() {
         {/* ===== Section C: Quick-Action Icon Strip ===== */}
         <div className="flex gap-1 overflow-x-auto bg-white px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {QUICK_ACTIONS.map((a) => (
-            <button key={a.label} onClick={() => onQuickAction(a.label)} className={`flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center ${quick === a.label ? "bg-pink-50" : ""}`}>
+            <button key={a.label} onClick={() => onQuickAction(a.label)} className={`lb-quick flex min-w-[72px] shrink-0 flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-center ${quick === a.label ? "bg-pink-50" : ""}`}>
               <span
-                className="flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
+                className="lb-quick-icon flex h-9 w-9 items-center justify-center rounded-full text-[13px] font-extrabold"
                 style={{
                   backgroundColor: a.label === "12.12" || a.label === "Best Choice" ? YELLOW : a.label === "Mega Deals" ? "#E6F7F3" : "#FFF0F3",
                   color: a.label === "12.12" || a.label === "Best Choice" ? "#111" : PINK,
@@ -548,7 +548,7 @@ export default function DarazCloneHomepage() {
         {!isSearching && (
           <>
         {/* ===== Section D: New User Voucher Box ===== */}
-        <section className="mx-[10px] my-2 rounded-[10px] bg-white p-[10px]" style={{ border: "1.5px solid #FF85A1" }}>
+        <section className="lb-rise mx-[10px] my-2 rounded-[10px] bg-white p-[10px]" style={{ border: "1.5px solid #FF85A1" }}>
           <div className="flex items-center justify-between gap-2">
             <p className="text-[13px] font-bold text-gray-900">
               Welcome: 15% OFF + Free Delivery{" "}
@@ -589,7 +589,7 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Section E: Mega Campaign Hero Banner ===== */}
-        <section className="mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}>
+        <section className="lb-banner lb-shine mx-[10px] mb-2 overflow-hidden rounded-[10px] p-4 text-white" style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)", animationDelay: "60ms" }}>
           <div className="flex items-center justify-between gap-3">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-widest text-white/85">Love Bazar</p>
@@ -599,7 +599,7 @@ export default function DarazCloneHomepage() {
               </span>
             </div>
             <div className="shrink-0 text-center">
-              <div className="text-4xl">🛍️</div>
+              <div className="lb-float text-4xl">🛍️</div>
               <span className="mt-1 inline-block rounded-full bg-white px-2 py-0.5 text-[10px] font-extrabold" style={{ color: PINK }}>
                 ADD TO CART
               </span>
@@ -608,7 +608,7 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Section F: Daily Shera Deals ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+        <section className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
             <p className="text-[15px] font-bold text-gray-900">
               Daily Shera Deals{" "}
@@ -624,8 +624,8 @@ export default function DarazCloneHomepage() {
             <p className="mt-2 py-3 text-center text-[12px] text-gray-500">{realLoaded ? "No products yet — sellers are adding products." : ""}</p>
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
-            {dealProducts.map((d) => (
-              <Link key={d.id} href={`/${d.storeSlug}/${d.slug}`} className="block">
+            {dealProducts.map((d, di) => (
+              <Link key={d.id} href={`/${d.storeSlug}/${d.slug}`} className="lb-card lb-rise block overflow-hidden rounded-md" style={{ animationDelay: `${di * 60}ms` }}>
                 {d.img ? (
                   /* eslint-disable-next-line @next/next/no-img-element */
                   <img src={d.img} alt={d.title} className="aspect-square w-full rounded-md object-cover" loading="lazy" />
@@ -649,10 +649,10 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Section G: Flash Sale ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+        <section className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
             <p className="text-[15px] font-bold text-gray-900">
-              <Zap className="mr-1 inline h-4 w-4 align-[-2px]" style={{ color: ORANGE }} />
+              <Zap className="lb-zap mr-1 inline h-4 w-4 align-[-2px]" style={{ color: ORANGE }} />
               Flash Sale{" "}
               <span className="ml-1 inline-flex items-center gap-0.5 text-[13px] font-bold" style={{ color: PINK }}>
                 <span className="rounded bg-pink-100 px-1.5 py-0.5">{hh}</span>:
@@ -668,8 +668,8 @@ export default function DarazCloneHomepage() {
             <p className="mt-2 py-3 text-center text-[12px] text-gray-500">{realLoaded ? "No products yet — sellers are adding products." : ""}</p>
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
-            {flashProducts.map((f) => (
-              <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="block overflow-hidden rounded-lg border border-gray-200 bg-white">
+            {flashProducts.map((f, fi) => (
+              <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="lb-card lb-rise block overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: `${fi * 60}ms` }}>
                 <div className="relative">
                   {f.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
@@ -693,7 +693,7 @@ export default function DarazCloneHomepage() {
         </section>
 
         {/* ===== Section H: Top Ranking ===== */}
-        <section className="mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
+        <section className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
             <p className="text-[15px] font-bold text-gray-900">Top Ranking</p>
             <span className="text-[11px] font-bold" style={{ color: ORANGE }}>
@@ -705,7 +705,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {rankingProducts.map((r, i) => (
-              <Link key={r.id} href={`/${r.storeSlug}/${r.slug}`} className="block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white">
+              <Link key={r.id} href={`/${r.storeSlug}/${r.slug}`} className="lb-card lb-rise block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: `${i * 60}ms` }}>
                 <p className="truncate bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.categoryName ?? r.storeName}</p>
                 <div className="relative">
                   {r.img ? (
@@ -746,7 +746,7 @@ export default function DarazCloneHomepage() {
             <button
               key={t.key}
               onClick={() => { setQuick(null); setTab(t.key); }}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${!quick && tab === t.key ? "border-b-2" : "text-gray-500"}`}
+              className={`lb-tab shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${!quick && tab === t.key ? "border-b-2" : "text-gray-500"}`}
               style={!quick && tab === t.key ? { color: PINK, borderColor: PINK } : undefined}
             >
               {t.label}
