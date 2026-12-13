@@ -37,11 +37,11 @@ const ORANGE = "#F85606";
 
 /** One-tap messages a customer can send the seller about a product. */
 const QUICK_MESSAGES = [
-  "Assalamu Alaikum, is this product available?",
-  "What is the delivery charge?",
-  "How long will delivery take?",
-  "Is cash on delivery available?",
-  "Can you give me a discount?",
+  "আসসালামু আলাইকুম, এই প্রোডাক্টটি কি পাওয়া যাবে?",
+  "ডেলিভারি চার্জ কত?",
+  "ডেলিভারি পেতে কতদিন লাগবে?",
+  "ক্যাশ অন ডেলিভারি আছে কি?",
+  "কিছু ছাড় দেওয়া যাবে কি?",
 ];
 
 function QuickMessages({
@@ -422,8 +422,8 @@ export function ProductChatPanel({
               onChange={(e) => setMessage(e.target.value)}
               placeholder={
                 context.productTitle
-                  ? "Assalamu Alaikum, is this product available?"
-                  : "Assalamu Alaikum, I have a question about your store."
+                  ? "আসসালামু আলাইকুম, এই প্রোডাক্টটি কি পাওয়া যাবে?"
+                  : "আসসালামু আলাইকুম, আপনার স্টোর সম্পর্কে জানতে চাই।"
               }
               rows={3}
               maxLength={2000}
