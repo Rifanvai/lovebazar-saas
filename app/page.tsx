@@ -228,6 +228,7 @@ export default function DarazCloneHomepage() {
   const ss = String(countdown % 60).padStart(2, "0");
 
   const q = query.trim().toLowerCase();
+  const isSearching = query.trim().length > 0;
 
   /** Homepage sections + feed, deduped across the whole page
    * (Md, 2026-12-12): Daily Shera Deals, Flash Sale, Top Ranking
@@ -239,9 +240,119 @@ export default function DarazCloneHomepage() {
     () => allocateHomepageSections(realProducts, visitSeed),
     [realProducts, visitSeed]
   );
-  const dealProducts = sections.deals;
-  const flashProducts = sections.flash;
-  const rankingProducts = sections.ranking;
+  /* Rotating showcase (Md, 2026-12-13): Daily Shera / Flash /
+   * Top Ranking products change ONE BY ONE every few seconds with
+   * a flip animation, so the homepage feels alive. Each swap
+   * exchanges the slot's product with the head of the feed queue
+   * and sends the old product to the back of that queue, so no
+   * product ever repeats anywhere on the page (the feed below
+   * filters out whatever is currently visible in the sections).
+   * Pauses while searching, off-screen, touched/hovered, or when
+   * the visitor prefers reduced motion. */
+  const sectionSig = useMemo(
+    () =>
+      [...sections.deals, ...sections.flash, ...sections.ranking, ...sections.feed]
+        .map((p) => p.id)
+        .join(","),
+    [sections]
+  );
+  type RotState = {
+    sig: string;
+    deals: RealProduct[];
+    flash: RealProduct[];
+    ranking: RealProduct[];
+    queue: RealProduct[];
+    pointer: number;
+    tick: number;
+  };
+  const [rot, setRot] = useState<RotState>({
+    sig: "",
+    deals: [],
+    flash: [],
+    ranking: [],
+    queue: [],
+    pointer: 0,
+    tick: 0,
+  });
+  useEffect(() => {
+    setRot({
+      sig: sectionSig,
+      deals: sections.deals,
+      flash: sections.flash,
+      ranking: sections.ranking,
+      queue: sections.feed,
+      pointer: 0,
+      tick: 0,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sectionSig]);
+  const rotActive = rot.sig === sectionSig && sectionSig !== "";
+  const dealProducts = rotActive ? rot.deals : sections.deals;
+  const flashProducts = rotActive ? rot.flash : sections.flash;
+  const rankingProducts = rotActive ? rot.ranking : sections.ranking;
+  const rotTick = rotActive ? rot.tick : 0;
+  const visibleSectionIds = useMemo(
+    () =>
+      new Set(
+        [...dealProducts, ...flashProducts, ...rankingProducts].map(
+          (p) => p.id
+        )
+      ),
+    [dealProducts, flashProducts, rankingProducts]
+  );
+  const [rotPaused, setRotPaused] = useState(false);
+  const [rotVisible, setRotVisible] = useState(true);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const rotWrapRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    setReducedMotion(mq.matches);
+    const onChange = () => setReducedMotion(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
+  useEffect(() => {
+    const el = rotWrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") return;
+    const io = new IntersectionObserver(
+      (entries) => setRotVisible(entries.some((e) => e.isIntersecting)),
+      { threshold: 0.05 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [isSearching]);
+  useEffect(() => {
+    if (rotPaused || !rotVisible || reducedMotion || isSearching) return;
+    const id = window.setInterval(() => {
+      if (document.hidden) return;
+      setRot((prev) => {
+        if (prev.sig !== sectionSig || prev.queue.length === 0) return prev;
+        const slots: { group: "deals" | "flash" | "ranking"; idx: number }[] = [
+          ...prev.deals.map((_, idx) => ({ group: "deals" as const, idx })),
+          ...prev.flash.map((_, idx) => ({ group: "flash" as const, idx })),
+          // Only the first 3 ranking cards are on screen; rotate those.
+          ...prev.ranking
+            .slice(0, 3)
+            .map((_, idx) => ({ group: "ranking" as const, idx })),
+        ];
+        if (slots.length === 0) return prev;
+        const slot = slots[prev.pointer % slots.length];
+        const incoming = prev.queue[0];
+        const outgoing = prev[slot.group][slot.idx];
+        if (!incoming || !outgoing || incoming.id === outgoing.id) return prev;
+        const nextGroup = [...prev[slot.group]];
+        nextGroup[slot.idx] = incoming;
+        return {
+          ...prev,
+          [slot.group]: nextGroup,
+          queue: [...prev.queue.slice(1), outgoing],
+          pointer: prev.pointer + 1,
+          tick: prev.tick + 1,
+        };
+      });
+    }, 2400);
+    return () => window.clearInterval(id);
+  }, [rotPaused, rotVisible, reducedMotion, isSearching, sectionSig]);
 
   /** Real store products for the feed. The filter tabs filter this
    * real grid: For You shows the deduped feed remainder in this
@@ -308,8 +419,8 @@ export default function DarazCloneHomepage() {
     () =>
       q
         ? realMatched
-        : realMatched.filter((r) => !sections.sectionIds.has(r.id)),
-    [q, realMatched, sections]
+        : realMatched.filter((r) => !visibleSectionIds.has(r.id)),
+    [q, realMatched, visibleSectionIds]
   );
 
   const totalFound = realFiltered.length;
@@ -334,7 +445,6 @@ export default function DarazCloneHomepage() {
     showToast("Vouchers collected! 15% OFF + Free Delivery applied.");
   };
 
-  const isSearching = query.trim().length > 0;
 
   const goToDeals = () => {
     setQuick(null);
@@ -674,6 +784,13 @@ export default function DarazCloneHomepage() {
           </div>
         </section>
 
+        <div
+          ref={rotWrapRef}
+          onMouseEnter={() => setRotPaused(true)}
+          onMouseLeave={() => setRotPaused(false)}
+          onTouchStart={() => setRotPaused(true)}
+          onTouchEnd={() => setRotPaused(false)}
+        >
         {/* ===== Section F: Daily Shera Deals ===== */}
         <section className="lb-rise mx-[10px] mb-2 rounded-[10px] bg-white p-[10px]">
           <div className="flex items-center justify-between">
@@ -692,19 +809,22 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {dealProducts.map((d, di) => (
-              <Link key={d.id} href={`/${d.storeSlug}/${d.slug}`} className="lb-card lb-rise block overflow-hidden rounded-md" style={{ animationDelay: `${di * 60}ms` }}>
-                {d.img ? (
-                  /* eslint-disable-next-line @next/next/no-img-element */
-                  <img src={d.img} alt={d.title} className="aspect-square w-full rounded-md object-cover" loading="lazy" />
-                ) : (
-                  <span className="flex aspect-square w-full items-center justify-center rounded-md bg-gray-100 text-[11px] font-bold text-gray-400">
-                    No image
-                  </span>
-                )}
+              <Link key={`${d.id}-${di}`} href={`/${d.storeSlug}/${d.slug}`} className="lb-card lb-swap block overflow-hidden rounded-md" style={{ animationDelay: rotTick === 0 ? `${di * 70}ms` : "0ms" }}>
+                <div className="relative overflow-hidden rounded-md">
+                  {d.img ? (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={d.img} alt={d.title} className="lb-kenburns aspect-square w-full object-cover" style={{ animationDelay: `${-di * 1.7}s` }} loading="lazy" />
+                  ) : (
+                    <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-[11px] font-bold text-gray-400">
+                      No image
+                    </span>
+                  )}
+                  <span className="lb-shine-bar" style={{ animationDelay: `${di * 1.3}s` }} />
+                </div>
                 <div className="mt-1 flex items-center justify-between">
-                  <span className="text-[13px] font-bold text-gray-900">{formatTaka(d.price)}</span>
+                  <span key={d.id} className="lb-price text-[13px] font-bold text-gray-900">{formatTaka(d.price)}</span>
                   {d.discount > 0 && (
-                    <span className="rounded px-1 py-0.5 text-[10px] font-extrabold text-[#111]" style={{ backgroundColor: YELLOW }}>
+                    <span className="lb-badge inline-block rounded px-1 py-0.5 text-[10px] font-extrabold text-[#111]" style={{ backgroundColor: YELLOW, animationDelay: `${di * 0.3}s` }}>
                       -{d.discount}%
                     </span>
                   )}
@@ -736,23 +856,24 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {flashProducts.map((f, fi) => (
-              <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="lb-card lb-rise block overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: `${fi * 60}ms` }}>
-                <div className="relative">
+              <Link key={`${f.id}-${fi}`} href={`/${f.storeSlug}/${f.slug}`} className="lb-card lb-swap block overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${fi * 70}ms` : "0ms" }}>
+                <div className="relative overflow-hidden">
                   {f.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
-                    <img src={f.img} alt={f.title} className="aspect-square w-full rounded-md object-cover" loading="lazy" />
+                    <img src={f.img} alt={f.title} className="lb-kenburns aspect-square w-full object-cover" style={{ animationDelay: `${-fi * 1.7 - 0.8}s` }} loading="lazy" />
                   ) : (
-                    <span className="flex aspect-square w-full items-center justify-center rounded-md bg-gray-100 text-[11px] font-bold text-gray-400">
+                    <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-[11px] font-bold text-gray-400">
                       No image
                     </span>
                   )}
+                  <span className="lb-shine-bar" style={{ animationDelay: `${fi * 1.3 + 0.6}s` }} />
                   {f.discount > 0 && (
-                    <span className="absolute left-1 top-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-white" style={{ backgroundColor: PINK }}>
+                    <span className="lb-badge absolute left-1 top-1 rounded px-1 py-0.5 text-[10px] font-extrabold text-white" style={{ backgroundColor: PINK, animationDelay: `${fi * 0.3}s` }}>
                       -{f.discount}%
                     </span>
                   )}
                 </div>
-                <p className="px-1.5 pb-1.5 pt-1 text-[13px] font-bold text-gray-900">{formatTaka(f.price)}</p>
+                <p className="px-1.5 pb-1.5 pt-1 text-[13px] font-bold text-gray-900"><span key={f.id} className="lb-price">{formatTaka(f.price)}</span></p>
               </Link>
             ))}
           </div>
@@ -772,18 +893,19 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {rankingProducts.map((r, i) => (
-              <Link key={r.id} href={`/${r.storeSlug}/${r.slug}`} className="lb-card lb-rise block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: `${i * 60}ms` }}>
+              <Link key={`${r.id}-${i}`} href={`/${r.storeSlug}/${r.slug}`} className="lb-card lb-swap block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${i * 70}ms` : "0ms" }}>
                 <p className="truncate bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.categoryName ?? r.storeName}</p>
-                <div className="relative">
+                <div className="relative overflow-hidden">
                   {r.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
-                    <img src={r.img} alt={r.title} className="aspect-square w-full object-cover" loading="lazy" />
+                    <img src={r.img} alt={r.title} className="lb-kenburns aspect-square w-full object-cover" style={{ animationDelay: `${-i * 1.7 - 1.6}s` }} loading="lazy" />
                   ) : (
                     <span className="flex aspect-square w-full items-center justify-center bg-gray-100 text-[11px] font-bold text-gray-400">
                       No image
                     </span>
                   )}
-                  <span className="absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-yellow-400 text-[11px] font-extrabold text-black shadow">
+                  <span className="lb-shine-bar" style={{ animationDelay: `${i * 1.3 + 1.2}s` }} />
+                  <span className="lb-badge absolute left-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-yellow-400 text-[11px] font-extrabold text-black shadow" style={{ animationDelay: `${i * 0.3}s` }}>
                     #{i + 1}
                   </span>
                 </div>
@@ -792,6 +914,7 @@ export default function DarazCloneHomepage() {
           </div>
           )}
         </section>
+        </div>
           </>
         )}
 
