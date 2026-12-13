@@ -153,14 +153,36 @@ export async function GET(req: NextRequest) {
     }
 
     if (type === "queue") {
+      // No PostgREST embed: merge the vendor in JS (same pattern as
+      // overview) so a relationship-cache problem can never silently
+      // empty this list.
       const { data, error } = await service
         .from("credit_transactions")
-        .select("*, vendors(full_name, store_slug)")
+        .select("*")
         .eq("transaction_type", "recharge")
         .eq("status", "pending")
         .order("created_at", { ascending: true });
       if (error) throw error;
-      return NextResponse.json({ queue: data ?? [] });
+      const rows = data ?? [];
+      const ids = [...new Set(rows.map((r) => r.vendor_id).filter(Boolean))];
+      const { data: vrows } = ids.length
+        ? await service
+            .from("vendors")
+            .select("id, full_name, store_slug")
+            .in("id", ids)
+        : { data: [] };
+      const vmap = new Map((vrows ?? []).map((v) => [v.id, v]));
+      return NextResponse.json({
+        queue: rows.map((r) => ({
+          ...r,
+          vendors: vmap.get(r.vendor_id)
+            ? {
+                full_name: vmap.get(r.vendor_id)!.full_name,
+                store_slug: vmap.get(r.vendor_id)!.store_slug,
+              }
+            : null,
+        })),
+      });
     }
 
     if (type === "vendors") {
@@ -199,12 +221,46 @@ export async function GET(req: NextRequest) {
     }
 
     if (type === "tickets") {
+      // Seller Chat list. No PostgREST embed: merge the vendor in JS
+      // (same pattern as overview) so a relationship-cache problem can
+      // never silently empty the chat list. NOTE: support_tickets was
+      // created in migration 0007 with grants only to `authenticated`;
+      // the service role needs its own grant (migration 0029) or this
+      // select fails with "permission denied" while sellers can still
+      // send messages fine from their dashboard.
       const { data, error } = await service
         .from("support_tickets")
-        .select("*, vendors(store_name, store_slug)")
+        .select("*")
         .order("created_at", { ascending: false });
-      if (error) throw error;
-      return NextResponse.json({ tickets: data ?? [] });
+      if (error) {
+        throw new Error(
+          /permission denied/i.test(error.message)
+            ? "Seller chat permission missing — run migration 0029 (grant on support_tickets) in the Supabase SQL Editor. (" +
+              error.message +
+              ")"
+            : error.message
+        );
+      }
+      const rows = data ?? [];
+      const ids = [...new Set(rows.map((r) => r.vendor_id).filter(Boolean))];
+      const { data: vrows } = ids.length
+        ? await service
+            .from("vendors")
+            .select("id, store_name, store_slug")
+            .in("id", ids)
+        : { data: [] };
+      const vmap = new Map((vrows ?? []).map((v) => [v.id, v]));
+      return NextResponse.json({
+        tickets: rows.map((r) => ({
+          ...r,
+          vendors: vmap.get(r.vendor_id)
+            ? {
+                store_name: vmap.get(r.vendor_id)!.store_name,
+                store_slug: vmap.get(r.vendor_id)!.store_slug,
+              }
+            : null,
+        })),
+      });
     }
 
     if (type === "ticket_replies") {

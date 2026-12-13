@@ -234,6 +234,7 @@ export default function AdminPage() {
   const [queue, setQueue] = useState<RechargeRequest[]>([]);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [ticketsError, setTicketsError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -274,8 +275,17 @@ export default function AdminPage() {
   }, []);
 
   const loadTickets = useCallback(async () => {
-    const json = await adminFetch("/api/admin?type=tickets");
-    setTickets((json.tickets as SupportTicket[] | undefined) ?? []);
+    // Never swallow this error: a failed load must not look like
+    // "No seller messages yet" (that hid real seller messages).
+    try {
+      const json = await adminFetch("/api/admin?type=tickets");
+      setTickets((json.tickets as SupportTicket[] | undefined) ?? []);
+      setTicketsError(null);
+    } catch (e) {
+      setTicketsError(
+        e instanceof Error ? e.message : "Could not load seller messages."
+      );
+    }
   }, []);
 
   const loadThread = useCallback(async (ticketId: string) => {
@@ -317,6 +327,18 @@ export default function AdminPage() {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  /* Seller Chat stays fresh: new seller messages appear without a
+     manual page refresh (poll + refocus, same as the seller side). */
+  useEffect(() => {
+    const onFocus = () => void loadTickets();
+    window.addEventListener("focus", onFocus);
+    const id = window.setInterval(() => void loadTickets(), 30000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      window.clearInterval(id);
+    };
+  }, [loadTickets]);
 
   /* ---- Vendor search (client-side over the loaded list) ------------ */
   const filteredVendors = useMemo(() => {
@@ -892,7 +914,7 @@ export default function AdminPage() {
 
         {/* 3. Seller Chat — Messenger-style: seller list, tap to chat */}
         <section id="admin-7" className="mt-4">
-          <OptionRow title="Seller Chat" badge={tickets.filter(t=>t.status==="open").length ? `${tickets.filter(t=>t.status==="open").length} open` : undefined} open={!!openSections["admin-7"]} onToggle={()=>toggleSection("admin-7")} />
+          <OptionRow title="Seller Chat" badge={tickets.filter(t=>t.status==="open").length ? `${tickets.filter(t=>t.status==="open").length} open` : undefined} open={!!openSections["admin-7"]} onToggle={()=>{ if (!openSections["admin-7"]) void loadTickets(); toggleSection("admin-7"); }} />
           {openSections["admin-7"] && (<>
           <p className="mt-2 text-sm text-slate-500">
             Sellers message you from their dashboard — tap a seller to open
@@ -904,12 +926,30 @@ export default function AdminPage() {
             </div>
           ) : tickets.length === 0 ? (
             <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
-              <p className="font-semibold text-slate-800">
-                No seller messages yet
-              </p>
-              <p className="mt-1 text-sm text-slate-500">
-                Seller chat messages will appear here.
-              </p>
+              {ticketsError ? (
+                <>
+                  <p className="font-semibold text-red-700">
+                    Could not load seller messages
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">{ticketsError}</p>
+                  <button
+                    type="button"
+                    onClick={() => void loadTickets()}
+                    className="mt-3 rounded-full bg-[#F97316] px-4 py-2 text-sm font-bold text-white"
+                  >
+                    Try again
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-slate-800">
+                    No seller messages yet
+                  </p>
+                  <p className="mt-1 text-sm text-slate-500">
+                    Seller chat messages will appear here.
+                  </p>
+                </>
+              )}
             </div>
           ) : !openTicket || !openSeller ? (
             /* ---- Seller list (one row per seller) ---- */
