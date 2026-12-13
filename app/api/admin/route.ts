@@ -241,7 +241,6 @@ export async function GET(req: NextRequest) {
       const approved = txs.filter(t=>["approved","completed"].includes(t.status));
       const creditsSold = approved.reduce((a,t)=>a+(t.amount??0),0);
       const customers = new Set(orders.map(o=>o.customer_phone).filter(Boolean));
-      const inDays = (iso:string,d:number)=> now - new Date(iso).getTime() < d*day;
       // Best selling: delivered only, net of returns (returned excluded)
       const prodMap = new Map(products.map(pr=>[pr.id,pr]));
       const vendMap = new Map(vendors.map(v=>[v.id,v]));
@@ -263,17 +262,56 @@ export async function GET(req: NextRequest) {
         ...vendors.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5).map(v=>({kind:"New seller",label:v.store_name??v.store_slug??"Seller",at:v.created_at})),
         ...orders.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5).map(o=>({kind:"New order",label:"#LB-"+o.order_number,at:o.created_at})),
       ].sort((a,b)=>+new Date(b.at)-+new Date(a.at)).slice(0,8);
+      // KPI period breakdowns (Md: tap a KPI box -> Today / 7 days /
+      // 30 days). Dhaka calendar days: today = since Dhaka midnight,
+      // 7 days = today + previous 6 days, 30 days = today + previous
+      // 29 days (same boundaries as the seller dashboard). Flow metrics
+      // (revenue, credits, orders, returns) count activity in the
+      // period; total-style metrics (sellers, active vendors, products,
+      // referral signups) count new/added in the period; customers are
+      // distinct phones that ordered in the period. All real rows.
+      const dhakaParts = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Dhaka", year: "numeric", month: "2-digit", day: "2-digit",
+      }).formatToParts(new Date(now));
+      const dget = (t: string) => Number(dhakaParts.find((x) => x.type === t)?.value ?? 0);
+      const dhakaMidnight = Date.UTC(dget("year"), dget("month") - 1, dget("day")) - 6 * 60 * 60 * 1000;
+      const periodStarts = {
+        today: dhakaMidnight,
+        days7: dhakaMidnight - 6 * day,
+        days30: dhakaMidnight - 29 * day,
+      };
+      const inPeriod = (iso: string, start: number) => {
+        const t = new Date(iso).getTime();
+        return t >= start && t <= now;
+      };
+      const periodOf = (fn: (start: number) => number) => ({
+        today: fn(periodStarts.today),
+        days7: fn(periodStarts.days7),
+        days30: fn(periodStarts.days30),
+      });
+      const periods = {
+        revenue: periodOf((st) => approved.filter((t) => inPeriod(t.created_at, st)).reduce((a, t) => a + (t.amount ?? 0), 0) * 5),
+        creditsSold: periodOf((st) => approved.filter((t) => inPeriod(t.created_at, st)).reduce((a, t) => a + (t.amount ?? 0), 0)),
+        activeVendors: periodOf((st) => vendors.filter((v) => v.is_active && inPeriod(v.created_at, st)).length),
+        orders: periodOf((st) => orders.filter((o) => inPeriod(o.created_at, st)).length),
+        sellers: periodOf((st) => vendors.filter((v) => inPeriod(v.created_at, st)).length),
+        customers: periodOf((st) => new Set(orders.filter((o) => inPeriod(o.created_at, st)).map((o) => o.customer_phone).filter(Boolean)).size),
+        products: periodOf((st) => products.filter((pr) => inPeriod(pr.created_at, st)).length),
+        returns: periodOf((st) => orders.filter((o) => o.order_status === "returned" && inPeriod(o.created_at, st)).length),
+        referralSignups: periodOf((st) => vendors.filter((v) => v.referred_by && inPeriod(v.created_at, st)).length),
+      };
       return NextResponse.json({
         kpi: {
           totalRevenue: creditsSold*5, totalCreditsSold: creditsSold,
           totalSellers: vendors.length, activeSellers: vendors.filter(v=>v.is_active).length,
           totalCustomers: customers.size, totalProducts: products.length,
           totalOrders: orders.length, totalReturns: orders.filter(o=>o.order_status==="returned").length,
-          newSellersToday: vendors.filter(v=>inDays(v.created_at,1)).length,
-          newSellersWeek: vendors.filter(v=>inDays(v.created_at,7)).length,
-          newSellersMonth: vendors.filter(v=>inDays(v.created_at,30)).length,
+          newSellersToday: periods.sellers.today,
+          newSellersWeek: periods.sellers.days7,
+          newSellersMonth: periods.sellers.days30,
           referralSignups: vendors.filter(v=>v.referred_by).length,
         },
+        periods,
         pending: {
           paymentRequests: txs.filter(t=>t.status==="pending").length,
           supportTickets: tickets.filter(t=>t.status==="open").length,

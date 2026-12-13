@@ -1,5 +1,5 @@
 "use client";
-import { ListSkeleton, ChatSkeleton } from "@/components/skeleton";
+import { CardSkeleton, ListSkeleton, ChatSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Part 5: Super Admin Panel (Platform Owner Control)
@@ -16,6 +16,8 @@ import { ListSkeleton, ChatSkeleton } from "@/components/skeleton";
  * session token against the same ADMIN_EMAILS allowlist.
  *
  * Sections:
+ *  1. Platform Overview (KPI boxes — tap a box for Today / 7 days /
+ *     30 days breakdown).
  *  2. Credit Recharge Approval Queue (pending bKash/Nagad requests —
  *     "Approve & Add Credits" is atomic via the approve_credit_recharge
  *     RPC; "Reject" for invalid TrxIDs).
@@ -64,6 +66,7 @@ function getSupabase(): SupabaseClient {
 
 type Overview = {
   kpi: Record<string, number>;
+  periods?: Record<string, { today: number; days7: number; days30: number }>;
   pending: Record<string, number>;
   bestSelling: Array<{id:string;title:string;image:string|null;store_name:string|null;store_slug:string|null;slug:string|null;units:number;revenue:number;stock:number|null;is_active:boolean|null}>;
   recent: Array<{kind:string;label:string;at:string}>;
@@ -220,6 +223,7 @@ function OptionRow({title,badge,open,onToggle}:{title:string;badge?:string;open:
 
 export default function AdminPage() {
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [selectedKpi, setSelectedKpi] = useState<{ label: string; money?: boolean; total: number; periodKey: string } | null>(null);
   const [fraudPhone, setFraudPhone] = useState("");
   const [fraud, setFraud] = useState<FraudResult | null>(null);
   const [notifTitle, setNotifTitle] = useState("");
@@ -240,7 +244,7 @@ export default function AdminPage() {
     {}
   );
   const [confirmToggle, setConfirmToggle] = useState<VendorRow | null>(null);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ "admin-0": true });
   const toggleSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: !prev[id] }));
   const openSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: true }));
 
@@ -561,7 +565,7 @@ export default function AdminPage() {
           <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
-            {([["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
+            {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
               <a key={m} href={href} onClick={()=>openSection(href.slice(1))} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
@@ -588,7 +592,50 @@ export default function AdminPage() {
         )}
 
 
-        <section id="admin-1" className="mt-6">
+        {/* 1. Platform Overview — KPI boxes; tap a box for Today / 7 / 30 days */}
+        <section id="admin-0" className="mt-6">
+          <OptionRow title="Platform Overview" open={!!openSections["admin-0"]} onToggle={()=>toggleSection("admin-0")} />
+          {openSections["admin-0"] && (<>
+          {loading && !overview ? (
+            <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4"><CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton /></div>
+          ) : (
+            <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {([
+                { label: "Total Revenue (BDT)", money: true, total: overview?.kpi.totalRevenue ?? 0, periodKey: "revenue" },
+                { label: "Total Credits Sold", total: overview?.kpi.totalCreditsSold ?? 0, periodKey: "creditsSold" },
+                { label: "Total Active Vendors", total: overview?.kpi.activeSellers ?? 0, periodKey: "activeVendors" },
+                { label: "Total Platform Orders", total: overview?.kpi.totalOrders ?? 0, periodKey: "orders" },
+                { label: "Total Sellers", total: overview?.kpi.totalSellers ?? 0, periodKey: "sellers" },
+                { label: "Total Customers", total: overview?.kpi.totalCustomers ?? 0, periodKey: "customers" },
+                { label: "Total Products", total: overview?.kpi.totalProducts ?? 0, periodKey: "products" },
+                { label: "Total Returns", total: overview?.kpi.totalReturns ?? 0, periodKey: "returns" },
+                { label: "New Sellers Today", total: overview?.periods?.sellers?.today ?? overview?.kpi.newSellersToday ?? 0, periodKey: "sellers" },
+                { label: "New This Week", total: overview?.periods?.sellers?.days7 ?? overview?.kpi.newSellersWeek ?? 0, periodKey: "sellers" },
+                { label: "New This Month", total: overview?.periods?.sellers?.days30 ?? overview?.kpi.newSellersMonth ?? 0, periodKey: "sellers" },
+                { label: "Referral Signups", total: overview?.kpi.referralSignups ?? 0, periodKey: "referralSignups" },
+              ] as const).map((box) => (
+                <button
+                  key={box.label}
+                  type="button"
+                  onClick={() => setSelectedKpi({ label: box.label, money: "money" in box ? box.money : undefined, total: box.total, periodKey: box.periodKey })}
+                  className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-orange-200"
+                >
+                  <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{box.label}</p>
+                  <p className="mt-1 text-2xl font-bold text-slate-900">
+                    {"money" in box && box.money ? formatTaka(box.total) : Number(box.total).toLocaleString("en-IN")}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-[#008B74]">
+                    Today: {"money" in box && box.money ? formatTaka(overview?.periods?.[box.periodKey]?.today ?? 0) : Number(overview?.periods?.[box.periodKey]?.today ?? 0).toLocaleString("en-IN")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-[#64748B]">Tap for 7 days / 30 days ›</p>
+                </button>
+              ))}
+            </div>
+          )}
+          </>)}
+        </section>
+
+        <section id="admin-1" className="mt-4">
           <OptionRow title="Best Selling Products" badge={overview?.bestSelling?.length ? `${overview.bestSelling.length} products` : undefined} open={!!openSections["admin-1"]} onToggle={()=>toggleSection("admin-1")} />
           {openSections["admin-1"] && (<>
           <p className="mt-2 text-xs text-[#64748B]">Delivered orders only · revenue excludes delivery charge</p>
@@ -1253,6 +1300,44 @@ export default function AdminPage() {
         </section>
         </div>
       </div>
+
+
+      {/* KPI breakdown — Today / 7 days / 30 days */}
+      {selectedKpi && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedKpi(null)}
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl" onClick={(e) => e.stopPropagation()}>
+            <h2 className="text-lg font-bold text-slate-900">{selectedKpi.label}</h2>
+            <div className="mt-4 space-y-2">
+              {([
+                ["Today", overview?.periods?.[selectedKpi.periodKey]?.today ?? 0],
+                ["Last 7 Days", overview?.periods?.[selectedKpi.periodKey]?.days7 ?? 0],
+                ["Last 30 Days", overview?.periods?.[selectedKpi.periodKey]?.days30 ?? 0],
+                ["All Time", selectedKpi.total],
+              ] as const).map(([label, val]) => (
+                <div key={label} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200">
+                  <span className="text-sm font-semibold text-slate-700">{label}</span>
+                  <span className="text-base font-bold text-[#F97316]">
+                    {selectedKpi.money ? formatTaka(val) : Number(val).toLocaleString("en-IN")}
+                  </span>
+                </div>
+              ))}
+            </div>
+            <p className="mt-3 text-xs text-[#64748B]">7 days = today + previous 6 days, 30 days = today + previous 29 days (Dhaka time). Total-style boxes count new/added in the period.</p>
+            <button
+              type="button"
+              onClick={() => setSelectedKpi(null)}
+              className="mt-5 w-full rounded-xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-700"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Suspend / Activate confirmation */}
       {confirmToggle && (
