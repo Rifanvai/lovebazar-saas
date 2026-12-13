@@ -230,7 +230,7 @@ export async function GET(req: NextRequest) {
       const day = 86400000;
       const [vendorsR, productsR, ordersR, txR, ticketsR] = await Promise.all([
         service.from("vendors").select("id, store_name, store_slug, is_active, created_at, referred_by"),
-        service.from("products").select("id, title, vendor_id, stock_quantity, is_active, images, slug, price, offer_price"),
+        service.from("products").select("id, title, vendor_id, stock_quantity, is_active, images, slug, regular_price, offer_price"),
         service.from("orders").select("id, order_number, vendor_id, product_id, quantity, total_amount, delivery_charge, discount_amount, order_status, is_unlocked, customer_phone, created_at"),
         service.from("credit_transactions").select("amount, status, transaction_type, created_at").eq("transaction_type","recharge"),
         service.from("support_tickets").select("id, status, created_at"),
