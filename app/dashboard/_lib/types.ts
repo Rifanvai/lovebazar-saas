@@ -55,7 +55,7 @@ export const RESERVED_SLUGS = [
 
 // Admin bKash / Nagad numbers vendors send recharge money to.
 // TODO (Md): replace with the real admin numbers before real sellers recharge.
-export const ADMIN_BKASH_NUMBER = "01XXXXXXXXX";
+export const ADMIN_BKASH_NUMBER = "01703150763";
 export const ADMIN_NAGAD_NUMBER = "01XXXXXXXXX";
 
 export const BD_MOBILE_RE = /^01[3-9]\d{8}$/;

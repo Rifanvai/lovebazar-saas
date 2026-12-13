@@ -858,8 +858,8 @@ function RechargeModal() {
 
             <div>
               <p className="text-[12px] font-bold text-gray-600">Pay via</p>
-              <div className="mt-1.5 grid grid-cols-2 gap-2">
-                {(["bkash", "nagad"] as const).map((m) => (
+              <div className="mt-1.5 grid grid-cols-1 gap-2">
+                {(["bkash"] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
