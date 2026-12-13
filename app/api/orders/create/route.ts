@@ -147,7 +147,15 @@ function round2(n: number) {
   return Math.round(n * 100) / 100;
 }
 
+const ipOrders = new Map<string, number[]>();
 export async function POST(req: NextRequest) {
+  const ip = (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "unknown";
+  const nowIp = Date.now();
+  const hits = (ipOrders.get(ip) || []).filter((t) => nowIp - t < 24*60*60*1000);
+  if (hits.length >= 5) {
+    return NextResponse.json({ success: false, error: "Too many orders from this device today. / এই ডিভাইস থেকে আজ অনেক অর্ডার হয়েছে।" }, { status: 429 });
+  }
+  hits.push(nowIp); ipOrders.set(ip, hits);
   let body: OrderBody;
   try {
     body = (await req.json()) as OrderBody;
