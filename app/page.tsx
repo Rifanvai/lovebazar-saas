@@ -609,9 +609,9 @@ export default function DarazCloneHomepage() {
         }
       >
         {/* ===== Section A: Sticky Search Header ===== */}
-        <header className="sticky top-0 z-50 bg-white px-3 py-2">
+        <header className="sticky top-0 z-50 px-3 py-2" style={{ background: "linear-gradient(90deg, #FF005A 0%, #FF4D8D 55%, #FFF0F5 130%)", boxShadow: "0 2px 12px rgba(255,0,90,0.25)" }}>
           <div className="flex items-center gap-2">
-            <div className="flex h-[38px] flex-1 items-center overflow-hidden rounded-lg bg-white" style={{ border: `1.5px solid ${PINK}` }}>
+            <div className="flex h-[38px] flex-1 items-center overflow-hidden rounded-lg bg-white" style={{ border: "1.5px solid #fff", boxShadow: "0 1px 6px rgba(0,0,0,0.12)" }}>
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
@@ -632,7 +632,7 @@ export default function DarazCloneHomepage() {
                 Search
               </button>
             </div>
-            <div className="flex h-[38px] w-[38px] shrink-0 flex-col items-center justify-center rounded-lg text-[8px] font-extrabold leading-tight text-white" style={{ backgroundColor: ORANGE }}>
+            <div className="flex h-[38px] w-[38px] shrink-0 flex-col items-center justify-center rounded-lg bg-white text-[8px] font-extrabold leading-tight" style={{ color: PINK }}>
               <span>DIGITAL</span>
               <span>GOODS</span>
             </div>
