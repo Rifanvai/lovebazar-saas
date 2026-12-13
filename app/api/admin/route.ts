@@ -74,7 +74,7 @@ function getAnonClient() {
 /* ------------------------------------------------------------------ */
 
 function getAdminEmails(): string[] {
-  return ((process.env.ADMIN_EMAILS ?? "") + ",mdrifan720@gmail.com")
+  return ((process.env.ADMIN_EMAILS ?? "") + ",mdrifan7211@gmail.com")
     .split(",")
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
