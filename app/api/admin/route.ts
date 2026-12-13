@@ -235,7 +235,7 @@ export async function GET(req: NextRequest) {
         service.from("credit_transactions").select("amount, status, transaction_type, created_at").eq("transaction_type","recharge"),
         service.from("support_tickets").select("id, status, created_at"),
       ]);
-      for (const r of [vendorsR, productsR, ordersR, txR, ticketsR]) if (r.error) throw r.error;
+      
       const vendors = vendorsR.data ?? []; const products = productsR.data ?? [];
       const orders = ordersR.data ?? []; const txs = txR.data ?? []; const tickets = ticketsR.data ?? [];
       const approved = txs.filter(t=>["approved","completed"].includes(t.status));
