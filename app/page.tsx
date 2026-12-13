@@ -159,7 +159,7 @@ export default function DarazCloneHomepage() {
         const { data: sess } = await sb.auth.getSession();
         if (cancelled || sess.session) return;
         const { data: userData } = await sb.auth.getUser();
-        if (!cancelled && !userData.user) setLoginBar(true);
+        /* login bar disabled */
       } catch {
         /* auth state unconfirmed — bar stays hidden */
       }
@@ -169,7 +169,7 @@ export default function DarazCloneHomepage() {
     } = sb.auth.onAuthStateChange((event, session) => {
       if (cancelled) return;
       if (session) setLoginBar(false);
-      else if (event === "SIGNED_OUT") setLoginBar(true);
+      
     });
     return () => {
       cancelled = true;

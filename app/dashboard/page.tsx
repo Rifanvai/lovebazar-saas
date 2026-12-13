@@ -1094,7 +1094,7 @@ export default function DashboardOverviewPage() {
           </a>
           <Link href="/dashboard/orders" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><ShoppingCart size={17} /></span>
-            <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Manage Orders</span><span className="block text-[11px] text-gray-400">{orders.length} orders</span></span>
+            <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Manage Orders</span><span className="block text-[11px] text-gray-400">{orders.length} {orders.length === 1 ? "order" : "orders"}</span></span>
           </Link>
           <Link href="/dashboard/analytics" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><BarChart3 size={17} /></span>
