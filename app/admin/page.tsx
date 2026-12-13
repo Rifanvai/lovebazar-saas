@@ -63,6 +63,14 @@ function getSupabase(): SupabaseClient {
 /* Types                                                               */
 /* ------------------------------------------------------------------ */
 
+type Overview = {
+  kpi: Record<string, number>;
+  pending: Record<string, number>;
+  bestSelling: Array<{id:string;title:string;image:string|null;store_name:string|null;store_slug:string|null;slug:string|null;units:number;revenue:number;stock:number|null;is_active:boolean|null}>;
+  recent: Array<{kind:string;label:string;at:string}>;
+  newSellers: Array<{id:string;store_name:string|null;store_slug:string|null;is_active:boolean;created_at:string;referred:boolean}>;
+};
+type FraudResult = {phone:string;total:number;delivered:number;cancelled:number;returned:number;successRate:number|null;isNew:boolean};
 type Stats = {
   totalRevenue: number;
   totalCreditsSold: number;
@@ -184,6 +192,14 @@ async function adminFetch(
 
 export default function AdminPage() {
   const [stats, setStats] = useState<Stats | null>(null);
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [fraudPhone, setFraudPhone] = useState("");
+  const [fraud, setFraud] = useState<FraudResult | null>(null);
+  const [notifTitle, setNotifTitle] = useState("");
+  const [notifMessage, setNotifMessage] = useState("");
+  const [notifAudience, setNotifAudience] = useState("all_sellers");
+  const [notifVendor, setNotifVendor] = useState("");
+  const [notifSending, setNotifSending] = useState(false);
   const [queue, setQueue] = useState<RechargeRequest[]>([]);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
@@ -247,6 +263,10 @@ export default function AdminPage() {
     }
   }, []);
 
+  const loadOverview = useCallback(async () => {
+    const json = await adminFetch("/api/admin?type=overview");
+    setOverview(json as unknown as Overview);
+  }, []);
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -255,14 +275,14 @@ export default function AdminPage() {
         loadStats(),
         loadQueue(),
         loadVendors(),
-        loadTickets(),
+        loadTickets(), loadOverview(),
       ]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load admin data.");
     } finally {
       setLoading(false);
     }
-  }, [loadStats, loadQueue, loadVendors, loadTickets]);
+  }, [loadStats, loadQueue, loadVendors, loadTickets, loadOverview]);
 
   useEffect(() => {
     void loadAll();
@@ -458,18 +478,44 @@ export default function AdminPage() {
     }
   }
 
+  async function handleFraudCheck() {
+    setError(null);
+    try {
+      const json = await adminFetch(`/api/admin?type=fraud&phone=${encodeURIComponent(fraudPhone.trim())}`);
+      setFraud(json as unknown as FraudResult);
+    } catch (e) { setError(e instanceof Error ? e.message : "Fraud check failed."); }
+  }
+  async function handleSendNotification() {
+    setNotifSending(true); setError(null); setNotice(null);
+    try {
+      await adminFetch("/api/admin", { method: "POST", body: JSON.stringify({
+        action: "send_notification", title: notifTitle, message: notifMessage,
+        audience: notifAudience, vendor_id: notifVendor || null }) });
+      setNotice("Notification sent to sellers."); setNotifTitle(""); setNotifMessage("");
+    } catch (e) { setError(e instanceof Error ? e.message : "Could not send notification."); }
+    finally { setNotifSending(false); }
+  }
   /* ---- Render ------------------------------------------------------ */
   return (
-    <main className="min-h-screen bg-slate-50 px-4 py-6 sm:px-6">
-      <div className="mx-auto max-w-6xl">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">
-            Admin Panel — Platform Owner
-          </h1>
-          <p className="mt-1 text-sm text-slate-500">
-            Revenue, recharge approvals, support tickets, and vendor
-            management for Love Bazar.
-          </p>
+    <main className="min-h-screen bg-[#F7F8FA] text-[#172033]">
+      <div className="flex">
+        <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-[#142B4A] p-4 text-white lg:flex">
+          <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
+          <p className="mt-1 text-xs text-white/60">Super Admin</p>
+          <nav className="mt-6 space-y-1 text-sm font-semibold">
+            {["Dashboard Overview","Best Selling Products","Pending Actions","Payment Requests","Support Tickets","Seller Management","Fraud Checker","Send Notification"].map((m,i)=>(
+              <a key={m} href={"#admin-"+i} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
+            ))}
+          </nav>
+          <p className="mt-auto text-xs text-white/50">Phase 1 · More modules coming one by one</p>
+        </aside>
+        <div className="min-w-0 flex-1 px-4 py-6 sm:px-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold">Dashboard Overview</h1>
+            <p className="mt-1 text-sm text-[#64748B]">Manage your entire Love Bazar marketplace from one place.</p>
+          </div>
+          <span className="rounded-full bg-green-100 px-3 py-1 text-xs font-bold text-green-700">● System Operational</span>
         </div>
 
         {error && (
@@ -528,8 +574,123 @@ export default function AdminPage() {
           )}
         </section>
 
+        {/* KPI row 2 + Best Selling + Pending (Phase 1) */}
+        <section id="admin-1" className="mt-6">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["Total Sellers", overview?.kpi.totalSellers], ["Total Customers", overview?.kpi.totalCustomers],
+              ["Total Products", overview?.kpi.totalProducts], ["Total Returns", overview?.kpi.totalReturns],
+              ["New Sellers Today", overview?.kpi.newSellersToday], ["New This Week", overview?.kpi.newSellersWeek],
+              ["New This Month", overview?.kpi.newSellersMonth], ["Referral Signups", overview?.kpi.referralSignups],
+            ].map(([label,val])=>(
+              <div key={label as string} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
+                <p className="mt-1 text-2xl font-bold">{Number(val ?? 0).toLocaleString("en-IN")}</p>
+              </div>
+            ))}
+          </div>
+
+          <h2 className="mt-8 text-lg font-bold">Best Selling Products</h2>
+          <p className="text-xs text-[#64748B]">Delivered orders only · revenue excludes delivery charge</p>
+          {!overview || overview.bestSelling.length===0 ? (
+            <div className="mt-3 rounded-2xl bg-white p-6 text-center shadow-sm ring-1 ring-slate-200">
+              <p className="font-semibold">No delivered sales yet</p>
+              <p className="mt-1 text-sm text-[#64748B]">Best sellers will appear after orders are delivered.</p>
+            </div>
+          ) : (
+            <div className="mt-3 overflow-x-auto rounded-2xl bg-white shadow-sm ring-1 ring-slate-200">
+              <table className="w-full min-w-[640px] text-left text-sm">
+                <thead><tr className="border-b text-xs uppercase text-[#64748B]">
+                  <th className="px-4 py-3"># Product</th><th className="px-4 py-3">Store</th>
+                  <th className="px-4 py-3">Units Sold</th><th className="px-4 py-3">Net Revenue</th><th className="px-4 py-3">Stock</th>
+                </tr></thead>
+                <tbody>{overview.bestSelling.map((b,i)=>(
+                  <tr key={b.id} className="border-b border-slate-100">
+                    <td className="px-4 py-3"><div className="flex items-center gap-3">
+                      {b.image ? <img src={b.image} alt="" className="h-10 w-10 rounded-lg object-cover"/> : <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs">No img</span>}
+                      <span className="font-semibold">{i+1}. {b.title}</span></div></td>
+                    <td className="px-4 py-3">{b.store_name ?? "—"}</td>
+                    <td className="px-4 py-3 font-bold">{b.units}</td>
+                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(b.revenue)}</td>
+                    <td className="px-4 py-3">{b.stock ?? "—"}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>
+          )}
+
+          <h2 id="admin-2" className="mt-8 text-lg font-bold">Pending Actions</h2>
+          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ["Payment Requests", overview?.pending.paymentRequests, "#admin-3"],
+              ["Support Tickets", overview?.pending.supportTickets, "#admin-4"],
+              ["Locked Orders", overview?.pending.lockedOrders, "#admin-2"],
+              ["Suspended Sellers", overview?.pending.suspendedSellers, "#admin-5"],
+            ].map(([label,val,href])=>(
+              <a key={label as string} href={href as string} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+                <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
+                <p className="mt-1 text-2xl font-bold text-[#F97316]">{Number(val ?? 0)}</p>
+              </a>
+            ))}
+          </div>
+
+          <div className="mt-6 grid gap-3 lg:grid-cols-2">
+            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <h3 className="font-bold">Recent Activity</h3>
+              <ul className="mt-2 space-y-2 text-sm">
+                {(overview?.recent ?? []).map((r,i)=>(<li key={i} className="flex justify-between gap-3"><span><b>{r.kind}:</b> {r.label}</span><span className="text-xs text-[#64748B]">{formatDateTime(r.at)}</span></li>))}
+                {(!overview || overview.recent.length===0) && <li className="text-[#64748B]">No activity yet.</li>}
+              </ul>
+            </div>
+            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <h3 className="font-bold">New Seller Registrations</h3>
+              <ul className="mt-2 space-y-2 text-sm">
+                {(overview?.newSellers ?? []).map(v=>(<li key={v.id} className="flex justify-between gap-3"><span>{v.store_name ?? v.store_slug}{v.referred?" · Referral":""}</span><span className="text-xs text-[#64748B]">{formatDateTime(v.created_at)}</span></li>))}
+                {(!overview || overview.newSellers.length===0) && <li className="text-[#64748B]">No sellers yet.</li>}
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        {/* Fraud Checker + Send Notification */}
+        <section className="mt-8 grid gap-3 lg:grid-cols-2">
+          <div id="admin-6" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <h2 className="text-lg font-bold">Fraud Checker</h2>
+            <p className="mt-1 text-sm text-[#64748B]">Check a customer mobile number before delivery.</p>
+            <div className="mt-3 flex gap-2">
+              <input value={fraudPhone} onChange={e=>setFraudPhone(e.target.value)} placeholder="01XXXXXXXXX" inputMode="numeric"
+                className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2.5 text-sm"/>
+              <button type="button" onClick={()=>void handleFraudCheck()} className="rounded-xl bg-[#142B4A] px-4 py-2.5 text-sm font-bold text-white">Check</button>
+            </div>
+            {fraud && (fraud.isNew
+              ? <p className="mt-3 rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700">New customer — no previous orders.</p>
+              : <div className="mt-3 grid grid-cols-4 gap-2 text-center text-sm">
+                  {[["Total",fraud.total],["Delivered",fraud.delivered],["Cancelled",fraud.cancelled],["Returned",fraud.returned]].map(([l,v])=>(
+                    <div key={l as string} className="rounded-lg bg-slate-50 p-2"><p className="text-xs text-[#64748B]">{l}</p><p className="font-bold">{v}</p></div>))}
+                  <p className="col-span-4 font-bold">Success rate: {fraud.successRate===null?"—":fraud.successRate+"%"}</p>
+                </div>)}
+          </div>
+          <div id="admin-7" className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <h2 className="text-lg font-bold">Send Notification</h2>
+            <select value={notifAudience} onChange={e=>setNotifAudience(e.target.value)} className="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+              <option value="all_sellers">All Sellers</option><option value="specific_seller">Specific Seller</option>
+            </select>
+            {notifAudience==="specific_seller" && (
+              <select value={notifVendor} onChange={e=>setNotifVendor(e.target.value)} className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+                <option value="">Select seller…</option>
+                {vendors.map(v=><option key={v.id} value={v.id}>{v.store_name ?? v.store_slug}</option>)}
+              </select>)}
+            <input value={notifTitle} onChange={e=>setNotifTitle(e.target.value)} placeholder="Title" maxLength={120}
+              className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"/>
+            <textarea value={notifMessage} onChange={e=>setNotifMessage(e.target.value)} placeholder="Message" rows={3} maxLength={1000}
+              className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"/>
+            <button type="button" disabled={notifSending} onClick={()=>void handleSendNotification()}
+              className="mt-2 rounded-xl bg-[#F97316] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+              {notifSending?"Sending…":"Send Notification"}</button>
+          </div>
+        </section>
+
         {/* 2. Credit recharge approval queue */}
-        <section className="mt-8">
+        <section id="admin-3" className="mt-8">
           <h2 className="text-lg font-bold text-slate-900">
             Credit Recharge Approval Queue
           </h2>
@@ -619,7 +780,7 @@ export default function AdminPage() {
         </section>
 
         {/* 3. Support tickets queue */}
-        <section className="mt-8">
+        <section id="admin-4" className="mt-8">
           <h2 className="text-lg font-bold text-slate-900">Support Tickets</h2>
           {loading && tickets.length === 0 ? (
             <div className="mt-3"><ListSkeleton rows={3} /></div>
@@ -792,7 +953,7 @@ export default function AdminPage() {
         </section>
 
         {/* 4. Vendor management table */}
-        <section className="mt-8">
+        <section id="admin-5" className="mt-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold text-slate-900">
               Vendor Management
@@ -904,6 +1065,7 @@ export default function AdminPage() {
             </div>
           )}
         </section>
+        </div>
       </div>
 
       {/* Suspend / Activate confirmation */}

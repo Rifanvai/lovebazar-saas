@@ -224,6 +224,85 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ replies: data ?? [] });
     }
 
+
+    if (type === "overview") {
+      const now = Date.now();
+      const day = 86400000;
+      const [vendorsR, productsR, ordersR, txR, ticketsR] = await Promise.all([
+        service.from("vendors").select("id, store_name, store_slug, is_active, created_at, referred_by"),
+        service.from("products").select("id, title, vendor_id, stock_quantity, is_active, images, slug, price, offer_price"),
+        service.from("orders").select("id, order_number, vendor_id, product_id, quantity, total_amount, delivery_charge, discount_amount, order_status, is_unlocked, customer_phone, created_at"),
+        service.from("credit_transactions").select("amount, status, transaction_type, created_at").eq("transaction_type","recharge"),
+        service.from("support_tickets").select("id, status, created_at"),
+      ]);
+      for (const r of [vendorsR, productsR, ordersR, txR, ticketsR]) if (r.error) throw r.error;
+      const vendors = vendorsR.data ?? []; const products = productsR.data ?? [];
+      const orders = ordersR.data ?? []; const txs = txR.data ?? []; const tickets = ticketsR.data ?? [];
+      const approved = txs.filter(t=>["approved","completed"].includes(t.status));
+      const creditsSold = approved.reduce((a,t)=>a+(t.amount??0),0);
+      const customers = new Set(orders.map(o=>o.customer_phone).filter(Boolean));
+      const inDays = (iso:string,d:number)=> now - new Date(iso).getTime() < d*day;
+      // Best selling: delivered only, net of returns (returned excluded)
+      const prodMap = new Map(products.map(pr=>[pr.id,pr]));
+      const vendMap = new Map(vendors.map(v=>[v.id,v]));
+      const agg = new Map<string,{units:number,revenue:number}>();
+      for (const o of orders) {
+        if (o.order_status !== "delivered" || !o.product_id) continue;
+        const cur = agg.get(o.product_id) ?? {units:0,revenue:0};
+        cur.units += o.quantity ?? 1;
+        cur.revenue += Math.max(0,(o.total_amount??0)-(o.delivery_charge??0));
+        agg.set(o.product_id,cur);
+      }
+      const bestSelling = [...agg.entries()].map(([id,a])=>{
+        const pr:any = prodMap.get(id); const v:any = pr ? vendMap.get(pr.vendor_id) : null;
+        return { id, title: pr?.title ?? "Deleted product", image: Array.isArray(pr?.images)?pr.images[0]??null:null,
+          store_name: v?.store_name ?? null, store_slug: v?.store_slug ?? null, slug: pr?.slug ?? null,
+          units: a.units, revenue: a.revenue, stock: pr?.stock_quantity ?? null, is_active: pr?.is_active ?? null };
+      }).sort((a,b)=>b.units-a.units || b.revenue-a.revenue).slice(0,10);
+      const recent = [
+        ...vendors.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5).map(v=>({kind:"New seller",label:v.store_name??v.store_slug??"Seller",at:v.created_at})),
+        ...orders.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5).map(o=>({kind:"New order",label:"#LB-"+o.order_number,at:o.created_at})),
+      ].sort((a,b)=>+new Date(b.at)-+new Date(a.at)).slice(0,8);
+      return NextResponse.json({
+        kpi: {
+          totalRevenue: creditsSold*5, totalCreditsSold: creditsSold,
+          totalSellers: vendors.length, activeSellers: vendors.filter(v=>v.is_active).length,
+          totalCustomers: customers.size, totalProducts: products.length,
+          totalOrders: orders.length, totalReturns: orders.filter(o=>o.order_status==="returned").length,
+          newSellersToday: vendors.filter(v=>inDays(v.created_at,1)).length,
+          newSellersWeek: vendors.filter(v=>inDays(v.created_at,7)).length,
+          newSellersMonth: vendors.filter(v=>inDays(v.created_at,30)).length,
+          referralSignups: vendors.filter(v=>v.referred_by).length,
+        },
+        pending: {
+          paymentRequests: txs.filter(t=>t.status==="pending").length,
+          supportTickets: tickets.filter(t=>t.status==="open").length,
+          lockedOrders: orders.filter(o=>!o.is_unlocked && !["cancelled","returned"].includes(o.order_status)).length,
+          suspendedSellers: vendors.filter(v=>!v.is_active).length,
+        },
+        bestSelling, recent,
+        newSellers: vendors.slice().sort((a,b)=>+new Date(b.created_at)-+new Date(a.created_at)).slice(0,5)
+          .map(v=>({id:v.id,store_name:v.store_name,store_slug:v.store_slug,is_active:v.is_active,created_at:v.created_at,referred:!!v.referred_by})),
+      });
+    }
+
+    if (type === "fraud") {
+      const phone = (req.nextUrl.searchParams.get("phone") ?? "").trim();
+      if (!/^01[3-9]\d{8}$/.test(phone)) return NextResponse.json({error:"Enter a valid 11-digit mobile number."},{status:400});
+      const { data, error } = await service.from("orders")
+        .select("id, order_number, order_status, total_amount, created_at, vendor_id")
+        .eq("customer_phone", phone).order("created_at",{ascending:false}).limit(100);
+      if (error) throw error;
+      const rows = data ?? [];
+      const delivered = rows.filter(o=>o.order_status==="delivered").length;
+      const cancelled = rows.filter(o=>o.order_status==="cancelled").length;
+      const returned = rows.filter(o=>o.order_status==="returned").length;
+      const finished = delivered+cancelled+returned;
+      return NextResponse.json({ phone, total: rows.length, delivered, cancelled, returned,
+        successRate: finished ? Math.round(delivered/finished*100) : null,
+        isNew: rows.length===0, recent: rows.slice(0,10) });
+    }
+
     return NextResponse.json({ error: "Unknown type." }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Server error.";
@@ -432,6 +511,24 @@ export async function POST(req: NextRequest) {
         );
       }
       return NextResponse.json({ success: true });
+    }
+
+
+    if (action === "send_notification") {
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const message = typeof body.message === "string" ? body.message.trim() : "";
+      const audience = typeof body.audience === "string" ? body.audience : "all_sellers";
+      const vendorId = typeof body.vendor_id === "string" && body.vendor_id ? body.vendor_id : null;
+      if (!title || title.length>120 || !message || message.length>1000)
+        return NextResponse.json({error:"Title (max 120) and message (max 1000) are required."},{status:400});
+      if (!["all_sellers","specific_seller"].includes(audience))
+        return NextResponse.json({error:"Invalid audience."},{status:400});
+      if (audience==="specific_seller" && !vendorId)
+        return NextResponse.json({error:"Select a seller."},{status:400});
+      const { data, error } = await service.from("admin_notifications")
+        .insert({ title, message, audience, vendor_id: vendorId }).select("id").single();
+      if (error) throw new Error("Notification table not ready — run migration 0028 first. ("+error.message+")");
+      return NextResponse.json({ success:true, id:data.id });
     }
 
     return NextResponse.json({ error: "Unknown action." }, { status: 400 });
