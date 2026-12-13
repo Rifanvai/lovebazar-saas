@@ -81,7 +81,6 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "messages", label: "Messages", href: "/dashboard/messages", icon: <MessageCircle size={18} />, countKey: "messages" },
   { key: "leads", label: "Incomplete Leads", href: "/dashboard/leads", icon: <Clock size={18} />, countKey: "leads" },
   { key: "products", label: "Products", href: "/dashboard/products", icon: <Package size={18} />, countKey: "products" },
-  { key: "resellers", label: "Resellers & Coupons", href: "/dashboard/resellers", icon: <Users size={18} />, countKey: "resellers" },
   // Md 2026-12-12: Store Customizer option REMOVED from the menu
   // (page kept dormant, backend untouched). My Store opens the
   // seller's own public store directly — no intermediate page.
