@@ -1,5 +1,5 @@
 "use client";
-import { CardSkeleton, ListSkeleton, ChatSkeleton } from "@/components/skeleton";
+import { ListSkeleton, ChatSkeleton } from "@/components/skeleton";
 
 /**
  * Love Bazar SaaS — Part 5: Super Admin Panel (Platform Owner Control)
@@ -16,7 +16,6 @@ import { CardSkeleton, ListSkeleton, ChatSkeleton } from "@/components/skeleton"
  * session token against the same ADMIN_EMAILS allowlist.
  *
  * Sections:
- *  1. Platform Revenue & Analytics Overview (4 cards).
  *  2. Credit Recharge Approval Queue (pending bKash/Nagad requests —
  *     "Approve & Add Credits" is atomic via the approve_credit_recharge
  *     RPC; "Reject" for invalid TrxIDs).
@@ -75,13 +74,6 @@ type Overview = {
   allStores?: Array<{id:string;store_name:string|null;store_slug:string|null;owner:string|null;phone:string|null;credits:number;is_active:boolean;products:number;orders:number;revenue:number;created_at:string}>;
 };
 type FraudResult = {phone:string;total:number;delivered:number;cancelled:number;returned:number;successRate:number|null;isNew:boolean};
-type Stats = {
-  totalRevenue: number;
-  totalCreditsSold: number;
-  totalActiveVendors: number;
-  totalOrders: number;
-};
-
 type RechargeRequest = {
   id: string;
   vendor_id: string;
@@ -227,7 +219,6 @@ function OptionRow({title,badge,open,onToggle}:{title:string;badge?:string;open:
 }
 
 export default function AdminPage() {
-  const [stats, setStats] = useState<Stats | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [fraudPhone, setFraudPhone] = useState("");
   const [fraud, setFraud] = useState<FraudResult | null>(null);
@@ -249,7 +240,7 @@ export default function AdminPage() {
     {}
   );
   const [confirmToggle, setConfirmToggle] = useState<VendorRow | null>(null);
-  const [openSections, setOpenSections] = useState<Record<string, boolean>>({ "admin-0": true });
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
   const toggleSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: !prev[id] }));
   const openSection = (id: string) => setOpenSections(prev => ({ ...prev, [id]: true }));
 
@@ -268,16 +259,6 @@ export default function AdminPage() {
   }, [thread, openTicket?.id, threadLoading]);
 
   /* ---- Loaders ---------------------------------------------------- */
-  const loadStats = useCallback(async () => {
-    const json = await adminFetch("/api/admin?type=stats");
-    setStats({
-      totalRevenue: Number(json.totalRevenue ?? 0),
-      totalCreditsSold: Number(json.totalCreditsSold ?? 0),
-      totalActiveVendors: Number(json.totalActiveVendors ?? 0),
-      totalOrders: Number(json.totalOrders ?? 0),
-    });
-  }, []);
-
   const loadQueue = useCallback(async () => {
     const json = await adminFetch("/api/admin?type=queue");
     setQueue((json.queue as RechargeRequest[] | undefined) ?? []);
@@ -318,7 +299,6 @@ export default function AdminPage() {
     setError(null);
     try {
       await Promise.allSettled([
-        loadStats(),
         loadQueue(),
         loadVendors(),
         loadTickets(), loadOverview(),
@@ -328,7 +308,7 @@ export default function AdminPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadStats, loadQueue, loadVendors, loadTickets, loadOverview]);
+  }, [loadQueue, loadVendors, loadTickets, loadOverview]);
 
   useEffect(() => {
     void loadAll();
@@ -360,7 +340,7 @@ export default function AdminPage() {
       setNotice(
         `Approved — ${req.amount} credits added to ${req.vendors?.store_slug ?? "vendor"} (new balance: ${result?.new_balance ?? "?"}).`
       );
-      await Promise.allSettled([loadQueue(), loadVendors(), loadStats()]);
+      await Promise.allSettled([loadQueue(), loadVendors()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not approve.");
     } finally {
@@ -491,7 +471,7 @@ export default function AdminPage() {
         `${sign > 0 ? "Added" : "Deducted"} ${amount} credits ${sign > 0 ? "to" : "from"} ${vendor.store_slug ?? vendor.phone} (new balance: ${result?.new_balance ?? "?"}).`
       );
       setAdjustAmounts((prev) => ({ ...prev, [vendor.id]: "" }));
-      await Promise.allSettled([loadVendors(), loadStats()]);
+      await Promise.allSettled([loadVendors()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not adjust credits.");
     } finally {
@@ -581,7 +561,7 @@ export default function AdminPage() {
           <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
-            {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
+            {([["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
               <a key={m} href={href} onClick={()=>openSection(href.slice(1))} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
@@ -607,66 +587,8 @@ export default function AdminPage() {
           </p>
         )}
 
-        {/* 1. Revenue & analytics overview */}
-        <section id="admin-0" className="mt-6">
-          <OptionRow title="Platform Overview" open={!!openSections["admin-0"]} onToggle={()=>toggleSection("admin-0")} />
-          {openSections["admin-0"] && (<>
-          {loading && !stats ? (
-            <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4"><CardSkeleton /><CardSkeleton /><CardSkeleton /><CardSkeleton /></div>
-          ) : (
-            <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Revenue (BDT)
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {formatTaka(stats?.totalRevenue ?? 0)}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Credits Sold
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {(stats?.totalCreditsSold ?? 0).toLocaleString("en-IN")}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Active Vendors
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {(stats?.totalActiveVendors ?? 0).toLocaleString("en-IN")}
-                </p>
-              </div>
-              <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                  Total Platform Orders
-                </p>
-                <p className="mt-1 text-2xl font-bold text-slate-900">
-                  {(stats?.totalOrders ?? 0).toLocaleString("en-IN")}
-                </p>
-              </div>
-            </div>
-          )}
-          <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
-              ["Total Sellers", overview?.kpi.totalSellers], ["Total Customers", overview?.kpi.totalCustomers],
-              ["Total Products", overview?.kpi.totalProducts], ["Total Returns", overview?.kpi.totalReturns],
-              ["New Sellers Today", overview?.kpi.newSellersToday], ["New This Week", overview?.kpi.newSellersWeek],
-              ["New This Month", overview?.kpi.newSellersMonth], ["Referral Signups", overview?.kpi.referralSignups],
-            ].map(([label,val])=>(
-              <div key={label as string} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
-                <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
-                <p className="mt-1 text-2xl font-bold">{Number(val ?? 0).toLocaleString("en-IN")}</p>
-              </div>
-            ))}
-          </div>
 
-          </>)}
-        </section>
-
-        <section id="admin-1" className="mt-4">
+        <section id="admin-1" className="mt-6">
           <OptionRow title="Best Selling Products" badge={overview?.bestSelling?.length ? `${overview.bestSelling.length} products` : undefined} open={!!openSections["admin-1"]} onToggle={()=>toggleSection("admin-1")} />
           {openSections["admin-1"] && (<>
           <p className="mt-2 text-xs text-[#64748B]">Delivered orders only · revenue excludes delivery charge</p>
