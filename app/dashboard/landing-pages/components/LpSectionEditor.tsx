@@ -99,7 +99,7 @@ const LIMIT_SECTION_IDS = new Set([
 ]);
 
 const KIND_BADGE_CLS: Record<string, string> = {
-  product: "bg-orange-50 text-[#F85606]",
+  product: "bg-pink-50 text-[#FF005A]",
   content: "bg-blue-50 text-blue-700",
   custom: "bg-purple-50 text-purple-700",
 };
@@ -162,7 +162,7 @@ function Segmented<T extends string>({
           onClick={() => onChange(o.value)}
           aria-pressed={value === o.value}
           className={`px-3 py-2 text-[12px] font-bold transition ${
-            value === o.value ? "bg-[#F85606] text-white" : "bg-white text-gray-600 hover:bg-gray-50"
+            value === o.value ? "bg-[#FF005A] text-white" : "bg-white text-gray-600 hover:bg-gray-50"
           }`}
         >
           {o.label}
@@ -196,7 +196,7 @@ function HexColorField({
       setError("");
       onChange(t);
     } else if (t !== "" && !isPartialHex(t)) {
-      setError("Enter a valid hex colour, e.g. #F85606 (#RGB or #RRGGBB).");
+      setError("Enter a valid hex colour, e.g. #FF005A (#RGB or #RRGGBB).");
     } else {
       setError("");
     }
@@ -348,14 +348,14 @@ export function LpTemplatePicker({
             <div
               key={t.id}
               className={`overflow-hidden rounded-2xl border-2 bg-white transition ${
-                selected ? "border-[#F85606]" : "border-gray-200"
+                selected ? "border-[#FF005A]" : "border-gray-200"
               }`}
             >
               <LpTemplateMockup t={t} />
               <div className="p-3">
                 <p className="flex items-center gap-1 text-[13px] font-extrabold text-gray-900">
                   {t.name}
-                  {selected && <Check size={14} className="shrink-0 text-[#F85606]" />}
+                  {selected && <Check size={14} className="shrink-0 text-[#FF005A]" />}
                 </p>
                 <p className="mt-0.5">
                   <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-600">
@@ -368,7 +368,7 @@ export function LpTemplatePicker({
                   onClick={() => onApply(t.id)}
                   aria-pressed={selected}
                   className={`mt-2.5 inline-flex w-full items-center justify-center gap-1 rounded-full px-2 py-1.5 text-[12px] font-bold text-white transition disabled:opacity-60 ${
-                    selected ? "bg-[#008B74]" : "bg-[#F85606] hover:bg-[#D94804]"
+                    selected ? "bg-[#008B74]" : "bg-[#FF005A] hover:bg-[#D6004F]"
                   }`}
                 >
                   {selected ? "Applied" : "Apply Template"}
@@ -508,7 +508,7 @@ export function LpSectionsPanel({
       {/* ---------- Sections ---------- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <span className="text-[#F85606]">
+          <span className="text-[#FF005A]">
             <LayoutGrid size={17} />
           </span>
           Page Sections
@@ -545,7 +545,7 @@ export function LpSectionsPanel({
                   setDropIdx(null);
                 }}
                 className={`rounded-xl bg-white ${sec.enabled ? "" : "opacity-70"} ${
-                  isDragOver ? "ring-2 ring-[#F85606]" : ""
+                  isDragOver ? "ring-2 ring-[#FF005A]" : ""
                 } ${dragIdx === visibleIdx ? "opacity-50" : ""}`}
                 style={{ border: "1px solid #EAEAEA" }}
               >
@@ -595,7 +595,7 @@ export function LpSectionsPanel({
                       value={sec.title}
                       disabled={!sec.enabled}
                       onChange={(e) => updateSection(idx, { title: e.target.value })}
-                      className="mt-0.5 h-9 w-full rounded-lg border border-gray-200 px-2.5 text-[13px] font-bold outline-none focus:border-[#F85606] disabled:bg-gray-50"
+                      className="mt-0.5 h-9 w-full rounded-lg border border-gray-200 px-2.5 text-[13px] font-bold outline-none focus:border-[#FF005A] disabled:bg-gray-50"
                       aria-label={`Title for ${def?.label ?? sec.id}`}
                     />
                   </div>
@@ -661,7 +661,7 @@ export function LpSectionsPanel({
       {/* ---------- Available sections ---------- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <span className="text-[#F85606]">
+          <span className="text-[#FF005A]">
             <Plus size={17} />
           </span>
           Available Sections
@@ -776,7 +776,7 @@ function LpSectionSettings({
           onChange={(e) => onConfig({ body: e.target.value })}
           rows={3}
           placeholder="Your own words for this section…"
-          className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+          className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15"
         />
       </Field>
 
@@ -897,7 +897,7 @@ function LpSectionSettings({
               onChange={(e) => onConfig({ customHtml: e.target.value })}
               rows={6}
               placeholder="<p>Your own HTML block…</p>"
-              className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono text-[12px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+              className="w-full rounded-xl border border-gray-200 px-3 py-2 font-mono text-[12px] outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15"
             />
           </Field>
           <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
@@ -967,7 +967,7 @@ export function LpSeoPanel({
             rows={3}
             placeholder="A short description for search results…"
             maxLength={320}
-            className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+            className="w-full rounded-xl border border-gray-200 px-3 py-2 text-[13px] outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15"
           />
         </Field>
         <Field label="Social Share Image (optional)">
@@ -1033,7 +1033,7 @@ export function LpVersionsPanel({
   return (
     <Card className="p-4 sm:p-5">
       <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-        <span className="text-[#F85606]">
+        <span className="text-[#FF005A]">
           <History size={17} />
         </span>
         Version History
@@ -1056,7 +1056,7 @@ export function LpVersionsPanel({
               className="flex items-center gap-2 rounded-xl bg-gray-50 p-2.5"
               style={{ border: "1px solid #EAEAEA" }}
             >
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[12px] font-extrabold text-[#F85606]" style={{ border: "1px solid #EAEAEA" }}>
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-[12px] font-extrabold text-[#FF005A]" style={{ border: "1px solid #EAEAEA" }}>
                 v{v.version_no}
               </span>
               <div className="min-w-0 flex-1">

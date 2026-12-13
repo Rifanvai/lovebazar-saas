@@ -14,7 +14,7 @@
  *   (delivered / (delivered + cancelled + returned); "—" when there are
  *   no closed orders yet).
  * - Daily sales bar chart — same visual pattern as the overview chart
- *   (orange-pink gradient bars with ৳ labels).
+ *   (pink gradient bars with ৳ labels).
  * - Weekly / Monthly / Yearly summary table (grouped orders, revenue, avg).
  * - Best Sellers: top 10 products by revenue in the selected range.
  * - Revenue report: per-day rows + client-side CSV download.
@@ -308,8 +308,8 @@ export default function AnalyticsPage() {
             onClick={() => setRange(r.key)}
             className={`rounded-full px-4 py-2 text-[12px] font-bold transition active:scale-[0.98] ${
               range === r.key
-                ? "bg-[#F85606] text-white shadow-sm"
-                : "border border-gray-200 bg-white text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
+                ? "bg-[#FF005A] text-white shadow-sm"
+                : "border border-gray-200 bg-white text-gray-700 hover:border-[#FF005A] hover:text-[#FF005A]"
             }`}
           >
             {r.label}
@@ -327,8 +327,8 @@ export default function AnalyticsPage() {
       <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           icon={<TrendingUp size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Revenue"
           value={formatBdt(revenue)}
           sub={`Product revenue — delivery charges excluded • ${rangeDef.label} • orders that can still be delivered; cancelled / returned / refunded / failed-delivery / return-requested excluded`}
@@ -391,7 +391,7 @@ export default function AnalyticsPage() {
               )}
             </p>
           </div>
-          <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-extrabold text-[#F85606]">
+          <span className="rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-extrabold text-[#FF005A]">
             {formatBdt(revenue)} in range
           </span>
         </div>
@@ -439,7 +439,7 @@ export default function AnalyticsPage() {
                       height: day.revenue > 0 ? `${(day.revenue / maxDaily) * 100}%` : "2%",
                       background:
                         day.revenue > 0
-                          ? "linear-gradient(180deg,#F85606,#F51957)"
+                          ? "linear-gradient(180deg,#FF005A,#F51957)"
                           : "#E5E7EB",
                     }}
                     title={`${formatDate(day.date.toISOString())}: ${formatBdt(day.revenue)} (${day.orders} order${day.orders === 1 ? "" : "s"})`}
@@ -472,7 +472,7 @@ export default function AnalyticsPage() {
                 type="button"
                 onClick={() => setGroup(g.key)}
                 className={`rounded-full px-3 py-1.5 text-[12px] font-bold transition active:scale-[0.98] ${
-                  group === g.key ? "bg-white text-[#F85606] shadow-sm" : "text-gray-500 hover:text-gray-700"
+                  group === g.key ? "bg-white text-[#FF005A] shadow-sm" : "text-gray-500 hover:text-gray-700"
                 }`}
               >
                 {g.label}
@@ -532,7 +532,7 @@ export default function AnalyticsPage() {
       {/* ===== Best sellers ===== */}
       <Card className="p-4 sm:p-5">
         <h2 className="flex items-center gap-1.5 text-[15px] font-extrabold tracking-tight text-gray-900">
-          <Package size={16} style={{ color: "#F85606" }} /> Best Sellers
+          <Package size={16} style={{ color: "#FF005A" }} /> Best Sellers
         </h2>
         <p className="mt-0.5 text-[12px] text-gray-500">
           Top 10 products by revenue — {rangeDef.label.toLowerCase()} • orders that can still be delivered only

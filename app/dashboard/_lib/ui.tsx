@@ -7,7 +7,7 @@
  *
  * DESIGN TOKENS (see _lib/DESIGN.md for the full spec):
  * - Navy sidebar #0A1B3D, white content #FFFFFF on #F4F5F7
- * - Brand orange #F85606, pink #F51957, purple #7C3AED, teal #008B74
+ * - Brand orange #FF005A, pink #F51957, purple #7C3AED, teal #008B74
  * - Cards: rounded-2xl, 1px #EAEAEA border, soft shadow
  * - Type: Plus Jakarta Sans headings, Inter body
  * - Lucide icons ONLY — never emojis in the UI.
@@ -51,8 +51,8 @@ export const TOKENS = {
   navyHover: "rgba(255,255,255,0.08)",
   pageBg: "#F4F5F7",
   cardBorder: "#EAEAEA",
-  brand: "#F85606",
-  brandDark: "#D94804",
+  brand: "#FF005A",
+  brandDark: "#D6004F",
   pink: "#F51957",
   purple: "#7C3AED",
   teal: "#008B74",
@@ -193,7 +193,7 @@ export function BtnPrimary({
   return (
     <button
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98] disabled:opacity-60",
+        "inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D6004F] active:scale-[0.98] disabled:opacity-60",
         className
       )}
       {...props}
@@ -281,7 +281,7 @@ export function EmptyState({
 }) {
   return (
     <Card className="flex flex-col items-center px-6 py-10 text-center sm:py-14">
-      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+      <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
         {icon}
       </span>
       <p className="mt-4 text-[15px] font-extrabold text-gray-900">{title}</p>
@@ -400,7 +400,7 @@ export function Field({
 }
 
 export const inputCls =
-  "h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15";
+  "h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15";
 
 /* ------------------------------------------------------------------ */
 /* Order badges (fraud / success + status) — lucide icons, no emoji.   */

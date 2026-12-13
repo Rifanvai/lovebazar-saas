@@ -140,7 +140,7 @@ function StockControl({ product }: { product: ProductRow }) {
         onKeyDown={(e) => {
           if (e.key === "Enter") (e.target as HTMLInputElement).blur();
         }}
-        className="h-8 w-16 rounded-xl border border-gray-200 text-center text-[13px] font-extrabold text-gray-900 outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15 disabled:opacity-60 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="h-8 w-16 rounded-xl border border-gray-200 text-center text-[13px] font-extrabold text-gray-900 outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15 disabled:opacity-60 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
       <button
         type="button"
@@ -226,8 +226,8 @@ export default function InventoryPage() {
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4 sm:gap-4">
         <StatCard
           icon={<Boxes size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Total Stock Units"
           value={d.totalStockUnits.toLocaleString("en-IN")}
           sub={`${d.products.length} product${d.products.length === 1 ? "" : "s"} in your store`}
@@ -314,7 +314,7 @@ export default function InventoryPage() {
                     </span>
                     <Link
                       href="/dashboard/products"
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#F85606] px-3 py-2 text-[12px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#FF005A] px-3 py-2 text-[12px] font-bold text-white transition hover:bg-[#D6004F] active:scale-[0.98]"
                     >
                       <RefreshCw size={12} /> Restock
                     </Link>

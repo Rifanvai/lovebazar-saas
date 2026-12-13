@@ -212,7 +212,7 @@ type DeliveryZone = "inside_dhaka" | "outside_dhaka";
 const PHONE_RE = /^01[3-9]\d{8}$/;
 /** Email is optional — validated only when filled (M3, prompt §4). */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const BRAND = "#F85606";
+const BRAND = "#FF005A";
 /** Bright yellow Add to Cart button (reference product page). */
 const YELLOW = "#FFD814";
 /** Light-grey card background (reference product page). */
@@ -2529,7 +2529,7 @@ export default function ProductLandingPage() {
                 onChange={(e) => setChatInput(e.target.value)}
                 placeholder="Write a message to the seller..."
                 maxLength={2000}
-                className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
               />
               <button
                 type="submit"
@@ -2593,7 +2593,7 @@ export default function ProductLandingPage() {
                   onChange={(e) => setReviewPhone(e.target.value)}
                   placeholder="01XXXXXXXXX"
                   autoComplete="tel"
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                 />
               </div>
               <div>
@@ -2627,7 +2627,7 @@ export default function ProductLandingPage() {
                   placeholder="Share your experience with this product..."
                   rows={3}
                   maxLength={1000}
-                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                 />
               </div>
               {reviewError && (
@@ -2710,7 +2710,7 @@ export default function ProductLandingPage() {
                         aria-label="Decrease quantity"
                         onClick={() => changeQty(Math.max(1, qty - 1))}
                         disabled={qty <= 1}
-                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#F85606] disabled:opacity-40"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#FF005A] disabled:opacity-40"
                       >
                         −
                       </button>
@@ -2720,7 +2720,7 @@ export default function ProductLandingPage() {
                         aria-label="Increase quantity"
                         onClick={() => changeQty(Math.min(maxQty, qty + 1))}
                         disabled={qty >= maxQty || !inStock}
-                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#F85606] disabled:opacity-40"
+                        className="flex h-11 w-11 items-center justify-center rounded-xl border border-gray-300 text-xl font-bold transition hover:border-[#FF005A] disabled:opacity-40"
                       >
                         +
                       </button>
@@ -2748,7 +2748,7 @@ export default function ProductLandingPage() {
                                 onClick={() => pickOption(axis, value)}
                                 className={`min-h-[44px] rounded-full border px-5 py-2 text-sm font-bold transition disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
                                   selection[axis] === value
-                                    ? "border-[#F85606] bg-orange-50 text-[#F85606] ring-2 ring-orange-100"
+                                    ? "border-[#FF005A] bg-pink-50 text-[#FF005A] ring-2 ring-pink-100"
                                     : "border-gray-300 text-gray-700"
                                 }`}
                               >
@@ -2785,7 +2785,7 @@ export default function ProductLandingPage() {
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Your full name"
                         autoComplete="name"
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                       {nameError && <p className="mt-1 text-xs font-semibold text-red-600">{nameError}</p>}
                     </div>
@@ -2806,7 +2806,7 @@ export default function ProductLandingPage() {
                         }}
                         placeholder="01XXXXXXXXX"
                         autoComplete="tel"
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                       {phoneError ? (
                         <p className="mt-1 text-xs font-semibold text-red-600">{phoneError}</p>
@@ -2834,7 +2834,7 @@ export default function ProductLandingPage() {
                         }}
                         placeholder="you@example.com"
                         autoComplete="email"
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                       {emailError ? (
                         <p className="mt-1 text-xs font-semibold text-red-600">{emailError}</p>
@@ -2861,7 +2861,7 @@ export default function ProductLandingPage() {
                         }}
                         placeholder="01XXXXXXXXX"
                         autoComplete="tel"
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                       {altPhoneError ? (
                         <p className="mt-1 text-xs font-semibold text-red-600">{altPhoneError}</p>
@@ -2939,7 +2939,7 @@ export default function ProductLandingPage() {
                         onChange={(e) => setAddress(e.target.value)}
                         placeholder="House, road, area, thana, district"
                         rows={3}
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                       {addressError && (
                         <p className="mt-1 text-xs font-semibold text-red-600">{addressError}</p>
@@ -2956,7 +2956,7 @@ export default function ProductLandingPage() {
                         onChange={(e) => setDeliveryInstructions(e.target.value)}
                         placeholder="e.g. Call before delivery, leave with the guard"
                         rows={2}
-                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                        className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                       />
                     </div>
                   </div>
@@ -2987,12 +2987,12 @@ export default function ProductLandingPage() {
                         onClick={() => setZone(z.id)}
                         className={`relative rounded-xl border-2 px-3 py-2.5 text-left ${
                           zone === z.id
-                            ? "border-[#F85606] bg-orange-50"
+                            ? "border-[#FF005A] bg-pink-50"
                             : "border-gray-200 bg-white"
                         } ${zoneLocked ? "cursor-not-allowed opacity-70" : ""}`}
                       >
                         {zone === z.id && (
-                          <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#F85606] text-white">
+                          <span className="absolute right-2 top-2 flex h-5 w-5 items-center justify-center rounded-full bg-[#FF005A] text-white">
                             <Check size={12} strokeWidth={3.5} />
                           </span>
                         )}
@@ -3029,13 +3029,13 @@ export default function ProductLandingPage() {
                       onClick={() => selectPaymentMethod("COD")}
                       className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3.5 py-3 text-left ${
                         paymentMethod === "COD"
-                          ? "border-[#F85606] bg-orange-50"
+                          ? "border-[#FF005A] bg-pink-50"
                           : "border-gray-200 bg-white"
                       }`}
                     >
                       <span
                         className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                          paymentMethod === "COD" ? "bg-[#F85606] text-white" : "border-2 border-gray-300 text-transparent"
+                          paymentMethod === "COD" ? "bg-[#FF005A] text-white" : "border-2 border-gray-300 text-transparent"
                         }`}
                       >
                         <Check size={12} strokeWidth={3.5} />
@@ -3076,13 +3076,13 @@ export default function ProductLandingPage() {
                           onClick={() => selectPaymentMethod(m.id)}
                           className={`flex w-full items-center gap-2.5 rounded-xl border-2 px-3.5 py-3 text-left disabled:cursor-not-allowed disabled:opacity-60 ${
                             selected
-                              ? "border-[#F85606] bg-orange-50"
+                              ? "border-[#FF005A] bg-pink-50"
                               : "border-gray-200 bg-white"
                           }`}
                         >
                           <span
                             className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-                              selected ? "bg-[#F85606] text-white" : "border-2 border-gray-300 text-transparent"
+                              selected ? "bg-[#FF005A] text-white" : "border-2 border-gray-300 text-transparent"
                             }`}
                           >
                             <Check size={12} strokeWidth={3.5} />
@@ -3134,7 +3134,7 @@ export default function ProductLandingPage() {
                             <button
                               type="button"
                               onClick={() => void copySellerNumber(sellerNumber)}
-                              className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-[#F85606] hover:text-[#F85606]"
+                              className="shrink-0 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-bold text-gray-700 hover:border-[#FF005A] hover:text-[#FF005A]"
                             >
                               {numberCopied ? "Copied" : "Copy Number"}
                             </button>
@@ -3165,10 +3165,10 @@ export default function ProductLandingPage() {
                           placeholder="Enter the TrxID from your payment"
                           autoComplete="off"
                           aria-invalid={Boolean(trxIdError)}
-                          className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-[15px] outline-none focus:ring-2 focus:ring-orange-100 ${
+                          className={`mt-1.5 w-full rounded-lg border bg-white px-3.5 py-2.5 text-[15px] outline-none focus:ring-2 focus:ring-pink-100 ${
                             trxIdError
                               ? "border-red-500 focus:border-red-500"
-                              : "border-gray-300 focus:border-[#F85606]"
+                              : "border-gray-300 focus:border-[#FF005A]"
                           }`}
                         />
                         {trxIdError ? (
@@ -3202,7 +3202,7 @@ export default function ProductLandingPage() {
                       <button
                         type="button"
                         onClick={() => setVariantPanel("edit")}
-                        className="rounded-full border border-[#F85606] px-3 py-1 text-xs font-bold text-[#F85606]"
+                        className="rounded-full border border-[#FF005A] px-3 py-1 text-xs font-bold text-[#FF005A]"
                       >
                         Edit
                       </button>
@@ -3307,7 +3307,7 @@ export default function ProductLandingPage() {
                       }}
                       placeholder="Enter coupon code"
                       autoComplete="off"
-                      className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] uppercase outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                      className="min-w-0 flex-1 rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] uppercase outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100"
                     />
                     <button
                       type="button"
@@ -3647,7 +3647,7 @@ export default function ProductLandingPage() {
                       type="button"
                       onClick={() => setSelectedImage(i)}
                       className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 ${
-                        i === selectedImage ? "border-[#F85606]" : "border-transparent"
+                        i === selectedImage ? "border-[#FF005A]" : "border-transparent"
                       }`}
                     >
                       <img
@@ -3929,7 +3929,7 @@ export default function ProductLandingPage() {
                                 aria-pressed={selection[axis] === value}
                                 className={`rounded-lg border px-4 py-2 text-[13px] disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
                                   selection[axis] === value
-                                    ? "border-[#F85606] bg-orange-50 font-bold text-[#F85606]"
+                                    ? "border-[#FF005A] bg-pink-50 font-bold text-[#FF005A]"
                                     : "border-gray-300 bg-white font-semibold text-gray-700"
                                 }`}
                               >
@@ -4752,7 +4752,7 @@ export default function ProductLandingPage() {
                                 aria-pressed={selected}
                                 className={`overflow-hidden rounded-lg border text-left disabled:cursor-not-allowed disabled:opacity-40 ${
                                   selected
-                                    ? "border-[#F85606] bg-[#FFF1E8]"
+                                    ? "border-[#FF005A] bg-[#FFF0F5]"
                                     : "border-gray-200 bg-white"
                                 }`}
                               >
@@ -4770,7 +4770,7 @@ export default function ProductLandingPage() {
                                 <span
                                   className={`block truncate px-1 py-1.5 text-center text-[13px] ${
                                     selected
-                                      ? "font-bold text-[#F85606]"
+                                      ? "font-bold text-[#FF005A]"
                                       : "font-semibold text-gray-600"
                                   }`}
                                 >
@@ -4793,7 +4793,7 @@ export default function ProductLandingPage() {
                                 aria-pressed={selected}
                                 className={`min-w-[72px] rounded-md border px-4 py-2.5 text-[14px] disabled:cursor-not-allowed disabled:opacity-40 disabled:line-through ${
                                   selected
-                                    ? "border-[#F85606] bg-[#FFF1E8] font-bold text-[#F85606]"
+                                    ? "border-[#FF005A] bg-[#FFF0F5] font-bold text-[#FF005A]"
                                     : "border-gray-300 bg-white font-semibold text-gray-700"
                                 }`}
                               >

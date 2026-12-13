@@ -208,13 +208,13 @@ async function adminFetch(
 function OptionRow({title,badge,open,onToggle}:{title:string;badge?:string;open:boolean;onToggle:()=>void}) {
   return (
     <button type="button" aria-expanded={open} onClick={onToggle}
-      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-orange-200">
+      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-white px-4 py-3 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-pink-200">
       <span className="flex items-center gap-3">
-        <span className="h-8 w-1 rounded-full bg-[#F97316]"/>
+        <span className="h-8 w-1 rounded-full bg-[#FF005A]"/>
         <span className="text-base font-bold text-slate-900 sm:text-lg">{title}</span>
       </span>
       <span className="flex shrink-0 items-center gap-2">
-        {badge && <span className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-bold text-[#F97316]">{badge}</span>}
+        {badge && <span className="rounded-full bg-pink-100 px-2.5 py-1 text-xs font-bold text-[#FF005A]">{badge}</span>}
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={open?"rotate-180 text-[#64748B] transition-transform":"text-[#64748B] transition-transform"}><path d="m6 9 6 6 6-6"/></svg>
       </span>
     </button>
@@ -584,11 +584,11 @@ export default function AdminPage() {
     <main className="min-h-screen bg-[#F7F8FA] text-[#172033]">
       <div className="flex">
         <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col bg-[#142B4A] p-4 text-white lg:flex">
-          <p className="text-lg font-extrabold">LOVE <span className="text-[#F97316]">BAZAR</span></p>
+          <p className="text-lg font-extrabold">LOVE <span className="text-[#FF005A]">BAZAR</span></p>
           <p className="mt-1 text-xs text-white/60">Super Admin</p>
           <nav className="mt-6 space-y-1 text-sm font-semibold">
             {([["Dashboard Overview","#admin-0"],["Best Selling Products","#admin-1"],["Pending Actions","#admin-2"],["All Orders","#admin-3"],["Customer List","#admin-5"],["Fraud Checker","#admin-9"],["Send Notification","#admin-10"],["Payment Requests","#admin-6"],["Seller Chat","#admin-7"],["Seller Management","#admin-8"],["All Stores","#admin-11"],["All Products","#admin-4"]] as const).map(([m,href],i)=>(
-              <a key={m} href={href} onClick={()=>openSection(href.slice(1))} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#F97316] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
+              <a key={m} href={href} onClick={()=>openSection(href.slice(1))} className={`block rounded-lg px-3 py-2 ${i===0?"bg-[#FF005A] text-white":"text-white/80 hover:bg-white/10"}`}>{m}</a>
             ))}
           </nav>
           <p className="mt-auto text-xs text-white/50">Phase 1 · More modules coming one by one</p>
@@ -640,7 +640,7 @@ export default function AdminPage() {
                   key={box.label}
                   type="button"
                   onClick={() => setSelectedKpi({ label: box.label, money: "money" in box ? box.money : undefined, total: box.total, periodKey: box.periodKey })}
-                  className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-orange-200"
+                  className="rounded-2xl bg-white p-4 text-left shadow-sm ring-1 ring-slate-200 transition hover:ring-pink-200"
                 >
                   <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{box.label}</p>
                   <p className="mt-1 text-2xl font-bold text-slate-900">
@@ -680,7 +680,7 @@ export default function AdminPage() {
                       <span className="font-semibold">{i+1}. {b.title}</span></div></td>
                     <td className="px-4 py-3">{b.store_name ?? "—"}</td>
                     <td className="px-4 py-3 font-bold">{b.units}</td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(b.revenue)}</td>
+                    <td className="px-4 py-3 font-bold text-[#FF005A]">{formatTaka(b.revenue)}</td>
                     <td className="px-4 py-3">{b.stock ?? "—"}</td>
                   </tr>))}</tbody>
               </table>
@@ -702,7 +702,7 @@ export default function AdminPage() {
             ].map(([label,val,href])=>(
               <a key={label as string} href={href as string} onClick={()=>openSection((href as string).slice(1))} className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
                 <p className="text-xs font-medium uppercase tracking-wide text-[#64748B]">{label}</p>
-                <p className="mt-1 text-2xl font-bold text-[#F97316]">{Number(val ?? 0)}</p>
+                <p className="mt-1 text-2xl font-bold text-[#FF005A]">{Number(val ?? 0)}</p>
               </a>
             ))}
           </div>
@@ -742,7 +742,7 @@ export default function AdminPage() {
                     <td className="px-4 py-3 font-bold">#LB-{o.order_number}<span className="block text-xs font-normal text-[#64748B]">{o.unlocked?"Unlocked":"Locked"} · {o.payment}</span></td>
                     <td className="px-4 py-3"><span className="font-semibold">{o.product}</span><span className="block text-xs text-[#64748B]">{o.store} · Qty {o.quantity}</span></td>
                     <td className="px-4 py-3">{o.customer}<span className="block text-xs text-[#64748B]">{o.phone ?? "Phone hidden (locked)"}</span></td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(o.total)}</td>
+                    <td className="px-4 py-3 font-bold text-[#FF005A]">{formatTaka(o.total)}</td>
                     <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${statusPillClasses(o.status)}`}>{o.status}</span></td>
                     <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(o.created_at)}</td>
                   </tr>))}</tbody>
@@ -768,7 +768,7 @@ export default function AdminPage() {
                     <td className="px-4 py-3 font-bold">{c.orders}</td>
                     <td className="px-4 py-3">{c.delivered}</td>
                     <td className="px-4 py-3">{c.cancelled}</td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(c.spent)}</td>
+                    <td className="px-4 py-3 font-bold text-[#FF005A]">{formatTaka(c.spent)}</td>
                     <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(c.last)}</td>
                   </tr>))}</tbody>
               </table>
@@ -815,7 +815,7 @@ export default function AdminPage() {
             <textarea value={notifMessage} onChange={e=>setNotifMessage(e.target.value)} placeholder="Message" rows={3} maxLength={1000}
               className="mt-2 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"/>
             <button type="button" disabled={notifSending} onClick={()=>void handleSendNotification()}
-              className="mt-2 rounded-xl bg-[#F97316] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">
+              className="mt-2 rounded-xl bg-[#FF005A] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-60">
               {notifSending?"Sending…":"Send Notification"}</button>
             </div>)}
           </div>
@@ -856,7 +856,7 @@ export default function AdminPage() {
                     </div>
                     <div>
                       <p className="text-xs text-slate-500">Amount</p>
-                      <p className="font-bold text-orange-600">
+                      <p className="font-bold text-pink-600">
                         {req.amount} credits ({formatTaka(req.amount * 5)})
                       </p>
                     </div>
@@ -935,7 +935,7 @@ export default function AdminPage() {
                   <button
                     type="button"
                     onClick={() => void loadTickets()}
-                    className="mt-3 rounded-full bg-[#F97316] px-4 py-2 text-sm font-bold text-white"
+                    className="mt-3 rounded-full bg-[#FF005A] px-4 py-2 text-sm font-bold text-white"
                   >
                     Try again
                   </button>
@@ -1223,7 +1223,7 @@ export default function AdminPage() {
                       <td className="px-4 py-3 font-medium text-slate-800">
                         {v.phone ?? "—"}
                       </td>
-                      <td className="px-4 py-3 font-bold text-orange-600">
+                      <td className="px-4 py-3 font-bold text-pink-600">
                         {v.credit_balance}
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-800">
@@ -1303,8 +1303,8 @@ export default function AdminPage() {
                     <td className="px-4 py-3">{st.owner ?? "—"}<span className="block text-xs text-[#64748B]">{st.phone ?? "—"}</span></td>
                     <td className="px-4 py-3 font-bold">{st.products}</td>
                     <td className="px-4 py-3">{st.orders}</td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(st.revenue)}</td>
-                    <td className="px-4 py-3 font-bold text-orange-600">{st.credits}</td>
+                    <td className="px-4 py-3 font-bold text-[#FF005A]">{formatTaka(st.revenue)}</td>
+                    <td className="px-4 py-3 font-bold text-pink-600">{st.credits}</td>
                     <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${st.is_active?"bg-green-100 text-green-700":"bg-red-100 text-red-700"}`}>{st.is_active?"Active":"Suspended"}</span></td>
                     <td className="px-4 py-3 text-xs text-[#64748B]">{formatDateTime(st.created_at)}</td>
                   </tr>))}</tbody>
@@ -1329,7 +1329,7 @@ export default function AdminPage() {
                   <tr key={pr.id} className="border-b border-slate-100">
                     <td className="px-4 py-3"><div className="flex items-center gap-3">{pr.image ? <img src={pr.image} alt="" className="h-10 w-10 rounded-lg object-cover"/> : <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-slate-100 text-xs">No img</span>}{pr.store_slug ? <a className="font-semibold text-[#142B4A] underline" href={`/${pr.store_slug}/${pr.slug}`} target="_blank" rel="noreferrer">{pr.title}</a> : <span className="font-semibold">{pr.title}</span>}</div></td>
                     <td className="px-4 py-3">{pr.store}</td>
-                    <td className="px-4 py-3 font-bold text-[#F97316]">{formatTaka(pr.price)}</td>
+                    <td className="px-4 py-3 font-bold text-[#FF005A]">{formatTaka(pr.price)}</td>
                     <td className="px-4 py-3">{pr.stock}</td>
                     <td className="px-4 py-3"><span className={`rounded-full px-2 py-1 text-xs font-bold ${pr.is_active?"bg-green-100 text-green-700":"bg-slate-100 text-slate-700"}`}>{pr.is_active?"Active":"Hidden"}</span></td>
                   </tr>))}</tbody>
@@ -1361,7 +1361,7 @@ export default function AdminPage() {
               ] as const).map(([label, val]) => (
                 <div key={label} className="flex items-center justify-between rounded-xl bg-slate-50 px-4 py-3 ring-1 ring-slate-200">
                   <span className="text-sm font-semibold text-slate-700">{label}</span>
-                  <span className="text-base font-bold text-[#F97316]">
+                  <span className="text-base font-bold text-[#FF005A]">
                     {selectedKpi.money ? formatTaka(val) : Number(val).toLocaleString("en-IN")}
                   </span>
                 </div>

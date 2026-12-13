@@ -369,7 +369,7 @@ export default function SupportPage() {
                       size={17}
                       className={cn(
                         "shrink-0 text-gray-400 transition-transform",
-                        open && "rotate-180 text-[#F85606]"
+                        open && "rotate-180 text-[#FF005A]"
                       )}
                     />
                   </button>
@@ -422,7 +422,7 @@ export default function SupportPage() {
             <p className="text-[15px] font-extrabold text-gray-900">Ticket history</p>
             {tickets.length === 0 ? (
               <div className="py-6 text-center">
-                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+                <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
                   <LifeBuoy size={24} />
                 </span>
                 <p className="mt-3 text-[13.5px] font-extrabold text-gray-900">

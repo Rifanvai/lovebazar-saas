@@ -358,8 +358,8 @@ export default function ShippingPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <StatCard
           icon={<Truck size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Couriers with credentials"
           value={`${connectedCount} / ${COURIERS.length}`}
           sub={

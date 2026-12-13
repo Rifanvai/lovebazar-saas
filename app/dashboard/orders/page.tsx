@@ -539,7 +539,7 @@ function OrderDetails({ order }: { order: OrderRow }) {
         </div>
         <div className="flex items-center justify-between gap-2">
           <dt className="text-gray-500">COD to collect</dt>
-          <dd className="font-extrabold text-[#F85606]">
+          <dd className="font-extrabold text-[#FF005A]">
             {formatBdt(codAmount(order))}
           </dd>
         </div>
@@ -625,7 +625,7 @@ function OrderCard({
     <Card
       className={cn(
         "p-4 transition hover:shadow-md sm:p-5",
-        highlighted && "ring-2 ring-[#F85606]",
+        highlighted && "ring-2 ring-[#FF005A]",
         selected && "ring-2 ring-[#008B74]"
       )}
     >
@@ -637,7 +637,7 @@ function OrderCard({
             checked={selected}
             onChange={() => onToggleSelect(o)}
             aria-label={`Select order #LB-${o.order_number}`}
-            className="mt-1 h-4 w-4 shrink-0 accent-[#F85606]"
+            className="mt-1 h-4 w-4 shrink-0 accent-[#FF005A]"
           />
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-1.5 text-[14px] font-extrabold text-gray-900">
@@ -678,7 +678,7 @@ function OrderCard({
           <p className="mt-0.5 text-[12px] text-gray-500">
             {o.variant} • Qty {o.quantity}
           </p>
-          <p className="mt-0.5 text-[14px] font-extrabold text-[#F85606]">
+          <p className="mt-0.5 text-[14px] font-extrabold text-[#FF005A]">
             {formatBdt(o.total_amount)}
           </p>
         </div>
@@ -791,7 +791,7 @@ function OrderCard({
               className="mt-2 flex flex-wrap items-center gap-1.5 rounded-lg bg-white px-2.5 py-2 text-[12px] font-bold text-gray-700"
               style={{ border: "1px solid #EAEAEA" }}
             >
-              <Truck size={13} className="shrink-0 text-[#F85606]" />
+              <Truck size={13} className="shrink-0 text-[#FF005A]" />
               <span>
                 {o.courier_name ?? "Courier"} • Tracking: {trackingId}
               </span>
@@ -822,7 +822,7 @@ function OrderCard({
               <select
                 value={o.order_status}
                 onChange={(e) => onStatusChange(o, e.target.value as OrderStatus)}
-                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
+                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#FF005A]"
                 aria-label="Update order status"
               >
                 {statusOptionsFor(o.order_status, locked).map((s) => (
@@ -863,7 +863,7 @@ function OrderCard({
         <button
           type="button"
           onClick={() => onViewDetails(o)}
-          className="flex items-center justify-center gap-1 rounded-full border border-[#F85606]/30 bg-orange-50 px-4 py-2 text-[12px] font-bold text-[#F85606] transition hover:bg-orange-100"
+          className="flex items-center justify-center gap-1 rounded-full border border-[#FF005A]/30 bg-pink-50 px-4 py-2 text-[12px] font-bold text-[#FF005A] transition hover:bg-pink-100"
         >
           <Eye size={14} /> View Details
         </button>
@@ -905,7 +905,7 @@ function DrawerSection({
   return (
     <section className="border-b border-gray-100 px-4 py-4 sm:px-5">
       <h3 className="flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
-        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-50 text-[#F85606]">
+        <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-pink-50 text-[#FF005A]">
           {icon}
         </span>
         {title}
@@ -1140,7 +1140,7 @@ function OrderDrawer({
             <div className="my-1 border-t border-gray-100" />
             <DrawerRow
               label="Grand Total"
-              value={<span className="text-[15px] text-[#F85606]">{formatBdt(o.total_amount)}</span>}
+              value={<span className="text-[15px] text-[#FF005A]">{formatBdt(o.total_amount)}</span>}
             />
             <DrawerRow label="Payment Method" value={o.payment_method} />
             <DrawerRow
@@ -1226,7 +1226,7 @@ function OrderDrawer({
               }}
               rows={3}
               placeholder="Write a private note about this order…"
-              className="w-full resize-y rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] leading-relaxed outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+              className="w-full resize-y rounded-xl border border-gray-200 px-3 py-2.5 text-[13px] leading-relaxed outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15"
             />
             <p className="mt-1.5 text-[11px] leading-relaxed text-gray-400">
               Only you can see this note — customers never see it.
@@ -1293,7 +1293,7 @@ function OrderDrawer({
               <select
                 value={o.order_status}
                 onChange={(e) => onStatusChange(o, e.target.value as OrderStatus)}
-                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#F85606]"
+                className="w-full appearance-none rounded-full border border-gray-300 bg-white py-2.5 pl-3 pr-8 text-[12px] font-bold text-gray-700 outline-none transition focus:border-[#FF005A]"
                 aria-label="Update order status"
               >
                 {statusOptionsFor(o.order_status, locked).map((s) => (
@@ -1822,7 +1822,7 @@ function OrdersContent() {
     fg: string;
     tab: TabId;
   }[] = [
-    { label: "Total Orders", count: counts.all, icon: <ShoppingBag size={18} />, bg: "#FFF1E6", fg: "#F85606", tab: "all" },
+    { label: "Total Orders", count: counts.all, icon: <ShoppingBag size={18} />, bg: "#FFF0F5", fg: "#FF005A", tab: "all" },
     { label: "New Orders", count: newCount, sub: "last 24 hours", icon: <Zap size={18} />, bg: "#FEF3C7", fg: "#D97706", tab: "locked" },
     { label: "Locked Orders", count: counts.locked, icon: <Lock size={18} />, bg: "#FEF3C7", fg: "#B45309", tab: "locked" },
     { label: "Confirmed", count: counts.confirmed, icon: <CheckCircle2 size={18} />, bg: "#EFF6FF", fg: "#2563EB", tab: "confirmed" },
@@ -1848,7 +1848,7 @@ function OrdersContent() {
         subtitle={`Unlock new orders for ${UNLOCK_COST_CREDITS} Credit (${formatBdt(CREDIT_PRICE_BDT)}) each to see the customer's phone and address. Check the delivery success rate before you spend a credit.`}
         actions={
           <>
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-orange-50 px-3 py-2 text-[12px] font-extrabold text-[#F85606]">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-pink-50 px-3 py-2 text-[12px] font-extrabold text-[#FF005A]">
               <Wallet size={14} /> {d.credits} Credits
             </span>
             <BtnOutline onClick={() => d.recharge.setOpen(true)} className="py-2">
@@ -1867,7 +1867,7 @@ function OrdersContent() {
             onClick={() => changeTab(c.tab)}
             className={cn(
               "rounded-2xl bg-white p-3.5 text-left shadow-[0_1px_2px_rgba(16,24,40,0.05)] transition hover:shadow-md active:scale-[0.99] sm:p-4",
-              activeTab === c.tab && "ring-2 ring-[#F85606]"
+              activeTab === c.tab && "ring-2 ring-[#FF005A]"
             )}
             style={{ border: "1px solid #EAEAEA" }}
           >
@@ -1901,7 +1901,7 @@ function OrdersContent() {
             className={cn(
               "shrink-0 rounded-full px-3 py-2 text-[12px] font-bold transition",
               activeTab === t.id
-                ? "bg-[#F85606] text-white shadow-sm"
+                ? "bg-[#FF005A] text-white shadow-sm"
                 : "border border-[#EAEAEA] bg-white text-gray-600 hover:bg-gray-50"
             )}
           >
@@ -1931,7 +1931,7 @@ function OrdersContent() {
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search by Order ID, customer name, product name or phone…"
               aria-label="Search orders"
-              className="h-11 w-full rounded-xl border border-gray-200 pl-10 pr-3 text-[13px] outline-none transition focus:border-[#F85606] focus:ring-2 focus:ring-[#F85606]/15"
+              className="h-11 w-full rounded-xl border border-gray-200 pl-10 pr-3 text-[13px] outline-none transition focus:border-[#FF005A] focus:ring-2 focus:ring-[#FF005A]/15"
             />
           </div>
           <div className="flex shrink-0 gap-2">
@@ -1942,13 +1942,13 @@ function OrdersContent() {
               className={cn(
                 "inline-flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-[12px] font-bold transition",
                 showAdvanced || hasActiveFilters
-                  ? "border-[#F85606]/40 bg-orange-50 text-[#F85606]"
+                  ? "border-[#FF005A]/40 bg-pink-50 text-[#FF005A]"
                   : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
               )}
             >
               <SlidersHorizontal size={14} /> Advanced Filters
               {hasActiveFilters && (
-                <span className="rounded-full bg-[#F85606] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                <span className="rounded-full bg-[#FF005A] px-1.5 py-0.5 text-[10px] font-extrabold text-white">
                   Active
                 </span>
               )}
@@ -2144,7 +2144,7 @@ function OrdersContent() {
                         }}
                         onChange={toggleSelectPage}
                         aria-label="Select all orders on this page"
-                        className="h-4 w-4 accent-[#F85606]"
+                        className="h-4 w-4 accent-[#FF005A]"
                       />
                     </th>
                     <th className="px-3 py-3 font-extrabold">Order ID</th>
@@ -2171,8 +2171,8 @@ function OrdersContent() {
                         }}
                         onClick={() => setDrawerOrderId(o.id)}
                         className={cn(
-                          "cursor-pointer border-b border-gray-50 transition hover:bg-orange-50/40",
-                          deepLinkedId === o.id && "bg-orange-50",
+                          "cursor-pointer border-b border-gray-50 transition hover:bg-pink-50/40",
+                          deepLinkedId === o.id && "bg-pink-50",
                           sel && "bg-emerald-50/50"
                         )}
                       >
@@ -2182,7 +2182,7 @@ function OrdersContent() {
                             checked={sel}
                             onChange={() => toggleSelect(o)}
                             aria-label={`Select order #LB-${o.order_number}`}
-                            className="h-4 w-4 accent-[#F85606]"
+                            className="h-4 w-4 accent-[#FF005A]"
                           />
                         </td>
                         <td className="whitespace-nowrap px-3 py-3 font-extrabold text-gray-900">
@@ -2264,7 +2264,7 @@ function OrdersContent() {
                               e.stopPropagation();
                               setDrawerOrderId(o.id);
                             }}
-                            className="inline-flex items-center gap-1 rounded-full border border-[#F85606]/30 bg-orange-50 px-3 py-1.5 text-[12px] font-bold text-[#F85606] transition hover:bg-orange-100"
+                            className="inline-flex items-center gap-1 rounded-full border border-[#FF005A]/30 bg-pink-50 px-3 py-1.5 text-[12px] font-bold text-[#FF005A] transition hover:bg-pink-100"
                           >
                             <Eye size={13} /> View Details
                           </button>
@@ -2293,7 +2293,7 @@ function OrdersContent() {
                     <select
                       value={rowsPerPage}
                       onChange={(e) => setRowsPerPage(Number(e.target.value))}
-                      className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#F85606]"
+                      className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#FF005A]"
                       aria-label="Rows per page"
                     >
                       {[10, 25, 50].map((n) => (
@@ -2379,7 +2379,7 @@ function OrdersContent() {
               <select
                 value={rowsPerPage}
                 onChange={(e) => setRowsPerPage(Number(e.target.value))}
-                className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#F85606]"
+                className="rounded-full border border-gray-300 bg-white px-2.5 py-1.5 text-[12px] font-bold outline-none focus:border-[#FF005A]"
                 aria-label="Rows per page"
               >
                 {[10, 25, 50].map((n) => (
@@ -2460,12 +2460,12 @@ function OrdersContent() {
             </div>
             <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2">
               <dt className="text-gray-500">Remaining Credit After Unlock</dt>
-              <dd className="font-extrabold text-[#F85606]">
+              <dd className="font-extrabold text-[#FF005A]">
                 {d.credits - UNLOCK_COST_CREDITS} Credits
               </dd>
             </div>
           </dl>
-          <p className="mt-4 rounded-xl bg-orange-50 px-4 py-3 text-[13px] font-bold leading-relaxed text-gray-800">
+          <p className="mt-4 rounded-xl bg-pink-50 px-4 py-3 text-[13px] font-bold leading-relaxed text-gray-800">
             এই অর্ডারটি আনলক করতে আপনার Wallet থেকে ১ ক্রেডিট (৳৫) খরচ হবে। আপনি কি
             নিশ্চিত?
           </p>
@@ -2517,7 +2517,7 @@ function OrdersContent() {
             )}
             <div className="flex items-center justify-between gap-2 border-t border-gray-200 pt-2">
               <dt className="text-gray-500">Order Total</dt>
-              <dd className="font-extrabold text-[#F85606]">
+              <dd className="font-extrabold text-[#FF005A]">
                 {formatBdt(verifyTarget.total_amount)}
               </dd>
             </div>
@@ -2719,7 +2719,7 @@ function OrdersContent() {
                 className={cn(
                   "flex items-center justify-center gap-1.5 rounded-xl border-2 py-3 text-[13px] font-extrabold transition",
                   d.courier.choice === c.id
-                    ? "border-[#F85606] bg-orange-50 text-[#F85606]"
+                    ? "border-[#FF005A] bg-pink-50 text-[#FF005A]"
                     : "border-gray-200 text-gray-600 hover:border-gray-300"
                 )}
               >
@@ -2766,7 +2766,7 @@ function OrdersContent() {
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-2.5 border-b border-gray-100 px-4 py-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#F85606] text-[12px] font-extrabold text-white">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#FF005A] text-[12px] font-extrabold text-white">
                 {chatOrder.customer_name.slice(0, 2).toUpperCase()}
               </span>
               <div className="min-w-0 flex-1">
@@ -2796,7 +2796,7 @@ function OrdersContent() {
                     className={cn(
                       "max-w-[80%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed",
                       m.from === "me"
-                        ? "bg-[#F85606] text-white"
+                        ? "bg-[#FF005A] text-white"
                         : m.from === "system"
                           ? "bg-gray-200 text-gray-600"
                           : "bg-white text-gray-800 shadow-sm"
@@ -2816,7 +2816,7 @@ function OrdersContent() {
                     key={q}
                     type="button"
                     onClick={() => d.chat.quickReply(q)}
-                    className="shrink-0 rounded-full bg-orange-50 px-3 py-1.5 text-[11px] font-bold text-[#F85606] transition hover:bg-orange-100"
+                    className="shrink-0 rounded-full bg-pink-50 px-3 py-1.5 text-[11px] font-bold text-[#FF005A] transition hover:bg-pink-100"
                   >
                     {q}
                   </button>
@@ -2830,11 +2830,11 @@ function OrdersContent() {
                     if (e.key === "Enter") d.chat.send();
                   }}
                   placeholder="Type a message…"
-                  className="h-11 min-w-0 flex-1 rounded-full border border-gray-200 px-4 text-[13px] outline-none transition focus:border-[#F85606]"
+                  className="h-11 min-w-0 flex-1 rounded-full border border-gray-200 px-4 text-[13px] outline-none transition focus:border-[#FF005A]"
                 />
                 <button
                   onClick={() => d.chat.send()}
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#F85606] text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FF005A] text-white transition hover:bg-[#D6004F] active:scale-[0.98]"
                   aria-label="Send message"
                 >
                   <Send size={17} />

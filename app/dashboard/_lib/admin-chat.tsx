@@ -82,7 +82,7 @@ export default function AdminChat() {
   return (
     <Card className="overflow-hidden">
       <div className="flex items-center gap-3 border-b border-gray-100 px-4 py-3">
-        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#F85606] text-[13px] font-extrabold text-white">LB</span>
+        <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#FF005A] text-[13px] font-extrabold text-white">LB</span>
         <div>
           <p className="text-[14px] font-extrabold text-gray-900">Love Bazar Admin</p>
           <p className="text-[11.5px] text-gray-500">Chat with us — we reply here</p>

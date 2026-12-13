@@ -144,7 +144,7 @@ export default function LeadsPage() {
 
       {/* Discount offer card — the code the vendor sends to the customer */}
       <Card className="overflow-hidden">
-        <div className="bg-gradient-to-r from-[#F85606] via-[#F51957] to-[#7C3AED] px-4 py-4 text-white sm:px-5">
+        <div className="bg-gradient-to-r from-[#FF005A] via-[#F51957] to-[#7C3AED] px-4 py-4 text-white sm:px-5">
           <p className="flex items-center gap-2 text-[15px] font-extrabold tracking-tight">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-white/20">
               <Percent size={16} />
@@ -198,7 +198,7 @@ export default function LeadsPage() {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search leads — name, phone, or product…"
             aria-label="Search leads by name, phone, or product"
-            className="w-full rounded-full border border-gray-200 bg-white py-2.5 pl-10 pr-10 text-[13px] font-medium text-gray-900 outline-none placeholder:text-gray-400 focus:border-[#F85606]"
+            className="w-full rounded-full border border-gray-200 bg-white py-2.5 pl-10 pr-10 text-[13px] font-medium text-gray-900 outline-none placeholder:text-gray-400 focus:border-[#FF005A]"
           />
           {query && (
             <button

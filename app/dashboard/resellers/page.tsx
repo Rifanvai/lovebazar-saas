@@ -441,8 +441,8 @@ export default function ResellersPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           icon={<Users size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Active Resellers"
           value={activeResellers}
           sub={`${d.resellers.length} reseller${d.resellers.length === 1 ? "" : "s"} in total`}
@@ -477,7 +477,7 @@ export default function ResellersPage() {
       {/* ---- Register a reseller ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <Users size={17} className="text-[#F85606]" /> Register a Reseller
+          <Users size={17} className="text-[#FF005A]" /> Register a Reseller
         </p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
           Add a reseller and they get a unique invite code. Share their
@@ -535,7 +535,7 @@ export default function ResellersPage() {
       {/* ---- Reseller leaderboard ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <Users size={17} className="text-[#F85606]" /> Reseller Leaderboard
+          <Users size={17} className="text-[#FF005A]" /> Reseller Leaderboard
         </p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
           Resellers promote your products on their own Facebook pages and
@@ -613,7 +613,7 @@ export default function ResellersPage() {
       {/* ---- Coupon maker ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <Ticket size={17} className="text-[#F85606]" /> Store Promo &amp;
+          <Ticket size={17} className="text-[#FF005A]" /> Store Promo &amp;
           Coupon Code Maker
         </p>
         <p className="mt-1 text-[12.5px] text-gray-500">
@@ -643,7 +643,7 @@ export default function ResellersPage() {
                     setKind("flat");
                   }}
                   className={`flex items-center justify-center gap-1 rounded-lg text-[13px] font-bold transition ${
-                    kind === "flat" ? "bg-white text-[#F85606] shadow-sm" : "text-gray-500"
+                    kind === "flat" ? "bg-white text-[#FF005A] shadow-sm" : "text-gray-500"
                   }`}
                 >
                   <BadgePercent size={14} /> Flat ৳ OFF
@@ -655,7 +655,7 @@ export default function ResellersPage() {
                     setKind("percent");
                   }}
                   className={`flex items-center justify-center gap-1 rounded-lg text-[13px] font-bold transition ${
-                    kind === "percent" ? "bg-white text-[#F85606] shadow-sm" : "text-gray-500"
+                    kind === "percent" ? "bg-white text-[#FF005A] shadow-sm" : "text-gray-500"
                   }`}
                 >
                   <Percent size={14} /> % OFF
@@ -743,7 +743,7 @@ export default function ResellersPage() {
       {/* ---- Coupons list ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-          <BadgePercent size={17} className="text-[#F85606]" /> Your Coupons
+          <BadgePercent size={17} className="text-[#FF005A]" /> Your Coupons
         </p>
         {d.coupons.length === 0 ? (
           <div className="mt-4">
@@ -852,7 +852,7 @@ function MarginControl({ r }: { r: ResellerRow }) {
           onKeyDown={(e) => {
             if (e.key === "Enter") void commit(shown);
           }}
-          className="w-14 rounded-lg border border-gray-200 px-1.5 py-1 text-center text-[12px] font-bold outline-none focus:border-[#F85606]"
+          className="w-14 rounded-lg border border-gray-200 px-1.5 py-1 text-center text-[12px] font-bold outline-none focus:border-[#FF005A]"
           aria-label={`Margin percent for ${r.name}`}
         />
         %
@@ -867,7 +867,7 @@ function MarginControl({ r }: { r: ResellerRow }) {
         onChange={(e) => setDraft(parseInt(e.target.value, 10))}
         onPointerUp={() => void commit(shown)}
         onBlur={() => void commit(shown)}
-        className="h-1.5 w-32 cursor-pointer accent-[#F85606]"
+        className="h-1.5 w-32 cursor-pointer accent-[#FF005A]"
         aria-label={`Margin slider for ${r.name}`}
       />
     </div>
@@ -998,13 +998,13 @@ function CouponRowView({ c, expired }: { c: CouponRow; expired?: boolean }) {
   const isExp = expired ?? isExpired(c);
   return (
     <div className="flex items-center gap-3 rounded-xl bg-gray-50 p-3">
-      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-100 text-[#F85606]">
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-pink-100 text-[#FF005A]">
         <Ticket size={18} />
       </span>
       <div className="min-w-0 flex-1">
         <p className="text-[13px] font-extrabold text-gray-900">
           {c.code}
-          <span className="ml-2 text-[12px] font-bold text-[#F85606]">
+          <span className="ml-2 text-[12px] font-bold text-[#FF005A]">
             {couponValueLabel(c)}
           </span>
           {!c.active && !isExp && (

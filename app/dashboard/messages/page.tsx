@@ -337,7 +337,7 @@ export default function MessagesPage() {
                     type="button"
                     onClick={() => void openConversation(conv)}
                     className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${
-                      active ? "bg-orange-50" : "hover:bg-gray-50"
+                      active ? "bg-pink-50" : "hover:bg-gray-50"
                     }`}
                   >
                     {conv.product_image ? (
@@ -348,7 +348,7 @@ export default function MessagesPage() {
                         className="h-11 w-11 shrink-0 rounded-xl object-cover"
                       />
                     ) : (
-                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]">
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]">
                         <MessageCircle size={20} />
                       </span>
                     )}
@@ -358,7 +358,7 @@ export default function MessagesPage() {
                           {conv.customer_name}
                         </span>
                         {unread && (
-                          <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#F85606] px-1 text-[10px] font-extrabold text-white">
+                          <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#FF005A] px-1 text-[10px] font-extrabold text-white">
                             {conv.seller_unread_count}
                           </span>
                         )}
@@ -506,7 +506,7 @@ export default function MessagesPage() {
                   placeholder="Write a reply…"
                   rows={1}
                   maxLength={2000}
-                  className="max-h-[96px] min-h-[44px] flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-2.5 text-[13px] outline-none focus:border-[#F85606]"
+                  className="max-h-[96px] min-h-[44px] flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-2.5 text-[13px] outline-none focus:border-[#FF005A]"
                   aria-label="Write a reply"
                 />
                 <button
@@ -524,7 +524,7 @@ export default function MessagesPage() {
           ) : (
             <Card className="hidden items-center justify-center px-6 py-16 text-center lg:flex">
               <div>
-                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+                <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
                   <MessageCircle size={26} />
                 </span>
                 <p className="mt-4 text-[15px] font-extrabold text-gray-900">

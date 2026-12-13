@@ -176,8 +176,8 @@ export default function PaymentsPage() {
       <section className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
         <StatCard
           icon={<Banknote size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Gross Revenue"
           value={formatBdt(grossRevenue)}
           sub={`${revenueOrders.length} confirmed / shipped / delivered order${revenueOrders.length === 1 ? "" : "s"} — product sales only, delivery charges and pending orders excluded`}
@@ -232,7 +232,7 @@ export default function PaymentsPage() {
       <Card className="p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
               <Coins size={20} />
             </span>
             <div>
@@ -270,7 +270,7 @@ export default function PaymentsPage() {
                     d.recharge.setPkg(pkg.id);
                     d.recharge.setOpen(true);
                   }}
-                  className="rounded-full border border-gray-200 bg-white px-3.5 py-2 text-[12px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606] active:scale-[0.98]"
+                  className="rounded-full border border-gray-200 bg-white px-3.5 py-2 text-[12px] font-bold text-gray-700 transition hover:border-[#FF005A] hover:text-[#FF005A] active:scale-[0.98]"
                 >
                   {pkg.label} — {pkg.credits + pkg.bonus} Credits •{" "}
                   {pkg.priceBdt === 0 ? "Custom" : formatBdt(pkg.priceBdt)}
@@ -291,7 +291,7 @@ export default function PaymentsPage() {
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-1.5 text-[15px] font-extrabold tracking-tight text-gray-900">
-              <Receipt size={16} style={{ color: "#F85606" }} /> Transaction History
+              <Receipt size={16} style={{ color: "#FF005A" }} /> Transaction History
             </h2>
             <p className="mt-0.5 text-[12px] text-gray-500">
               Your credit ledger — signup bonus, recharges and order unlocks (latest 50).

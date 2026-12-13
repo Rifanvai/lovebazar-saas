@@ -141,8 +141,8 @@ export default function StoreLinksPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <StatCard
           icon={<Link2 size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Total links"
           value={totalLinks}
           sub="Store + products + categories"
@@ -253,7 +253,7 @@ export default function StoreLinksPage() {
             action={
               <a
                 href="/dashboard/products"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D6004F] active:scale-[0.98]"
               >
                 <Package size={15} /> Add a Product
               </a>
@@ -267,7 +267,7 @@ export default function StoreLinksPage() {
             action={
               <a
                 href="/dashboard/products"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D6004F] active:scale-[0.98]"
               >
                 <Package size={15} /> Go to Products
               </a>
@@ -310,7 +310,7 @@ export default function StoreLinksPage() {
                       {p.title}
                     </p>
                     <p className="mt-0.5 truncate text-[12px] text-gray-500">
-                      <span className="font-extrabold text-[#F85606]">
+                      <span className="font-extrabold text-[#FF005A]">
                         {formatBdt(price)}
                       </span>
                       {p.offer_price !== null && (
@@ -369,7 +369,7 @@ export default function StoreLinksPage() {
             action={
               <a
                 href="/dashboard/categories"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D6004F] active:scale-[0.98]"
               >
                 <LayoutGrid size={15} /> Go to Categories
               </a>

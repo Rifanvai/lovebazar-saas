@@ -66,7 +66,7 @@ import {
  * (app/[store_slug]/[product_slug]/page.tsx). */
 const STOCK_BAR_MAX = 50;
 
-const BRAND_FALLBACK = "#F85606";
+const BRAND_FALLBACK = "#FF005A";
 
 /* ------------------------------------------------------------------ */
 /* Small helpers (mirroring the storefront / product page)             */
@@ -389,7 +389,7 @@ export default function LpSections({
 
   /* ---- Template design (validated, with fallbacks) ---- */
   const primary = validHex(template.primaryColor) ?? BRAND_FALLBACK;
-  const accent = validHex(template.accentColor) ?? "#FF6A00";
+  const accent = validHex(template.accentColor) ?? "#FF005A";
   const pageBg = validHex(template.backgroundColor) ?? "#FFFFFF";
   const pageText = validHex(template.textColor) ?? "#111827";
   const headingFont = fontStackFor(template.headingFont);
@@ -487,7 +487,7 @@ export default function LpSections({
             — hidden when empty. (The % above is always computed from
             regular vs the price actually paid, never stored.) */}
         {product.offer_info?.trim() && (
-          <p className="mt-2 inline-flex items-center rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-700">
+          <p className="mt-2 inline-flex items-center rounded-full bg-pink-50 px-2.5 py-1 text-xs font-bold text-pink-700">
             {product.offer_info.trim()}
           </p>
         )}
@@ -527,7 +527,7 @@ export default function LpSections({
         <button
           type="button"
           onClick={onOrderNow}
-          className={`${btnRadius} ${large ? "min-h-[54px] w-full px-6 py-4 text-lg" : "min-h-[48px] px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-orange-200`}
+          className={`${btnRadius} ${large ? "min-h-[54px] w-full px-6 py-4 text-lg" : "min-h-[48px] px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-pink-200`}
           style={{ backgroundColor: primary }}
         >
           {label}
@@ -537,7 +537,7 @@ export default function LpSections({
     return (
       <a
         href="#order-form"
-        className={`${btnRadius} ${large ? "flex min-h-[54px] w-full items-center justify-center px-6 py-4 text-center text-lg" : "inline-flex min-h-[48px] items-center px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-orange-200`}
+        className={`${btnRadius} ${large ? "flex min-h-[54px] w-full items-center justify-center px-6 py-4 text-center text-lg" : "inline-flex min-h-[48px] items-center px-6 py-3 text-base"} font-extrabold text-white shadow-md transition hover:brightness-110 active:scale-[0.99] focus:outline-none focus-visible:ring-4 focus-visible:ring-pink-200`}
         style={{ backgroundColor: primary }}
       >
         {label}

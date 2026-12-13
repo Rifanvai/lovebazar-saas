@@ -135,7 +135,7 @@ export default function ReferPage() {
 
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-2 text-[13px] font-extrabold text-gray-900">
-          <Gift size={16} className="text-[#F85606]" /> Your Referral Link
+          <Gift size={16} className="text-[#FF005A]" /> Your Referral Link
         </p>
         <p className="mt-1 text-[12.5px] leading-relaxed text-gray-500">
           Send this link to other sellers. When they open a store through
@@ -167,8 +167,8 @@ export default function ReferPage() {
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard
           icon={<Users size={16} />}
-          iconBg="#FFF1E8"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Sellers You Referred"
           value={rows === null ? "…" : rows.length}
         />

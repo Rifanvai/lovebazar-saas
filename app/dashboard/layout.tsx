@@ -338,7 +338,7 @@ function Shell({ children }: { children: React.ReactNode }) {
           <p className="mt-2 text-[13px] leading-relaxed text-gray-500">
             The Seller Dashboard is for registered vendors. Sign in from your Account to open your store.
           </p>
-          <Link href="/account" className="mt-5 inline-block rounded-full bg-[#F85606] px-6 py-2.5 text-[14px] font-bold text-white">
+          <Link href="/account" className="mt-5 inline-block rounded-full bg-[#FF005A] px-6 py-2.5 text-[14px] font-bold text-white">
             Go to Account
           </Link>
         </div>
@@ -351,36 +351,36 @@ function Shell({ children }: { children: React.ReactNode }) {
     return (
       <div className="flex min-h-screen items-center justify-center px-4 py-8" style={{ backgroundColor: TOKENS.pageBg }}>
         <div className="w-full max-w-[440px] rounded-2xl bg-white p-6 shadow-sm" style={{ border: "1px solid #EAEAEA" }}>
-          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+          <span className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
             <Store size={24} />
           </span>
           <p className="mt-3 text-center text-[18px] font-extrabold text-gray-900">Create Your Store</p>
           <p className="mt-1.5 text-center text-[13px] leading-relaxed text-gray-500">
             Your account is ready — finish your store setup to open your dashboard. You get{" "}
-            <b style={{ color: "#F85606" }}>25 free credits</b> (৳125 value) to unlock your first 25 orders.
+            <b style={{ color: "#FF005A" }}>25 free credits</b> (৳125 value) to unlock your first 25 orders.
           </p>
           <form onSubmit={(e) => void s.createStore(e)} className="mt-5 space-y-3">
             <label className="block">
               <span className="text-[12px] font-bold text-gray-600">Your Full Name *</span>
-              <input value={s.fullName} onChange={(e) => s.setFullName(e.target.value)} placeholder="e.g. Md Rifan" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+              <input value={s.fullName} onChange={(e) => s.setFullName(e.target.value)} placeholder="e.g. Md Rifan" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#FF005A]" />
             </label>
             <label className="block">
               <span className="text-[12px] font-bold text-gray-600">Store Name *</span>
-              <input value={s.name} onChange={(e) => s.setName(e.target.value)} placeholder="e.g. Bismillah Mart" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] font-bold outline-none focus:border-[#F85606]" />
+              <input value={s.name} onChange={(e) => s.setName(e.target.value)} placeholder="e.g. Bismillah Mart" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] font-bold outline-none focus:border-[#FF005A]" />
             </label>
             <label className="block">
               <span className="text-[12px] font-bold text-gray-600">Store Link (slug) *</span>
-              <input value={s.slug} onChange={(e) => s.setSlug(e.target.value)} placeholder="bismillah-mart" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+              <input value={s.slug} onChange={(e) => s.setSlug(e.target.value)} placeholder="bismillah-mart" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#FF005A]" />
               <span className="mt-1 block text-[11px] text-gray-400">
                 Your store link: lovebazar-saas.vercel.app/{s.slug || "your-store"}
               </span>
             </label>
             <label className="block">
               <span className="text-[12px] font-bold text-gray-600">Mobile Number *</span>
-              <input value={s.phone} onChange={(e) => s.setPhone(e.target.value)} placeholder="01XXXXXXXXX" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+              <input value={s.phone} onChange={(e) => s.setPhone(e.target.value)} placeholder="01XXXXXXXXX" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#FF005A]" />
             </label>
             {s.error && <p className="text-[12px] font-bold text-red-600">{s.error}</p>}
-            <button type="submit" disabled={s.busy} className="w-full rounded-full bg-[#F85606] py-3 text-[14px] font-bold text-white disabled:opacity-60">
+            <button type="submit" disabled={s.busy} className="w-full rounded-full bg-[#FF005A] py-3 text-[14px] font-bold text-white disabled:opacity-60">
               {s.busy ? "Creating your store…" : "Create My Store — Get 25 Free Credits"}
             </button>
           </form>
@@ -398,7 +398,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         <div className="w-full max-w-[420px] rounded-2xl bg-white p-6 text-center shadow-sm" style={{ border: "1px solid #EAEAEA" }}>
           <p className="text-[18px] font-extrabold text-gray-900">Could not load your store</p>
           <p className="mt-2 text-[13px] leading-relaxed text-gray-500">{d.loadError ?? "Something went wrong."}</p>
-          <button onClick={() => void d.refresh()} className="mt-5 rounded-full bg-[#F85606] px-6 py-2.5 text-[14px] font-bold text-white">
+          <button onClick={() => void d.refresh()} className="mt-5 rounded-full bg-[#FF005A] px-6 py-2.5 text-[14px] font-bold text-white">
             Try Again
           </button>
         </div>
@@ -443,7 +443,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 ? "text-white shadow-sm"
                 : "text-white/70 hover:bg-white/10 hover:text-white"
             )}
-            style={active ? { background: "linear-gradient(90deg,#F85606,#F51957)" } : undefined}
+            style={active ? { background: "linear-gradient(90deg,#FF005A,#F51957)" } : undefined}
           >
             <span className="flex items-center gap-2.5">
               {item.icon}
@@ -488,7 +488,7 @@ function Shell({ children }: { children: React.ReactNode }) {
         style={{ backgroundColor: TOKENS.navy }}
       >
         <div className="flex items-center gap-2.5">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F85606] text-[15px] font-extrabold text-white">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FF005A] text-[15px] font-extrabold text-white">
             {monogram}
           </span>
           <div className="min-w-0">
@@ -496,13 +496,13 @@ function Shell({ children }: { children: React.ReactNode }) {
           </div>
         </div>
 
-        <div className="mt-4 rounded-2xl bg-gradient-to-r from-[#F85606] to-[#F51957] p-3.5 text-white shadow-lg">
+        <div className="mt-4 rounded-2xl bg-gradient-to-r from-[#FF005A] to-[#F51957] p-3.5 text-white shadow-lg">
           <p className="text-[11px] font-semibold text-white/85">Order Credits Wallet</p>
           <p className="mt-0.5 text-[22px] font-extrabold leading-none">{d.credits} Credits</p>
           <p className="mt-1 text-[11px] text-white/85">Value: {formatBdt(d.credits * 5)} • 1 Credit = ৳5/Order</p>
           <button
             onClick={() => d.recharge.setOpen(true)}
-            className="mt-2.5 w-full rounded-full bg-white py-2 text-[12px] font-extrabold text-[#F85606] transition active:scale-[0.98]"
+            className="mt-2.5 w-full rounded-full bg-white py-2 text-[12px] font-extrabold text-[#FF005A] transition active:scale-[0.98]"
           >
             + Recharge Credits
           </button>
@@ -526,7 +526,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             style={{ backgroundColor: TOKENS.navy }}
           >
             <div className="flex items-center gap-2.5">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#F85606] text-[15px] font-extrabold text-white">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#FF005A] text-[15px] font-extrabold text-white">
                 {monogram}
               </span>
               <div className="min-w-0 flex-1">
@@ -553,7 +553,7 @@ function Shell({ children }: { children: React.ReactNode }) {
             <button onClick={() => setDrawerOpen(true)} className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-700 lg:hidden" aria-label="Open menu">
               <Menu size={18} />
             </button>
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F85606] text-[13px] font-extrabold text-white">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF005A] text-[13px] font-extrabold text-white">
               {monogram}
             </span>
             <div className="min-w-0 flex-1">
@@ -561,7 +561,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                 {vendor.store_name}
               </p>
               <p className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold text-gray-500">
-                <span className="whitespace-nowrap rounded-full bg-orange-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#F85606]">
+                <span className="whitespace-nowrap rounded-full bg-pink-50 px-1.5 py-0.5 text-[10px] font-extrabold text-[#FF005A]">
                   0% Commission
                 </span>
                 {/* M1 (§03): real store status pill — Live / Unpublished /
@@ -598,7 +598,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                         <button
                           key={item.id}
                           onClick={() => openBellItem(item)}
-                          className="w-full rounded-xl bg-orange-50 p-2.5 text-left"
+                          className="w-full rounded-xl bg-pink-50 p-2.5 text-left"
                         >
                           <p className="text-[12px] font-bold text-gray-900">{item.title}</p>
                           <p className="truncate text-[11px] text-gray-500">
@@ -637,7 +637,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                     ? "View Live Store — your store is paused, visitors see “Store not available”"
                     : "View Live Store — your store is unpublished, visitors see “Store not available”"
               }
-              className="flex shrink-0 items-center gap-1 rounded-full bg-[#F85606] px-2.5 py-2 text-[11px] font-bold text-white sm:px-3 sm:text-[12px]"
+              className="flex shrink-0 items-center gap-1 rounded-full bg-[#FF005A] px-2.5 py-2 text-[11px] font-bold text-white sm:px-3 sm:text-[12px]"
             >
               {/* M1: amber dot while the store is not live (unpublished
                 * OR paused) — the old check looked at is_published
@@ -664,7 +664,7 @@ function Shell({ children }: { children: React.ReactNode }) {
                   setProfileOpen((o) => !o);
                   setBellOpen(false);
                 }}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#F85606] text-[12px] font-extrabold text-white"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FF005A] text-[12px] font-extrabold text-white"
                 aria-label="Account menu"
                 aria-expanded={profileOpen}
               >
@@ -778,14 +778,14 @@ function RechargeModal() {
       >
         <div className="flex items-center justify-between">
           <p className="flex items-center gap-1.5 text-[16px] font-extrabold text-gray-900">
-            <Wallet size={18} style={{ color: "#F85606" }} /> Recharge Credits
+            <Wallet size={18} style={{ color: "#FF005A" }} /> Recharge Credits
           </p>
           <button onClick={r.close} className="rounded-full bg-gray-100 p-1.5 text-gray-500" aria-label="Close">
             <X size={16} />
           </button>
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-gray-500">
-          Current balance: <b style={{ color: "#F85606" }}>{d.credits} Credits</b> (Value {formatBdt(d.credits * 5)}) • 1 Credit = ৳5 = 1 order unlock.
+          Current balance: <b style={{ color: "#FF005A" }}>{d.credits} Credits</b> (Value {formatBdt(d.credits * 5)}) • 1 Credit = ৳5 = 1 order unlock.
         </p>
         {r.success ? (
           <div className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center" style={{ border: "1px solid #A7F3D0" }}>
@@ -813,12 +813,12 @@ function RechargeModal() {
                     onClick={() => r.setPkg(pkg.id)}
                     className={cn(
                       "rounded-2xl border-2 p-3 text-left",
-                      selected ? "border-[#F85606] bg-orange-50" : "border-gray-200 bg-white",
+                      selected ? "border-[#FF005A] bg-pink-50" : "border-gray-200 bg-white",
                       claimed ? "opacity-60" : ""
                     )}
                   >
                     <p className="text-[13px] font-extrabold text-gray-900">{pkg.label}</p>
-                    <p className="mt-0.5 text-[15px] font-extrabold" style={{ color: "#F85606" }}>
+                    <p className="mt-0.5 text-[15px] font-extrabold" style={{ color: "#FF005A" }}>
                       {pkg.credits + pkg.bonus} Credits
                     </p>
                     <p className="text-[12px] font-bold text-gray-600">{pkg.priceBdt === 0 ? "FREE" : formatBdt(pkg.priceBdt)}</p>
@@ -847,10 +847,10 @@ function RechargeModal() {
                   value={r.customAmount}
                   onChange={(e) => r.setCustomAmount(e.target.value)}
                   placeholder="e.g. 500"
-                  className="mt-1.5 h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[14px] font-bold outline-none focus:border-[#F85606]"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-gray-200 bg-white px-3 text-[14px] font-bold outline-none focus:border-[#FF005A]"
                 />
                 <p className="mt-1.5 text-[13px] font-bold text-gray-700">
-                  You will get: <span style={{ color: "#F85606" }}>{r.credits} Credits</span>
+                  You will get: <span style={{ color: "#FF005A" }}>{r.credits} Credits</span>
                   {r.credits > 0 && ` = ${r.credits} order unlocks`}
                 </p>
               </div>
@@ -880,7 +880,7 @@ function RechargeModal() {
                 <button
                   type="button"
                   onClick={() => void d.handleCopy(`admin-${r.payMethod}`, r.payMethod === "bkash" ? d.adminBkash : d.adminNagad, "Admin number copied!")}
-                  className="flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#F85606] shadow-sm"
+                  className="flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#FF005A] shadow-sm"
                 >
                   {d.copiedKey === `admin-${r.payMethod}` ? <Check size={12} /> : <Copy size={12} />} Copy Number
                 </button>
@@ -890,23 +890,23 @@ function RechargeModal() {
             <div className="grid grid-cols-2 gap-2.5">
               <label className="block">
                 <span className="text-[12px] font-bold text-gray-600">Sender Mobile Number</span>
-                <input value={r.senderNumber} onChange={(e) => r.setSenderNumber(e.target.value)} placeholder="01XXXXXXXXX" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+                <input value={r.senderNumber} onChange={(e) => r.setSenderNumber(e.target.value)} placeholder="01XXXXXXXXX" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#FF005A]" />
               </label>
               <label className="block">
                 <span className="text-[12px] font-bold text-gray-600">Transaction ID (TrxID)</span>
-                <input value={r.trxId} onChange={(e) => r.setTrxId(e.target.value)} placeholder="e.g. 9H7K2L8M1P" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#F85606]" />
+                <input value={r.trxId} onChange={(e) => r.setTrxId(e.target.value)} placeholder="e.g. 9H7K2L8M1P" className="mt-1 h-11 w-full rounded-xl border border-gray-200 px-3 text-[13px] outline-none focus:border-[#FF005A]" />
               </label>
             </div>
 
-            <div className="flex items-center justify-between rounded-xl bg-orange-50 px-3 py-2.5">
+            <div className="flex items-center justify-between rounded-xl bg-pink-50 px-3 py-2.5">
               <p className="text-[12px] font-bold text-gray-700">Total to pay</p>
-              <p className="text-[15px] font-extrabold" style={{ color: "#F85606" }}>
+              <p className="text-[15px] font-extrabold" style={{ color: "#FF005A" }}>
                 {formatBdt(r.priceBdt)} → {r.credits} Credits
               </p>
             </div>
 
             {r.error && <p className="text-[12px] font-bold text-red-600">{r.error}</p>}
-            <button type="submit" disabled={r.busy || r.credits <= 0} className="w-full rounded-full bg-[#F85606] py-3 text-[14px] font-bold text-white disabled:opacity-50">
+            <button type="submit" disabled={r.busy || r.credits <= 0} className="w-full rounded-full bg-[#FF005A] py-3 text-[14px] font-bold text-white disabled:opacity-50">
               {r.busy ? "Submitting…" : "Submit Recharge Request"}
             </button>
             <p className="text-center text-[11px] leading-relaxed text-gray-400">
@@ -947,7 +947,7 @@ function QrModal() {
               win.document.write(`<html><head><title>Store QR</title></head><body style="text-align:center;font-family:Arial;padding:24px"><h2>${escapeHtml(storeName)}</h2><img src="${escapeHtml(qrUrl(storeUrl, 400))}" style="width:320px;height:320px"><p>${escapeHtml(storeUrl)}</p><p>Scan to visit our store</p><script>window.onload=function(){window.print();}</script></body></html>`);
               win.document.close();
             }}
-            className="flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] py-2.5 text-[12px] font-bold text-white"
+            className="flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] py-2.5 text-[12px] font-bold text-white"
           >
             <Printer size={14} /> Print QR
           </button>

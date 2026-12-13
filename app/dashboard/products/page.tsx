@@ -700,9 +700,9 @@ function isVideoFileUrl(value: string): boolean {
  * (presentation upgrade 2026-12-12): larger tap targets and text
  * than the dashboard-wide inputCls, clear focus ring. */
 const proInput =
-  "h-12 w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 text-[14px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+  "h-12 w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 text-[14px] text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#FF005A] focus:ring-4 focus:ring-[#FF005A]/10";
 const proTextarea =
-  "w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#F85606] focus:ring-4 focus:ring-[#F85606]/10";
+  "w-full rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-3 text-[14px] leading-relaxed text-gray-900 outline-none transition placeholder:text-gray-400 focus:border-[#FF005A] focus:ring-4 focus:ring-[#FF005A]/10";
 
 /** Numeric fields are type="text" + inputMode, NEVER type="number":
  * a focused number input changes its value when the seller scrolls
@@ -778,11 +778,11 @@ function ChipInput({
     if (fresh.length > 0) onChange([...values, ...fresh]);
   };
   return (
-    <div className="flex min-h-[48px] flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-2 transition focus-within:border-[#F85606] focus-within:ring-4 focus-within:ring-[#F85606]/10">
+    <div className="flex min-h-[48px] flex-wrap items-center gap-1.5 rounded-xl border border-gray-200 bg-gray-50 px-2.5 py-2 transition focus-within:border-[#FF005A] focus-within:ring-4 focus-within:ring-[#FF005A]/10">
       {values.map((v) => (
         <span
           key={v}
-          className="flex items-center gap-1 rounded-full bg-orange-50 py-1.5 pl-3 pr-1.5 text-[13px] font-bold text-gray-800 ring-1 ring-orange-100"
+          className="flex items-center gap-1 rounded-full bg-pink-50 py-1.5 pl-3 pr-1.5 text-[13px] font-bold text-gray-800 ring-1 ring-pink-100"
         >
           {v}
           <button
@@ -2028,7 +2028,7 @@ export default function ProductsPage() {
               onClick={() => setFilter(f.id)}
               className={cn(
                 "shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold transition active:scale-[0.98]",
-                filter === f.id ? "bg-[#F85606] text-white shadow-sm" : "border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+                filter === f.id ? "bg-[#FF005A] text-white shadow-sm" : "border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
               )}
             >
               {f.label}{" "}
@@ -2116,7 +2116,7 @@ export default function ProductsPage() {
                   </p>
 
                   <p className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span className="text-[17px] font-extrabold text-[#F85606]">{formatBdt(price)}</span>
+                    <span className="text-[17px] font-extrabold text-[#FF005A]">{formatBdt(price)}</span>
                     {hasDiscount && (
                       <>
                         <span className="text-[12px] text-gray-400 line-through">
@@ -2219,7 +2219,7 @@ export default function ProductsPage() {
                       onClick={() =>
                         void d.handleCopy(`ad-${p.id}`, adTextForProduct(p), "Ad text copied — paste it into your Facebook/TikTok ad!")
                       }
-                      className="flex items-center justify-center gap-1 rounded-full bg-[#F85606] px-2 py-2 text-[11px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+                      className="flex items-center justify-center gap-1 rounded-full bg-[#FF005A] px-2 py-2 text-[11px] font-bold text-white transition hover:bg-[#D6004F] active:scale-[0.98]"
                     >
                       {d.copiedKey === `ad-${p.id}` ? <Check size={13} /> : <Zap size={13} />}
                       Copy Ad Text
@@ -2304,7 +2304,7 @@ export default function ProductsPage() {
                   <button
                     type="button"
                     onClick={() => void d.handleCopy("saved-landing", savedLinks.landing, "Product link copied!")}
-                    className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                    className="shrink-0 rounded-full bg-[#FF005A] px-3 py-1.5 text-[11px] font-bold text-white"
                   >
                     {d.copiedKey === "saved-landing" ? "Copied!" : "Copy Link"}
                   </button>
@@ -2321,7 +2321,7 @@ export default function ProductsPage() {
                     {savedLpPage && (
                       <Link
                         href={`/dashboard/landing-pages/${savedLpPage.id}`}
-                        className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                        className="shrink-0 rounded-full bg-[#FF005A] px-3 py-1.5 text-[11px] font-bold text-white"
                       >
                         Edit landing page
                       </Link>
@@ -2335,7 +2335,7 @@ export default function ProductsPage() {
                   <button
                     type="button"
                     onClick={() => void d.handleCopy("saved-adtext", savedLinks.adText, "Ad text copied — paste it into your Facebook/TikTok ad!")}
-                    className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                    className="shrink-0 rounded-full bg-[#FF005A] px-3 py-1.5 text-[11px] font-bold text-white"
                   >
                     {d.copiedKey === "saved-adtext" ? "Copied!" : "Copy Ad Text"}
                   </button>
@@ -2456,8 +2456,8 @@ export default function ProductsPage() {
                             className={cn(
                               "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition disabled:opacity-60",
                               selected
-                                ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
-                                : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
+                                ? "border border-[#E60050] bg-pink-100 text-[#E60050]"
+                                : "border border-gray-200 bg-white text-gray-800 hover:border-[#E60050] hover:text-[#E60050]"
                             )}
                           >
                             {selected && <Check size={14} />}
@@ -2611,7 +2611,7 @@ export default function ProductsPage() {
                               src={url}
                               alt={form.imageAlts[i]?.trim() || `Product image ${i + 1}`}
                               loading="lazy"
-                              className={cn("h-40 w-full rounded-xl border bg-gray-50 object-cover", isMain ? "border-2 border-[#EA580C]" : "border-gray-200")}
+                              className={cn("h-40 w-full rounded-xl border bg-gray-50 object-cover", isMain ? "border-2 border-[#E60050]" : "border-gray-200")}
                               onError={(e) => {
                                 e.currentTarget.style.display = "none";
                               }}
@@ -2625,7 +2625,7 @@ export default function ProductsPage() {
                             <span
                               className={cn(
                                 "inline-block rounded-full px-2 py-0.5 text-[10px] font-bold",
-                                isMain ? "bg-[#F85606] text-white" : "bg-gray-100 text-gray-600",
+                                isMain ? "bg-[#FF005A] text-white" : "bg-gray-100 text-gray-600",
                               )}
                             >
                               {isMain ? "MAIN" : `Image ${i + 1}`}
@@ -2977,8 +2977,8 @@ export default function ProductsPage() {
                           className={cn(
                             "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition",
                             added
-                              ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
-                              : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
+                              ? "border border-[#E60050] bg-pink-100 text-[#E60050]"
+                              : "border border-gray-200 bg-white text-gray-800 hover:border-[#E60050] hover:text-[#E60050]"
                           )}
                         >
                           {added ? <Check size={14} /> : "+"} {name}
@@ -3042,8 +3042,8 @@ export default function ProductsPage() {
                                   className={cn(
                                     "flex min-h-[44px] items-center gap-1 rounded-full px-4 py-2.5 text-[13px] font-bold transition",
                                     selected
-                                      ? "border border-[#EA580C] bg-orange-100 text-[#EA580C]"
-                                      : "border border-gray-200 bg-white text-gray-800 hover:border-[#EA580C] hover:text-[#EA580C]"
+                                      ? "border border-[#E60050] bg-pink-100 text-[#E60050]"
+                                      : "border border-gray-200 bg-white text-gray-800 hover:border-[#E60050] hover:text-[#E60050]"
                                   )}
                                 >
                                   {selected && <Check size={14} />}
@@ -3134,7 +3134,7 @@ export default function ProductsPage() {
                                 <img
                                   src={c.image}
                                   alt={colorValue ? `${colorValue} color picture` : `${key} picture`}
-                                  className="h-20 w-20 shrink-0 rounded-xl border-2 border-[#F85606]/50 bg-gray-50 object-cover"
+                                  className="h-20 w-20 shrink-0 rounded-xl border-2 border-[#FF005A]/50 bg-gray-50 object-cover"
                                 />
                               ) : (
                                 <span className="flex h-20 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-1 text-center text-gray-400">
@@ -3149,7 +3149,7 @@ export default function ProductsPage() {
                                   <p className="break-words text-[14.5px] font-extrabold text-gray-900">
                                     {key}
                                   </p>
-                                  <p className="shrink-0 text-[14.5px] font-extrabold text-[#EA580C]">
+                                  <p className="shrink-0 text-[14.5px] font-extrabold text-[#E60050]">
                                     Tk {(c.price ?? (parseFloat(form.offer) || parseFloat(form.regular) || 0)).toLocaleString("en-IN")}
                                   </p>
                                 </div>
@@ -3378,7 +3378,7 @@ export default function ProductsPage() {
                     <button
                       type="button"
                       onClick={addSpec}
-                      className="min-h-[44px] rounded-full border border-dashed border-gray-300 bg-white px-4 py-2.5 text-[13px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606]"
+                      className="min-h-[44px] rounded-full border border-dashed border-gray-300 bg-white px-4 py-2.5 text-[13px] font-bold text-gray-700 transition hover:border-[#FF005A] hover:text-[#FF005A]"
                     >
                       + Add Specification
                     </button>
@@ -3657,7 +3657,7 @@ export default function ProductsPage() {
                           "Product link copied!"
                         )
                       }
-                      className="shrink-0 rounded-full bg-[#F85606] px-3 py-1.5 text-[11px] font-bold text-white"
+                      className="shrink-0 rounded-full bg-[#FF005A] px-3 py-1.5 text-[11px] font-bold text-white"
                     >
                       {d.copiedKey === "seo-url" ? "Copied!" : "Copy Link"}
                     </button>
@@ -3692,7 +3692,7 @@ export default function ProductsPage() {
                           aria-pressed={form.isActive}
                           className={cn(
                             "min-h-[44px] rounded-full px-5 py-2.5 text-[13px] font-bold transition",
-                            form.isActive ? "bg-[#F85606] text-white shadow-sm" : "text-gray-500"
+                            form.isActive ? "bg-[#FF005A] text-white shadow-sm" : "text-gray-500"
                           )}
                         >
                           Published
@@ -3740,7 +3740,7 @@ export default function ProductsPage() {
                       saveAsRef.current = false;
                       setForm((f) => ({ ...f, isActive: false }));
                     }}
-                    className="min-h-[52px] flex-1 rounded-2xl border-2 border-[#EA580C] bg-white px-4 py-3 text-[15px] font-extrabold text-[#EA580C] transition hover:bg-orange-50 disabled:opacity-50"
+                    className="min-h-[52px] flex-1 rounded-2xl border-2 border-[#E60050] bg-white px-4 py-3 text-[15px] font-extrabold text-[#E60050] transition hover:bg-pink-50 disabled:opacity-50"
                   >
                     {saveBusy ? "Saving…" : "Save Draft"}
                   </button>
@@ -3751,7 +3751,7 @@ export default function ProductsPage() {
                       saveAsRef.current = true;
                       setForm((f) => ({ ...f, isActive: true }));
                     }}
-                    className="min-h-[52px] flex-1 rounded-2xl bg-[#EA580C] px-4 py-3 text-[15px] font-extrabold text-white shadow-sm transition hover:bg-[#C2410C] disabled:opacity-50"
+                    className="min-h-[52px] flex-1 rounded-2xl bg-[#E60050] px-4 py-3 text-[15px] font-extrabold text-white shadow-sm transition hover:bg-[#B80043] disabled:opacity-50"
                   >
                     {saveBusy ? "Saving…" : "Publish Product"}
                   </button>

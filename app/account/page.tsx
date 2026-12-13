@@ -50,8 +50,8 @@ function getSupabase(): SupabaseClient {
      fields only).
    ========================================================================== */
 
-const ORANGE = "#F85606";
-const ORANGE_DARK = "#E04800";
+const ORANGE = "#FF005A";
+const ORANGE_DARK = "#D6004F";
 const CANVAS = "#F8F9FA";
 
 type Role = "customer" | "seller";
@@ -558,7 +558,7 @@ export default function AccountPage() {
                     <p className="text-[12px] text-gray-500">Seller Center</p>
                     <p className="mt-1 text-[15px] font-bold text-gray-900">🏪 {storeName ?? "My Store"}</p>
                     <p className="mt-1 text-[13px] text-gray-600">{displayPhone ?? email}</p>
-                    <p className="mt-2 inline-block rounded-full bg-orange-50 px-3 py-1 text-[13px] font-bold" style={{ color: ORANGE }}>
+                    <p className="mt-2 inline-block rounded-full bg-pink-50 px-3 py-1 text-[13px] font-bold" style={{ color: ORANGE }}>
                       🪙 {creditBalance ?? 25} Credits
                     </p>
                   </>
@@ -667,7 +667,7 @@ export default function AccountPage() {
 
                   {role === "customer" ? (
                     <div className="mt-6 text-center">
-                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-orange-50 text-[28px]" style={{ color: ORANGE }}>
+                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-pink-50 text-[28px]" style={{ color: ORANGE }}>
                         🛍️
                       </div>
                       <h2 className="mt-4 text-[20px] font-extrabold text-[#111827]">Welcome to Love Bazar</h2>
@@ -709,7 +709,7 @@ export default function AccountPage() {
                     </div>
                   ) : (
                     <div className="mt-6 text-center">
-                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-orange-50 text-[28px]" style={{ color: ORANGE }}>
+                      <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-pink-50 text-[28px]" style={{ color: ORANGE }}>
                         🏪
                       </div>
                       <h2 className="mt-4 text-[20px] font-extrabold text-[#111827]">Love Bazar Seller Center</h2>
@@ -728,7 +728,7 @@ export default function AccountPage() {
                         </button>
                         <button
                           onClick={() => openForm("signup")}
-                          className="relative h-[46px] w-full rounded-full border bg-[#FFF7ED] text-[14px] font-bold text-gray-900"
+                          className="relative h-[46px] w-full rounded-full border bg-[#FFF0F5] text-[14px] font-bold text-gray-900"
                           style={{ borderWidth: "1.5px", borderColor: ORANGE }}
                         >
                           Create Free Store — Get 25 Credits
@@ -775,7 +775,7 @@ export default function AccountPage() {
                           value={fullName}
                           onChange={(e) => setFullName(e.target.value)}
                           placeholder="Your full name"
-                          className="mt-1.5 w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
+                          className="mt-1.5 w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#FF005A]"
                         />
                       </div>
                     )}
@@ -786,10 +786,10 @@ export default function AccountPage() {
                           value={storeNameInput}
                           onChange={(e) => setStoreNameInput(e.target.value)}
                           placeholder="Your Shop Name"
-                          className="mt-1.5 w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
+                          className="mt-1.5 w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#FF005A]"
                         />
                         {storeNameInput.trim() && (
-                          <p className="mt-1.5 rounded-lg bg-orange-50 px-2.5 py-1.5 text-[12px] text-gray-600">
+                          <p className="mt-1.5 rounded-lg bg-pink-50 px-2.5 py-1.5 text-[12px] text-gray-600">
                             Your store link:{" "}
                             <span className="font-bold" style={{ color: ORANGE }}>
                               {process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app"}/{storeSlugPreview}
@@ -800,7 +800,7 @@ export default function AccountPage() {
                     )}
                     <div>
                       <label className="text-[13px] font-bold text-gray-800">Phone Number or Email</label>
-                      <div className="mt-1.5 flex overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
+                      <div className="mt-1.5 flex overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#FF005A]">
                         <span className="flex items-center gap-1 border-r border-gray-200 bg-gray-50 px-2.5 text-[13px] font-semibold text-gray-700">
                           🇧🇩 +880
                         </span>
@@ -825,7 +825,7 @@ export default function AccountPage() {
                           </button>
                         )}
                       </div>
-                      <div className="mt-1.5 flex overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#F85606]">
+                      <div className="mt-1.5 flex overflow-hidden rounded-xl border border-gray-300 focus-within:border-[#FF005A]">
                         <input
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
@@ -901,7 +901,7 @@ export default function AccountPage() {
                 value={trackId}
                 onChange={(e) => setTrackId(e.target.value)}
                 placeholder="LB-1001"
-                className="w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#F85606]"
+                className="w-full rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] outline-none focus:border-[#FF005A]"
               />
               <button
                 onClick={handleTrack}
@@ -1001,7 +1001,7 @@ export default function AccountPage() {
                               <div className="flex flex-col items-center">
                                 <span
                                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold text-white"
-                                  style={{ backgroundColor: done ? "#008B74" : current ? "#F85606" : "#D1D5DB" }}
+                                  style={{ backgroundColor: done ? "#008B74" : current ? "#FF005A" : "#D1D5DB" }}
                                 >
                                   {done ? "✓" : i + 1}
                                 </span>
@@ -1013,7 +1013,7 @@ export default function AccountPage() {
                                 <p className={`text-[13px] font-bold ${done || current ? "text-gray-900" : "text-gray-400"}`}>
                                   {step.label}
                                   {current && (
-                                    <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: "#F85606" }}>
+                                    <span className="ml-2 rounded-full px-2 py-0.5 text-[10px] font-bold text-white" style={{ backgroundColor: "#FF005A" }}>
                                       In progress
                                     </span>
                                   )}
@@ -1075,7 +1075,7 @@ export default function AccountPage() {
                               <div
                                 className={`max-w-[85%] rounded-2xl px-3 py-2 text-[13px] leading-relaxed ${
                                   m.sender_role === "customer"
-                                    ? "rounded-br-md bg-[#F85606] text-white"
+                                    ? "rounded-br-md bg-[#FF005A] text-white"
                                     : "rounded-bl-md bg-white text-gray-800 ring-1 ring-gray-200"
                                 }`}
                               >
@@ -1099,7 +1099,7 @@ export default function AccountPage() {
                           onChange={(e) => setChatInput(e.target.value)}
                           placeholder="Write a message to the seller…"
                           maxLength={2000}
-                          className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-[13.5px] outline-none focus:border-[#F85606]"
+                          className="w-full rounded-xl border border-gray-300 px-3.5 py-2.5 text-[13.5px] outline-none focus:border-[#FF005A]"
                         />
                         <button
                           type="submit"

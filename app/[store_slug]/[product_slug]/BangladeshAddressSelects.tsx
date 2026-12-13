@@ -35,7 +35,7 @@ export interface BangladeshAddressSelectsProps {
 }
 
 const SELECT_CLASS =
-  "mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100 disabled:bg-gray-50 disabled:text-gray-400";
+  "mt-1.5 w-full rounded-lg border border-gray-300 bg-white px-3.5 py-2.5 text-[15px] outline-none focus:border-[#FF005A] focus:ring-2 focus:ring-pink-100 disabled:bg-gray-50 disabled:text-gray-400";
 
 const LABEL_CLASS = "text-sm font-bold text-gray-800";
 

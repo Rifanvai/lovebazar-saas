@@ -142,7 +142,7 @@ export default function NotificationsPage() {
       return { icon: <XCircle size={18} />, bg: "#FEF2F2", fg: "#DC2626" };
     if (item.id.startsWith("order-delivered-"))
       return { icon: <PackageCheck size={18} />, bg: "#E6F7F3", fg: "#008B74" };
-    return { icon: <ShoppingCart size={18} />, bg: "#FFF1E6", fg: "#F85606" };
+    return { icon: <ShoppingCart size={18} />, bg: "#FFF0F5", fg: "#FF005A" };
   };
 
   return (
@@ -168,7 +168,7 @@ export default function NotificationsPage() {
             action={
               <a
                 href="/dashboard/settings"
-                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D94804] active:scale-[0.98]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white shadow-sm transition hover:bg-[#D6004F] active:scale-[0.98]"
               >
                 Open Notification Settings
               </a>
@@ -247,7 +247,7 @@ export default function NotificationsPage() {
                     onClick={() => openItem(item)}
                     className={cn(
                       "flex w-full items-start gap-3 px-4 py-3.5 text-left transition hover:bg-gray-50 sm:px-5",
-                      !isRead && "bg-orange-50/50"
+                      !isRead && "bg-pink-50/50"
                     )}
                   >
                     <span
@@ -267,7 +267,7 @@ export default function NotificationsPage() {
                           {item.title}
                         </span>
                         {!isRead && (
-                          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#F85606]" />
+                          <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#FF005A]" />
                         )}
                       </span>
                       <span className="mt-0.5 block text-[12.5px] leading-relaxed text-gray-500">

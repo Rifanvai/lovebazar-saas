@@ -119,7 +119,7 @@ function PeriodPills({ value, onChange, label }: { value: CardPeriod; onChange: 
           aria-pressed={value === o.id}
           className={
             value === o.id
-              ? "rounded-full bg-[#F85606] px-2.5 py-1 text-[10.5px] font-extrabold text-white"
+              ? "rounded-full bg-[#FF005A] px-2.5 py-1 text-[10.5px] font-extrabold text-white"
               : "rounded-full bg-gray-100 px-2.5 py-1 text-[10.5px] font-extrabold text-gray-500 transition hover:bg-gray-200"
           }
         >
@@ -243,7 +243,7 @@ function SalesChart({ buckets }: { buckets: BucketPoint[] }) {
       <svg viewBox={`0 0 ${W} ${H}`} className="w-full" role="img" aria-label="Sales chart: revenue and order count over time">
         <defs>
           <linearGradient id="m3RevGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#F85606" stopOpacity="0.28" />
+            <stop offset="0%" stopColor="#FF005A" stopOpacity="0.28" />
             <stop offset="100%" stopColor="#F51957" stopOpacity="0.04" />
           </linearGradient>
         </defs>
@@ -272,7 +272,7 @@ function SalesChart({ buckets }: { buckets: BucketPoint[] }) {
         {n > 0 && (
           <>
             <path d={areaPath} fill="url(#m3RevGrad)" />
-            <path d={linePts} fill="none" stroke="#F85606" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+            <path d={linePts} fill="none" stroke="#FF005A" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
           </>
         )}
         {buckets.map((b, i) =>
@@ -284,8 +284,8 @@ function SalesChart({ buckets }: { buckets: BucketPoint[] }) {
         )}
         {hover !== null && (
           <g>
-            <line x1={cx(hover)} y1={PT} x2={cx(hover)} y2={PT + plotH} stroke="#F85606" strokeWidth="1" strokeDasharray="3 3" opacity="0.5" />
-            <circle cx={cx(hover)} cy={yRev(buckets[hover].revenue)} r="4" fill="#F85606" stroke="#fff" strokeWidth="2" />
+            <line x1={cx(hover)} y1={PT} x2={cx(hover)} y2={PT + plotH} stroke="#FF005A" strokeWidth="1" strokeDasharray="3 3" opacity="0.5" />
+            <circle cx={cx(hover)} cy={yRev(buckets[hover].revenue)} r="4" fill="#FF005A" stroke="#fff" strokeWidth="2" />
           </g>
         )}
         {buckets.map((b, i) => (
@@ -307,13 +307,13 @@ function SalesChart({ buckets }: { buckets: BucketPoint[] }) {
           style={{ left: `${tipLeftPct}%` }}
         >
           <p className="text-[11px] font-bold text-white">{hovered.label}</p>
-          <p className="text-[11px] font-semibold text-orange-300">{formatBdt(hovered.revenue)} revenue</p>
+          <p className="text-[11px] font-semibold text-pink-300">{formatBdt(hovered.revenue)} revenue</p>
           <p className="text-[11px] font-semibold text-gray-300">{hovered.orderCount} order{hovered.orderCount === 1 ? "" : "s"}</p>
         </div>
       )}
       <div className="mt-1 flex items-center gap-4 text-[11px] font-semibold text-gray-500">
         <span className="inline-flex items-center gap-1.5">
-          <span className="inline-block h-[3px] w-4 rounded-full bg-[#F85606]" /> Revenue
+          <span className="inline-block h-[3px] w-4 rounded-full bg-[#FF005A]" /> Revenue
         </span>
         <span className="inline-flex items-center gap-1.5">
           <span className="inline-block h-2.5 w-2.5 rounded-[3px] bg-[#CBD5E1]" /> Orders
@@ -625,9 +625,9 @@ export default function DashboardOverviewPage() {
           {d.lockedOrders.length > 0 && (
             <Link
               href="/dashboard/orders?filter=locked"
-              className="flex shrink-0 items-center gap-2 rounded-full border border-orange-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-gray-800 shadow-sm transition hover:shadow"
+              className="flex shrink-0 items-center gap-2 rounded-full border border-pink-200 bg-white px-3.5 py-2.5 text-[12px] font-bold text-gray-800 shadow-sm transition hover:shadow"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-orange-100 text-[#F85606]">
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-pink-100 text-[#FF005A]">
                 <Lock size={13} />
               </span>
               {d.lockedOrders.length} Locked Orders Waiting
@@ -687,13 +687,13 @@ export default function DashboardOverviewPage() {
           onClick={() => setSalesOpen(true)}
           aria-haspopup="dialog"
           aria-label="Today's Sales — tap to see 7 days, 1 month and all sales"
-          className="col-span-2 rounded-3xl text-left transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#F85606]/40 active:scale-[0.99] xl:col-span-1"
+          className="col-span-2 rounded-3xl text-left transition hover:shadow-md focus:outline-none focus:ring-2 focus:ring-[#FF005A]/40 active:scale-[0.99] xl:col-span-1"
         >
         <StatCard
           className="h-full cursor-pointer"
           icon={<Wallet size={15} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Today's Sales"
           value={formatBdt(todaySales)}
           comparison={<GrowthComparison current={todaySales} previous={yesterdaySales} vs="vs yesterday" />}
@@ -704,7 +704,7 @@ export default function DashboardOverviewPage() {
               </span>
               <br />
               Product revenue, delivery excluded
-              <span className="mt-1 flex items-center gap-0.5 font-extrabold text-[#F85606]">
+              <span className="mt-1 flex items-center gap-0.5 font-extrabold text-[#FF005A]">
                 Tap to see 7 days, 1 month &amp; all sales <ChevronRight size={13} />
               </span>
             </>
@@ -725,8 +725,8 @@ export default function DashboardOverviewPage() {
 
         <StatCard
           icon={<ShoppingCart size={15} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Total Orders"
           value={ordersP.orders.length}
           comparison={<GrowthComparison current={ordersP.orders.length} previous={ordersP.prevOrders.length} vs={`vs previous ${ordersP.days === 1 ? "day" : `${ordersP.days} days`}`} />}
@@ -814,7 +814,7 @@ export default function DashboardOverviewPage() {
               </div>
             ))}
           </div>
-          <p className="mt-3 rounded-2xl bg-orange-50 px-3.5 py-2.5 text-[12px] font-bold leading-relaxed text-gray-600">
+          <p className="mt-3 rounded-2xl bg-pink-50 px-3.5 py-2.5 text-[12px] font-bold leading-relaxed text-gray-600">
             Cancelled, returned, refunded, failed-delivery and return-requested orders are not counted as sales.
           </p>
         </Modal>
@@ -834,7 +834,7 @@ export default function DashboardOverviewPage() {
               <p className="mt-0.5 text-[12px] text-gray-500">Product revenue from real sold orders — {rangeText} (delivery excluded)</p>
             </div>
             <div className="flex shrink-0 flex-col items-end gap-1">
-              <span className="rounded-full bg-orange-50 px-2.5 py-1 text-[11px] font-extrabold text-[#F85606]">
+              <span className="rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-extrabold text-[#FF005A]">
                 {formatBdt(rangeRevenue)} {chartFilterDef.badge}
               </span>
               <GrowthComparison current={rangeRevenue} previous={chartPrevRevenue} vs={`vs previous ${chartFilterDef.short}`} />
@@ -852,7 +852,7 @@ export default function DashboardOverviewPage() {
                 aria-pressed={chartFilter === f.id}
                 className={
                   chartFilter === f.id
-                    ? "rounded-full bg-[#F85606] px-3 py-1.5 text-[12px] font-bold text-white"
+                    ? "rounded-full bg-[#FF005A] px-3 py-1.5 text-[12px] font-bold text-white"
                     : "rounded-full border border-gray-300 bg-white px-3 py-1.5 text-[12px] font-bold text-gray-700 transition hover:bg-gray-50"
                 }
               >
@@ -897,7 +897,7 @@ export default function DashboardOverviewPage() {
               </p>
               <button
                 onClick={() => void d.handleCopy("store-chart", storeUrl, "Store link copied!")}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2 text-[12px] font-bold text-white"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2 text-[12px] font-bold text-white"
               >
                 <Copy size={13} /> Copy Store Link
               </button>
@@ -911,7 +911,7 @@ export default function DashboardOverviewPage() {
               </p>
               <button
                 onClick={() => setChartFilter("30d")}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2 text-[12px] font-bold text-white"
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2 text-[12px] font-bold text-white"
               >
                 Reset to Last 30 Days
               </button>
@@ -1018,7 +1018,7 @@ export default function DashboardOverviewPage() {
             </p>
             <button
               onClick={() => void d.handleCopy("store-status", storeUrl, "Store link copied!")}
-              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[#F85606] px-4 py-2 text-[12px] font-bold text-white sm:self-auto"
+              className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[#FF005A] px-4 py-2 text-[12px] font-bold text-white sm:self-auto"
             >
               {d.copiedKey === "store-status" ? <Check size={13} /> : <Copy size={13} />}
               {d.copiedKey === "store-status" ? "Copied!" : "Copy Store Link"}
@@ -1063,7 +1063,7 @@ export default function DashboardOverviewPage() {
                 action={
                   <button
                     onClick={() => void d.handleCopy("store-orders", storeUrl, "Store link copied!")}
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#F85606] px-4 py-2.5 text-[12px] font-bold text-white"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#FF005A] px-4 py-2.5 text-[12px] font-bold text-white"
                   >
                     <Copy size={13} /> Copy Store Link
                   </button>
@@ -1086,7 +1086,7 @@ export default function DashboardOverviewPage() {
                     <div className="min-w-0 flex-1">
                       <p className="flex items-baseline gap-1 text-[13px] font-bold text-gray-900">
                         <span className="min-w-0 truncate">#LB-{o.order_number} • {o.product_title}</span>
-                        <span className="shrink-0 whitespace-nowrap text-[12px] font-extrabold text-[#F85606]">×{o.quantity}</span>
+                        <span className="shrink-0 whitespace-nowrap text-[12px] font-extrabold text-[#FF005A]">×{o.quantity}</span>
                       </p>
                       <p className="mt-0.5 truncate text-[11px] text-gray-400">
                         {o.customer_name} • {formatDate(o.created_at)} • {timeAgo(minutesSince(o.created_at))}
@@ -1104,7 +1104,7 @@ export default function DashboardOverviewPage() {
                     <Link
                       href={`/dashboard/orders?order=${o.id}`}
                       aria-label={`View details for order #LB-${o.order_number}`}
-                      className="inline-flex items-center gap-1 rounded-full px-1 py-0.5 text-[11px] font-bold text-[#F85606] transition hover:bg-orange-50"
+                      className="inline-flex items-center gap-1 rounded-full px-1 py-0.5 text-[11px] font-bold text-[#FF005A] transition hover:bg-pink-50"
                     >
                       <Eye size={12} /> View details
                     </Link>
@@ -1131,7 +1131,7 @@ export default function DashboardOverviewPage() {
             <ul className="mt-3 space-y-3">
               {topSellers.map((p, i) => (
                 <li key={p.key} className="flex items-center gap-3">
-                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-orange-50 text-[12px] font-extrabold text-[#F85606]">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-pink-50 text-[12px] font-extrabold text-[#FF005A]">
                     {i + 1}
                   </span>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1225,7 +1225,7 @@ export default function DashboardOverviewPage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="flex items-center gap-1.5 text-[15px] font-extrabold tracking-tight text-gray-900">
-                <Bell size={15} style={{ color: "#F85606" }} /> Notifications
+                <Bell size={15} style={{ color: "#FF005A" }} /> Notifications
               </h2>
               <p className="mt-0.5 text-[12px] text-gray-500">Your most recent unread updates</p>
             </div>
@@ -1246,9 +1246,9 @@ export default function DashboardOverviewPage() {
                 <li key={n.id}>
                   <Link
                     href="/dashboard/notifications"
-                    className="flex items-start gap-2.5 rounded-xl border border-gray-100 px-3 py-2.5 transition hover:border-[#F85606] hover:bg-orange-50/50"
+                    className="flex items-start gap-2.5 rounded-xl border border-gray-100 px-3 py-2.5 transition hover:border-[#FF005A] hover:bg-pink-50/50"
                   >
-                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#F85606]" />
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#FF005A]" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-bold text-gray-900">{n.title}</span>
                       <span className="block truncate text-[11px] text-gray-400">{n.body}</span>
@@ -1282,28 +1282,28 @@ export default function DashboardOverviewPage() {
       <Card className="p-4 sm:p-5">
         <h2 className="text-[15px] font-extrabold tracking-tight text-gray-900">Quick Actions</h2>
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-          <Link href="/dashboard/products" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Package size={17} /></span>
+          <Link href="/dashboard/products" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><Package size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Add Product</span><span className="block text-[11px] text-gray-400">Free • 0 credits</span></span>
           </Link>
-          <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Store size={17} /></span>
+          <a href={storeUrl} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><Store size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">My Store</span><span className="block text-[11px] text-gray-400">Public storefront</span></span>
           </a>
-          <Link href="/dashboard/orders" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><ShoppingCart size={17} /></span>
+          <Link href="/dashboard/orders" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><ShoppingCart size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Manage Orders</span><span className="block text-[11px] text-gray-400">{orders.length} {orders.length === 1 ? "order" : "orders"}</span></span>
           </Link>
-          <Link href="/dashboard/analytics" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><BarChart3 size={17} /></span>
+          <Link href="/dashboard/analytics" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><BarChart3 size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">View Analytics</span><span className="block text-[11px] text-gray-400">Revenue & trends</span></span>
           </Link>
-          <Link href="/dashboard/orders?filter=locked" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Lock size={17} /></span>
+          <Link href="/dashboard/orders?filter=locked" className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><Lock size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Unlock Orders</span><span className="block text-[11px] text-gray-400">{d.lockedOrders.length} waiting</span></span>
           </Link>
-          <button onClick={() => d.recharge.setOpen(true)} className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 text-left transition hover:border-[#F85606] hover:bg-orange-50/50">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"><Wallet size={17} /></span>
+          <button onClick={() => d.recharge.setOpen(true)} className="flex items-center gap-2.5 rounded-2xl border border-gray-200 px-3.5 py-3 text-left transition hover:border-[#FF005A] hover:bg-pink-50/50">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"><Wallet size={17} /></span>
             <span className="min-w-0"><span className="block truncate text-[13px] font-bold text-gray-900">Recharge Credits</span><span className="block text-[11px] text-gray-400">{d.credits} credits left</span></span>
           </button>
         </div>

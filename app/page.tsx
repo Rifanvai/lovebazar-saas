@@ -729,7 +729,7 @@ export default function DarazCloneHomepage() {
             {/* Slide 1: original banner, kept as it was */}
             <div
               className="lb-banner lb-shine relative aspect-[12/5] w-full shrink-0 overflow-hidden p-4 text-white"
-              style={{ background: "linear-gradient(120deg, #F51957 0%, #F85606 45%, #2563EB 100%)" }}
+              style={{ background: "linear-gradient(120deg, #F51957 0%, #FF005A 45%, #2563EB 100%)" }}
             >
               <div className="flex h-full items-center justify-between gap-3">
                 <div>
@@ -1007,7 +1007,7 @@ export default function DarazCloneHomepage() {
               <div>
                 <p className="text-[13px] font-extrabold text-gray-900">Customer Care</p>
                 <ul className="mt-2 space-y-1.5 text-[12px] text-gray-600">
-                  <li><Link href="/account" className="hover:text-[#F85606]">Track My Order</Link></li>
+                  <li><Link href="/account" className="hover:text-[#FF005A]">Track My Order</Link></li>
                   <li><span>7-Day Easy Return</span></li>
                   <li><span>Open Box Delivery Policy</span></li>
                   <li><span>Help Center</span></li>
@@ -1016,7 +1016,7 @@ export default function DarazCloneHomepage() {
               <div>
                 <p className="text-[13px] font-extrabold text-gray-900">Earn With Love Bazar</p>
                 <ul className="mt-2 space-y-1.5 text-[12px] text-gray-600">
-                  <li><Link href="/account" className="hover:text-[#F85606]">Become a Seller (0% Commission)</Link></li>
+                  <li><Link href="/account" className="hover:text-[#FF005A]">Become a Seller (0% Commission)</Link></li>
                   <li><span>Reseller Program</span></li>
                   <li><span>Seller Guidelines</span></li>
                 </ul>

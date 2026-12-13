@@ -29,7 +29,7 @@ import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const ORANGE = "#F85606";
+const ORANGE = "#FF005A";
 const BD_MOBILE_RE = /^01[3-9]\d{8}$/;
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
@@ -283,7 +283,7 @@ export default function SignupPage() {
                 No card required.
               </p>
               {refCode && (
-                <p className="mt-3 rounded-lg bg-orange-50 px-3 py-2 text-center text-sm font-medium text-orange-800">
+                <p className="mt-3 rounded-lg bg-pink-50 px-3 py-2 text-center text-sm font-medium text-pink-800">
                   You were invited by a Love Bazar seller. Create your store
                   to get started.
                 </p>
@@ -391,7 +391,7 @@ export default function SignupPage() {
 
               <p className="mt-6 text-center text-sm text-gray-600">
                 Already have an account?{" "}
-                <a href="/login" className="font-semibold text-[#F85606] hover:underline">
+                <a href="/login" className="font-semibold text-[#FF005A] hover:underline">
                   Log in
                 </a>
               </p>

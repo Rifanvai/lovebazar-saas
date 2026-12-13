@@ -6,7 +6,7 @@ import { ProductGridSkeleton, Skeleton } from "@/components/skeleton";
  * Route: app/[store_slug]/page.tsx
  *
  * ONE fixed universal layout for every seller store. Colours are
- * hardcoded orange #F85606 + navy #0A1B3D (Md's decision D1) and the
+ * hardcoded pink #FF005A + navy #0A1B3D (Md's decision D1) and the
  * page reads NO theme_settings for rendering — the old Store
  * Customize theme machinery (themeId, colours, fonts, section
  * config, banners[], social links, SEO fields) is orphaned by
@@ -59,7 +59,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 const SITE_URL =
   process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app";
 
-/** Fixed brand colours (D1): Daraz orange + dashboard navy. */
+/** Fixed brand colours (D1): Love Bazar pink + dashboard navy. */
 const PRIMARY = "#2563EB";
 const NAVY = "#0A1B3D";
 

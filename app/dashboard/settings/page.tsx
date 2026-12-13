@@ -67,7 +67,7 @@ function SectionTitle({ icon, title, hint }: { icon: React.ReactNode; title: str
   return (
     <div className="mb-4">
       <p className="flex items-center gap-2 text-[15px] font-extrabold text-gray-900">
-        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]">
+        <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]">
           {icon}
         </span>
         {title}
@@ -381,7 +381,7 @@ export default function SettingsPage() {
               </Field>
               <p className="text-[12px] leading-relaxed text-gray-500">
                 Your contact number is edited on the{" "}
-                <Link href="/dashboard/store" className="font-bold text-[#F85606] underline">
+                <Link href="/dashboard/store" className="font-bold text-[#FF005A] underline">
                   My Store
                 </Link>{" "}
                 page.

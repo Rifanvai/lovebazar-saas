@@ -2763,7 +2763,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
         const ctx = canvas.getContext("2d");
         if (!ctx) throw new Error("Canvas not supported.");
         const grad = ctx.createLinearGradient(0, 0, 1080, 1350);
-        grad.addColorStop(0, "#F85606");
+        grad.addColorStop(0, "#FF005A");
         grad.addColorStop(0.55, "#F51957");
         grad.addColorStop(1, "#7C3AED");
         ctx.fillStyle = grad;
@@ -2800,7 +2800,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
           ctx.beginPath();
           ctx.roundRect(90, 180, 900, 620, 28);
           ctx.fill();
-          ctx.fillStyle = "#F85606";
+          ctx.fillStyle = "#FF005A";
           ctx.font = "900 200px Inter, sans-serif";
           ctx.textAlign = "center";
           ctx.fillText("LB", 540, 560);

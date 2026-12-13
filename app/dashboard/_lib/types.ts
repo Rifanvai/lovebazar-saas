@@ -544,7 +544,7 @@ export type ThemePreset = {
 };
 
 export const THEME_PRESETS: ThemePreset[] = [
-  { id: "daraz", name: "Daraz Orange", tagline: "Bold & trusted — the marketplace look", category: "General Ecommerce Store", primary: "#F85606", accent: "#FF6A00", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#F85606", "#FF6A00", "#FFFFFF"] },
+  { id: "daraz", name: "Daraz Orange", tagline: "Bold & trusted — the marketplace look", category: "General Ecommerce Store", primary: "#FF005A", accent: "#FF6A00", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#FF005A", "#FF6A00", "#FFFFFF"] },
   { id: "emerald", name: "Emerald", tagline: "Fresh & calm — grocery, organic, health", category: "Grocery Store", primary: "#059669", accent: "#10B981", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#059669", "#10B981", "#FFFFFF"] },
   { id: "pink", name: "Royal Pink", tagline: "Soft & premium — fashion, beauty, ladies", category: "Beauty & Cosmetics", primary: "#DB2777", accent: "#EC4899", secondary: "#111827", background: "#FFFFFF", text: "#111827", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#DB2777", "#EC4899", "#FFFFFF"] },
   { id: "dark", name: "Dark Premium", tagline: "Luxury look — gadgets, watches, premium", category: "Electronics Store", primary: "#111827", accent: "#F59E0B", secondary: "#111827", background: "#111827", text: "#F9FAFB", fontFamily: "default", headingFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft", swatch: ["#111827", "#F59E0B", "#111827"] },
@@ -745,7 +745,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   stickyHeader: false,
   accountLinkVisible: true,
   themeId: "daraz",
-  primaryColor: "#F85606",
+  primaryColor: "#FF005A",
   accentColor: "#FF6A00",
   fontFamily: "default",
   banners: [
@@ -1038,7 +1038,7 @@ export type LpTemplate = {
 };
 
 export const LP_TEMPLATES: LpTemplate[] = [
-  { id: "premium-sales", name: "Premium Sales", tagline: "Bold & persuasive — built to sell", category: "Premium Sales", description: "A bold, high-energy sales page in the Love Bazar brand orange, with a strong hero and a clear Order Now call to action.", primaryColor: "#F85606", accentColor: "#FF6A00", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },
+  { id: "premium-sales", name: "Premium Sales", tagline: "Bold & persuasive — built to sell", category: "Premium Sales", description: "A bold, high-energy sales page in the Love Bazar brand pink, with a strong hero and a clear Order Now call to action.", primaryColor: "#FF005A", accentColor: "#FF6A00", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },
   { id: "minimal", name: "Minimal", tagline: "Quiet & clean — the product speaks for itself", category: "Minimal", description: "A near-monochrome, distraction-free page with generous white space — the product photo does the selling.", primaryColor: "#111827", accentColor: "#6B7280", backgroundColor: "#FFFFFF", textColor: "#111827", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "square", borderRadius: 8, shadowStyle: "none" },
   { id: "fashion", name: "Fashion Product", tagline: "Warm & stylish — clothing, shoes, accessories", category: "Fashion Product", description: "A warm rose-and-cream page for fashion products, with soft pill buttons and an elegant feel.", primaryColor: "#C2185B", accentColor: "#F06292", backgroundColor: "#FFF7F9", textColor: "#2B1A20", headingFont: "jakarta", bodyFont: "jakarta", buttonStyle: "pill", borderRadius: 16, shadowStyle: "soft" },
   { id: "electronics", name: "Electronics Product", tagline: "Sharp & modern — gadgets, phones, tech", category: "Electronics Product", description: "A dark-navy and electric-blue page for electronics, with a sharp, technical feel.", primaryColor: "#0A1B3D", accentColor: "#2563EB", backgroundColor: "#F8FAFC", textColor: "#0F172A", headingFont: "default", bodyFont: "default", buttonStyle: "rounded", borderRadius: 12, shadowStyle: "soft" },

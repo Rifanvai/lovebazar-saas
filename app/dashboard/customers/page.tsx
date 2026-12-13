@@ -200,8 +200,8 @@ export default function CustomersPage() {
       <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-3">
         <StatCard
           icon={<Users size={16} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Total Customers"
           value={knownCount}
           sub={
@@ -270,7 +270,7 @@ export default function CustomersPage() {
             <button
               type="button"
               onClick={() => setQuery("")}
-              className="rounded-full bg-[#F85606] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#D94804] active:scale-[0.98]"
+              className="rounded-full bg-[#FF005A] px-4 py-2.5 text-[13px] font-bold text-white transition hover:bg-[#D6004F] active:scale-[0.98]"
             >
               Clear Search
             </button>
@@ -303,7 +303,7 @@ export default function CustomersPage() {
                   aria-expanded={expanded}
                   className="flex w-full items-center gap-3 p-4 text-left sm:p-5"
                 >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FFF1E6] text-[15px] font-extrabold text-[#F85606]">
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#FFF0F5] text-[15px] font-extrabold text-[#FF005A]">
                     {displayName.trim().charAt(0).toUpperCase() || "C"}
                   </span>
                   <span className="min-w-0 flex-1">

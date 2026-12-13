@@ -220,7 +220,7 @@ export default function CategoriesPage() {
               const isSelected = selectedId === cat.id;
               const name = cat.name;
               return (
-                <li key={cat.id} className={isSelected ? "bg-orange-50/50" : ""}>
+                <li key={cat.id} className={isSelected ? "bg-pink-50/50" : ""}>
                   <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
                     <button
                       type="button"
@@ -231,8 +231,8 @@ export default function CategoriesPage() {
                       <span
                         className={
                           isSelected
-                            ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#F85606] text-white"
-                            : "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]"
+                            ? "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF005A] text-white"
+                            : "flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]"
                         }
                       >
                         <FolderOpen size={18} />
@@ -363,7 +363,7 @@ export default function CategoriesPage() {
             })}
 
             {/* Uncategorized */}
-            <li className={selectedId === UNCATEGORIZED_ID ? "bg-orange-50/50" : ""}>
+            <li className={selectedId === UNCATEGORIZED_ID ? "bg-pink-50/50" : ""}>
               <div className="flex items-center gap-3 px-4 py-3 sm:px-5">
                 <button
                   type="button"

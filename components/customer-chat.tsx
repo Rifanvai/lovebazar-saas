@@ -33,7 +33,7 @@ import {
   type SavedChat,
 } from "@/lib/customer-chat";
 
-const ORANGE = "#F85606";
+const ORANGE = "#FF005A";
 
 /** One-tap messages a customer can send the seller about a product. */
 const QUICK_MESSAGES = [
@@ -59,7 +59,7 @@ function QuickMessages({
           type="button"
           disabled={disabled}
           onClick={() => onPick(q)}
-          className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-[12px] font-semibold text-gray-800 transition hover:border-[#F85606] disabled:opacity-50"
+          className="rounded-full border border-pink-200 bg-pink-50 px-3 py-1.5 text-[12px] font-semibold text-gray-800 transition hover:border-[#FF005A] disabled:opacity-50"
         >
           {q}
         </button>
@@ -213,7 +213,7 @@ function ThreadView({
   return (
     <>
       {(productTitle || productImage) && (
-        <div className="flex items-center gap-3 border-b border-gray-100 bg-orange-50/60 px-4 py-2.5">
+        <div className="flex items-center gap-3 border-b border-gray-100 bg-pink-50/60 px-4 py-2.5">
           {productImage ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
@@ -309,7 +309,7 @@ function ThreadView({
           placeholder="Type your message…"
           rows={1}
           maxLength={2000}
-          className="max-h-[96px] min-h-[44px] flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-2.5 text-[13px] outline-none focus:border-[#F85606]"
+          className="max-h-[96px] min-h-[44px] flex-1 resize-none rounded-2xl border border-gray-300 px-4 py-2.5 text-[13px] outline-none focus:border-[#FF005A]"
           aria-label="Type your message"
         />
         <button
@@ -390,7 +390,7 @@ export function ProductChatPanel({
       ) : (
         <div className="flex-1 overflow-y-auto px-4 py-4">
           {(context.productTitle || context.productImage) && (
-            <div className="mb-4 flex items-center gap-3 rounded-2xl bg-orange-50/60 px-3 py-2.5">
+            <div className="mb-4 flex items-center gap-3 rounded-2xl bg-pink-50/60 px-3 py-2.5">
               {context.productImage && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -427,7 +427,7 @@ export function ProductChatPanel({
               }
               rows={3}
               maxLength={2000}
-              className="mt-1.5 w-full resize-none rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] font-normal outline-none focus:border-[#F85606]"
+              className="mt-1.5 w-full resize-none rounded-xl border border-gray-300 px-3.5 py-3 text-[14px] font-normal outline-none focus:border-[#FF005A]"
             />
           </label>
           {error && (
@@ -521,7 +521,7 @@ export function CustomerInboxPanel({ onClose }: { onClose: () => void }) {
           <ChatSkeleton />
         ) : ordered.length === 0 ? (
           <div className="flex flex-col items-center px-4 py-12 text-center">
-            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-orange-50 text-[#F85606]">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-pink-50 text-[#FF005A]">
               <MessageCircle className="h-7 w-7" />
             </span>
             <p className="mt-4 text-[15px] font-extrabold text-gray-900">
@@ -557,7 +557,7 @@ export function CustomerInboxPanel({ onClose }: { onClose: () => void }) {
                       className="h-12 w-12 shrink-0 rounded-xl object-cover"
                     />
                   ) : (
-                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-[#F85606]">
+                    <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-pink-50 text-[#FF005A]">
                       <MessageCircle className="h-6 w-6" />
                     </span>
                   )}
@@ -567,7 +567,7 @@ export function CustomerInboxPanel({ onClose }: { onClose: () => void }) {
                         {s?.store_name || chat.storeName}
                       </span>
                       {unread > 0 && (
-                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#F85606] px-1 text-[10px] font-extrabold text-white">
+                        <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#FF005A] px-1 text-[10px] font-extrabold text-white">
                           {unread}
                         </span>
                       )}

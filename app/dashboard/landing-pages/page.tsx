@@ -351,8 +351,8 @@ export default function LandingPagesPage() {
       <section className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <StatCard
           icon={<LayoutTemplate size={15} />}
-          iconBg="#FFF1E6"
-          iconColor="#F85606"
+          iconBg="#FFF0F5"
+          iconColor="#FF005A"
           label="Total Landing Pages"
           value={pages.length}
           sub="Primary + campaign designs"
@@ -487,7 +487,7 @@ export default function LandingPagesPage() {
                               </p>
                               <p className="mt-0.5 flex flex-wrap items-center gap-1">
                                 {page.is_primary ? (
-                                  <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-extrabold text-[#F85606]">
+                                  <span className="rounded-full bg-pink-50 px-2 py-0.5 text-[10px] font-extrabold text-[#FF005A]">
                                     Primary
                                   </span>
                                 ) : (
@@ -510,7 +510,7 @@ export default function LandingPagesPage() {
                               href={url}
                               target="_blank"
                               rel="noreferrer"
-                              className="block max-w-[220px] truncate font-semibold text-[#F85606] hover:underline"
+                              className="block max-w-[220px] truncate font-semibold text-[#FF005A] hover:underline"
                               title={url}
                             >
                               {url.replace(/^https?:\/\//, "")}
@@ -578,7 +578,7 @@ export default function LandingPagesPage() {
                       <p className="mt-1 flex flex-wrap items-center gap-1">
                         <LpStatusPill visibility={visibility} />
                         {page.is_primary ? (
-                          <span className="rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-extrabold text-[#F85606]">
+                          <span className="rounded-full bg-pink-50 px-2 py-0.5 text-[10px] font-extrabold text-[#FF005A]">
                             Primary
                           </span>
                         ) : (
@@ -603,7 +603,7 @@ export default function LandingPagesPage() {
                             href={url}
                             target="_blank"
                             rel="noreferrer"
-                            className="font-semibold text-[#F85606] hover:underline"
+                            className="font-semibold text-[#FF005A] hover:underline"
                           >
                             /{product!.slug}
                           </a>
@@ -659,7 +659,7 @@ export default function LandingPagesPage() {
                   onClick={() => setTemplateChoice(t.id)}
                   className={
                     selected
-                      ? "flex w-full items-start gap-3 rounded-2xl border-2 border-[#F85606] bg-orange-50/60 p-3 text-left"
+                      ? "flex w-full items-start gap-3 rounded-2xl border-2 border-[#FF005A] bg-pink-50/60 p-3 text-left"
                       : "flex w-full items-start gap-3 rounded-2xl border border-gray-200 p-3 text-left transition hover:border-gray-300"
                   }
                 >
@@ -671,7 +671,7 @@ export default function LandingPagesPage() {
                     <span className="flex items-center gap-2">
                       <span className="text-[13px] font-extrabold text-gray-900">{t.name}</span>
                       {selected && (
-                        <span className="rounded-full bg-[#F85606] px-2 py-0.5 text-[10px] font-extrabold text-white">
+                        <span className="rounded-full bg-[#FF005A] px-2 py-0.5 text-[10px] font-extrabold text-white">
                           Selected
                         </span>
                       )}

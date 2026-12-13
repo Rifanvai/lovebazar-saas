@@ -1,7 +1,7 @@
 
 // ---------- Design tokens ----------
 const PINK = "#F51957";
-const ORANGE = "#F85606";
+const ORANGE = "#FF005A";
 const GREEN = "#008B74";
 const YELLOW = "#FFE66D";
 const CREAM = "#FFF8E6";

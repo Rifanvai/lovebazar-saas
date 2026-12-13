@@ -16,7 +16,7 @@ import { useRouter } from "next/navigation";
 import { createBrowserClient } from "@supabase/ssr";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-const ORANGE = "#F85606";
+const ORANGE = "#FF005A";
 
 let supabaseClient: SupabaseClient | null = null;
 
@@ -161,7 +161,7 @@ export default function LoginPage() {
 
           <p className="mt-6 text-center text-sm text-gray-600">
             Don&apos;t have an account yet?{" "}
-            <a href="/signup" className="font-semibold text-[#F85606] hover:underline">
+            <a href="/signup" className="font-semibold text-[#FF005A] hover:underline">
               Create a free account
             </a>{" "}
             — you get 25 free credits.

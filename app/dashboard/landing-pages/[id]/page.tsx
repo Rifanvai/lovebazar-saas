@@ -322,7 +322,7 @@ export default function LpEditorPage() {
         </SetupNote>
         <Link
           href="/dashboard/landing-pages"
-          className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#F85606]"
+          className="inline-flex items-center gap-1.5 text-[13px] font-bold text-[#FF005A]"
         >
           <ArrowLeft size={15} /> Back to Product Landing Pages
         </Link>
@@ -363,7 +363,7 @@ export default function LpEditorPage() {
         actions={
           <Link
             href="/dashboard/landing-pages"
-            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-[13px] font-bold text-gray-700 transition hover:border-[#F85606] hover:text-[#F85606]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-[13px] font-bold text-gray-700 transition hover:border-[#FF005A] hover:text-[#FF005A]"
           >
             <ArrowLeft size={14} /> All landing pages
           </Link>
@@ -462,14 +462,14 @@ export default function LpEditorPage() {
           <Card className="p-4 sm:p-5">
             <div className="flex items-center justify-between gap-2">
               <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
-                <Eye size={17} className="text-[#F85606]" /> Live Preview
+                <Eye size={17} className="text-[#FF005A]" /> Live Preview
               </p>
               <span className="flex overflow-hidden rounded-full border border-gray-200">
                 <button
                   type="button"
                   onClick={() => setPreviewDevice("mobile")}
                   className={`flex items-center gap-1 px-3 py-1.5 text-[12px] font-bold ${
-                    previewDevice === "mobile" ? "bg-[#F85606] text-white" : "bg-white text-gray-600"
+                    previewDevice === "mobile" ? "bg-[#FF005A] text-white" : "bg-white text-gray-600"
                   }`}
                 >
                   <Smartphone size={13} /> Mobile 390px
@@ -478,7 +478,7 @@ export default function LpEditorPage() {
                   type="button"
                   onClick={() => setPreviewDevice("tablet")}
                   className={`flex items-center gap-1 px-3 py-1.5 text-[12px] font-bold ${
-                    previewDevice === "tablet" ? "bg-[#F85606] text-white" : "bg-white text-gray-600"
+                    previewDevice === "tablet" ? "bg-[#FF005A] text-white" : "bg-white text-gray-600"
                   }`}
                 >
                   <Tablet size={13} /> Tablet 768px
@@ -487,7 +487,7 @@ export default function LpEditorPage() {
                   type="button"
                   onClick={() => setPreviewDevice("desktop")}
                   className={`flex items-center gap-1 px-3 py-1.5 text-[12px] font-bold ${
-                    previewDevice === "desktop" ? "bg-[#F85606] text-white" : "bg-white text-gray-600"
+                    previewDevice === "desktop" ? "bg-[#FF005A] text-white" : "bg-white text-gray-600"
                   }`}
                 >
                   <Monitor size={13} /> Desktop
