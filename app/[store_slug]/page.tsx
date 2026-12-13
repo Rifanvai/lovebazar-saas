@@ -189,7 +189,7 @@ function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string;
   const outOfStock = p.stock_quantity <= 0;
   const price = effectivePrice(p);
   return (
-    <article className="flex flex-col overflow-hidden rounded-lg border border-[#e5e7eb] bg-white shadow-sm">
+    <article className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white">
       <a href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element

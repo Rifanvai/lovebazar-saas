@@ -522,6 +522,7 @@ export default function ProductLandingPage() {
    * (Read More / View All expand in place); delivery + variant
    * cards start open; return details start collapsed. */
   const [descOpen, setDescOpen] = useState(false);
+  const [benefitsOpen, setBenefitsOpen] = useState(false);
   const [specsOpen, setSpecsOpen] = useState(false);
   const [returnOpen, setReturnOpen] = useState(false);
   const [variantOpen, setVariantOpen] = useState(true);
@@ -712,14 +713,21 @@ export default function ProductLandingPage() {
 
   /* ---- Approved customer reviews (GET /api/reviews, approved only) ---- */
   type ApprovedReview = {
+    id: string;
     customer_name: string;
     rating: number;
     comment: string;
     created_at: string;
+    /* Real flags from /api/reviews: verified = order-linked review
+       (migration 0030), helpful_count = real Helpful taps. */
+    verified?: boolean;
+    helpful_count?: number;
   };
   const [approvedReviews, setApprovedReviews] = useState<ApprovedReview[]>([]);
   const [reviewsLoading, setReviewsLoading] = useState(false);
-  const [reviewName, setReviewName] = useState("");
+  const [reviewPhone, setReviewPhone] = useState("");
+  const [reviewFormOpen, setReviewFormOpen] = useState(false);
+  const [helpfulVoted, setHelpfulVoted] = useState<Set<string>>(new Set());
   const [reviewRating, setReviewRating] = useState(0);
   const [reviewComment, setReviewComment] = useState("");
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
@@ -1532,8 +1540,10 @@ export default function ProductLandingPage() {
   async function handleReviewSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!vendor || !product || reviewSubmitting) return;
-    if (reviewName.trim().length < 2) {
-      setReviewError("Please enter your name.");
+    if (reviewPhone.replace(/\D/g, "").length < 11) {
+      setReviewError(
+        "Enter the mobile number you used for your order — only verified purchasers can review."
+      );
       return;
     }
     if (reviewRating < 1 || reviewRating > 5) {
@@ -1555,7 +1565,7 @@ export default function ProductLandingPage() {
           vendor_id: vendor.id,
           product_id: product.id,
           product_title: product.title,
-          customer_name: reviewName.trim(),
+          customer_phone: reviewPhone.trim(),
           rating: reviewRating,
           comment: reviewComment.trim(),
         }),
@@ -1568,7 +1578,7 @@ export default function ProductLandingPage() {
         return;
       }
       setReviewSuccess(true);
-      setReviewName("");
+      setReviewPhone("");
       setReviewRating(0);
       setReviewComment("");
     } catch {
@@ -1577,6 +1587,50 @@ export default function ProductLandingPage() {
       setReviewSubmitting(false);
     }
   }
+
+  /* Helpful tap: one per review per device (localStorage), count is
+     the server's real helpful_count — UI only moves on success. */
+  async function handleHelpful(reviewId: string) {
+    if (!reviewId || helpfulVoted.has(reviewId)) return;
+    try {
+      const res = await fetch("/api/reviews", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ review_id: reviewId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) return;
+      setApprovedReviews((prev) =>
+        prev.map((r) =>
+          r.id === reviewId
+            ? { ...r, helpful_count: Number(data.helpful_count) || 0 }
+            : r
+        )
+      );
+      setHelpfulVoted((prev) => {
+        const next = new Set(prev);
+        next.add(reviewId);
+        try {
+          window.localStorage.setItem(
+            "lb-helpful-voted",
+            JSON.stringify(Array.from(next))
+          );
+        } catch { /* storage unavailable — vote still counted server-side */ }
+        return next;
+      });
+    } catch { /* vote simply does not register */ }
+  }
+
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(
+        window.localStorage.getItem("lb-helpful-voted") ?? "[]"
+      ) as unknown;
+      if (Array.isArray(saved)) {
+        setHelpfulVoted(new Set(saved.filter((x) => typeof x === "string")));
+      }
+    } catch { /* ignore */ }
+  }, []);
 
   const avgRating =
     approvedReviews.length > 0
@@ -2499,26 +2553,52 @@ export default function ProductLandingPage() {
    * own reviews list is replaced by the landing-page renderer's
    * reviews section. Same JSX, same handler. */
   const reviewForm = (
-          <div className="mt-5 rounded-2xl border border-gray-200 p-4">
-            <h3 className="text-base font-extrabold">Write a review</h3>
-            <form onSubmit={handleReviewSubmit} className="mt-3 space-y-3" noValidate>
+          <div className="mt-3 border-t border-gray-200 pt-3">
+            {/* Write a Review + Add Review on the SAME line (Md). */}
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[14px] font-bold text-gray-900">
+                Write a Review
+              </h3>
+              <button
+                type="button"
+                onClick={() => setReviewFormOpen((o) => !o)}
+                aria-expanded={reviewFormOpen}
+                className="shrink-0 rounded-full border px-3 py-1 text-[12px] font-bold"
+                style={{ color: BRAND, borderColor: BRAND }}
+              >
+                {reviewFormOpen ? "Close" : "+ Add Review"}
+              </button>
+            </div>
+            {reviewSuccess && !reviewFormOpen && (
+              <p className="mt-2 rounded-lg bg-green-50 px-3 py-2 text-[12px] font-semibold text-green-700">
+                Thanks! Your verified review is pending approval.
+              </p>
+            )}
+            {reviewFormOpen && (
+            <form onSubmit={handleReviewSubmit} className="mt-2.5 space-y-2.5" noValidate>
+              <p className="text-[11px] leading-snug text-gray-500">
+                Only verified purchasers can review. Enter the mobile
+                number used for your delivered order — one review per
+                order item.
+              </p>
               <div>
-                <label htmlFor="review-name" className="text-sm font-bold text-gray-800">
-                  Your Name
+                <label htmlFor="review-phone" className="text-[12px] font-bold text-gray-800">
+                  Order Mobile Number
                 </label>
                 <input
-                  id="review-name"
-                  type="text"
-                  value={reviewName}
-                  onChange={(e) => setReviewName(e.target.value)}
-                  placeholder="Your name"
-                  autoComplete="name"
-                  className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                  id="review-phone"
+                  type="tel"
+                  inputMode="tel"
+                  value={reviewPhone}
+                  onChange={(e) => setReviewPhone(e.target.value)}
+                  placeholder="01XXXXXXXXX"
+                  autoComplete="tel"
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
                 />
               </div>
               <div>
-                <span className="text-sm font-bold text-gray-800">Rating</span>
-                <div className="mt-1.5 flex gap-1" role="radiogroup" aria-label="Star rating">
+                <span className="text-[12px] font-bold text-gray-800">Rating</span>
+                <div className="mt-0.5 flex gap-0.5" role="radiogroup" aria-label="Star rating">
                   {[1, 2, 3, 4, 5].map((n) => (
                     <button
                       key={n}
@@ -2527,7 +2607,7 @@ export default function ProductLandingPage() {
                       aria-checked={reviewRating === n}
                       aria-label={`${n} star${n > 1 ? "s" : ""}`}
                       onClick={() => setReviewRating(n)}
-                      className={`h-10 w-10 rounded-lg text-xl ${
+                      className={`h-9 w-9 rounded-lg text-[20px] leading-none ${
                         reviewRating >= n ? "text-amber-500" : "text-gray-300"
                       }`}
                     >
@@ -2537,7 +2617,7 @@ export default function ProductLandingPage() {
                 </div>
               </div>
               <div>
-                <label htmlFor="review-comment" className="text-sm font-bold text-gray-800">
+                <label htmlFor="review-comment" className="text-[12px] font-bold text-gray-800">
                   Your Review
                 </label>
                 <textarea
@@ -2546,26 +2626,28 @@ export default function ProductLandingPage() {
                   onChange={(e) => setReviewComment(e.target.value)}
                   placeholder="Share your experience with this product..."
                   rows={3}
-                  className="mt-1.5 w-full rounded-lg border border-gray-300 px-3.5 py-2.5 text-[15px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
+                  maxLength={1000}
+                  className="mt-1 w-full rounded-lg border border-gray-300 px-3 py-2 text-[13px] outline-none focus:border-[#F85606] focus:ring-2 focus:ring-orange-100"
                 />
               </div>
               {reviewError && (
-                <p className="text-xs font-semibold text-red-600">{reviewError}</p>
+                <p className="text-[12px] font-semibold text-red-600">{reviewError}</p>
               )}
               {reviewSuccess && (
-                <p className="rounded-lg bg-green-50 px-3 py-2.5 text-sm font-semibold text-green-700">
-                  Thanks! Your review is pending approval.
+                <p className="rounded-lg bg-green-50 px-3 py-2 text-[12px] font-semibold text-green-700">
+                  Thanks! Your verified review is pending approval.
                 </p>
               )}
               <button
                 type="submit"
                 disabled={reviewSubmitting}
-                className="rounded-xl px-5 py-2.5 text-sm font-bold text-white disabled:opacity-60"
+                className="rounded-lg px-4 py-2 text-[13px] font-bold text-white disabled:opacity-60"
                 style={{ backgroundColor: BRAND }}
               >
                 {reviewSubmitting ? "Submitting..." : "Submit Review"}
               </button>
             </form>
+            )}
           </div>
   );
 
@@ -3883,7 +3965,11 @@ export default function ProductLandingPage() {
             11px, divider lines between sections, two-column rows
             (label left, value right). Real data only: delivery
             charges, description, category-specific specifications,
-            return/warranty — empty parts hide, nothing is invented. */}
+            return/warranty — empty parts hide, nothing is invented.
+            FIXED COMPACT SIZE (Md): however much info the seller
+            gives, this section stays the same compact size — every
+            seller text is line-clamped and expansions scroll inside
+            fixed-height boxes instead of growing the section. */}
         {!lpMode && (
         <section className="mt-3 bg-white px-4 py-3 sm:rounded-2xl">
           <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
@@ -3931,7 +4017,7 @@ export default function ProductLandingPage() {
               {product.processing_time?.trim() && (
                 <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
                   <dt className="text-[12px] text-gray-500">Estimated Delivery</dt>
-                  <dd className="text-right text-[12px] font-semibold text-gray-800">
+                  <dd className="line-clamp-2 max-w-[60%] break-words text-right text-[12px] font-semibold text-gray-800">
                     {product.processing_time.trim()}
                   </dd>
                 </div>
@@ -3947,7 +4033,7 @@ export default function ProductLandingPage() {
               Pay when you receive the product.
             </p>
             {product.delivery_info?.trim() && (
-              <p className="mt-1 whitespace-pre-line text-[11px] leading-snug text-gray-500">
+              <p className="mt-1 line-clamp-2 whitespace-pre-line break-words text-[11px] leading-snug text-gray-500">
                 {product.delivery_info.trim()}
               </p>
             )}
@@ -3973,8 +4059,8 @@ export default function ProductLandingPage() {
               </div>
               {product.description?.trim() && (
                 <p
-                  className={`mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-gray-700 ${
-                    descOpen ? "" : "line-clamp-3"
+                  className={`mt-1.5 whitespace-pre-line break-words text-[12px] leading-relaxed text-gray-700 ${
+                    descOpen ? "max-h-40 overflow-y-auto pr-1" : "line-clamp-3"
                   }`}
                 >
                   {product.description.trim()}
@@ -3985,8 +4071,8 @@ export default function ProductLandingPage() {
                   <h4 className="mt-2.5 text-[14px] font-bold text-gray-900">
                     Benefits
                   </h4>
-                  <ul className="mt-1 space-y-1">
-                    {benefits.map((b, i) => (
+                  <ul className={`mt-1 space-y-1 ${benefitsOpen ? "max-h-32 overflow-y-auto pr-1" : ""}`}>
+                    {(benefitsOpen ? benefits : benefits.slice(0, 4)).map((b, i) => (
                       <li
                         key={i}
                         className="flex items-start gap-2 text-[12px] leading-snug text-gray-700"
@@ -3997,10 +4083,23 @@ export default function ProductLandingPage() {
                         >
                           <Check className="h-2.5 w-2.5" strokeWidth={3.5} />
                         </span>
-                        <span>{b}</span>
+                        <span className="line-clamp-2 break-words">{b}</span>
                       </li>
                     ))}
                   </ul>
+                  {benefits.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setBenefitsOpen((o) => !o)}
+                      aria-expanded={benefitsOpen}
+                      className="mt-1 text-[12px] font-bold"
+                      style={{ color: BRAND }}
+                    >
+                      {benefitsOpen
+                        ? "Show Less"
+                        : `+${benefits.length - 4} more benefits`}
+                    </button>
+                  )}
                 </>
               )}
               {product.usage_instructions?.trim() && (
@@ -4008,7 +4107,11 @@ export default function ProductLandingPage() {
                   <h4 className="mt-2.5 text-[14px] font-bold text-gray-900">
                     Usage Instructions
                   </h4>
-                  <p className="mt-1 whitespace-pre-line text-[12px] leading-relaxed text-gray-700">
+                  <p
+                    className={`mt-1 whitespace-pre-line break-words text-[12px] leading-relaxed text-gray-700 ${
+                      descOpen ? "max-h-32 overflow-y-auto pr-1" : "line-clamp-2"
+                    }`}
+                  >
                     {product.usage_instructions.trim()}
                   </p>
                 </>
@@ -4024,7 +4127,7 @@ export default function ProductLandingPage() {
                 <h3 className="text-[14px] font-bold text-gray-900">
                   Specifications
                 </h3>
-                {specRows.length > 8 && (
+                {specRows.length > 6 && (
                   <button
                     type="button"
                     onClick={() => setSpecsOpen((o) => !o)}
@@ -4035,16 +4138,16 @@ export default function ProductLandingPage() {
                   </button>
                 )}
               </div>
-              <dl className="mt-1.5">
-                {(specsOpen ? specRows : specRows.slice(0, 8)).map((s, i, arr) => (
+              <dl className={`mt-1.5 ${specsOpen ? "max-h-56 overflow-y-auto pr-1" : ""}`}>
+                {(specsOpen ? specRows : specRows.slice(0, 6)).map((s, i, arr) => (
                   <div
                     key={i}
                     className={`flex items-start justify-between gap-4 py-1.5 ${
                       i < arr.length - 1 ? "border-b border-gray-100" : ""
                     }`}
                   >
-                    <dt className="shrink-0 text-[12px] text-gray-500">{s.key}</dt>
-                    <dd className="text-right text-[12px] font-semibold text-gray-800">
+                    <dt className="line-clamp-2 max-w-[40%] shrink-0 break-words text-[12px] text-gray-500">{s.key}</dt>
+                    <dd className="line-clamp-2 max-w-[60%] break-words text-right text-[12px] font-semibold text-gray-800">
                       {s.value}
                     </dd>
                   </div>
@@ -4074,20 +4177,20 @@ export default function ProductLandingPage() {
             <dl className="mt-1.5">
               <div className="flex items-start justify-between gap-4 border-b border-gray-100 py-1.5">
                 <dt className="text-[12px] text-gray-500">Return</dt>
-                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                <dd className="line-clamp-2 max-w-[60%] break-words text-right text-[12px] font-semibold text-gray-800">
                   {product.return_period?.trim() ||
                     `${RETURN_POLICY_DAYS} Days Return Policy`}
                 </dd>
               </div>
               <div className="flex items-start justify-between gap-4 py-1.5">
                 <dt className="text-[12px] text-gray-500">Warranty</dt>
-                <dd className="text-right text-[12px] font-semibold text-gray-800">
+                <dd className="line-clamp-2 max-w-[60%] break-words text-right text-[12px] font-semibold text-gray-800">
                   {warrantySummary || "No warranty"}
                 </dd>
               </div>
             </dl>
             {returnOpen && hasReturnDetails && (
-              <div className="mt-1 space-y-1 text-[11px] leading-snug text-gray-500">
+              <div className="mt-1 max-h-32 space-y-1 overflow-y-auto break-words pr-1 text-[11px] leading-snug text-gray-500">
                 {product.return_policy?.trim() && (
                   <p className="whitespace-pre-line">{product.return_policy.trim()}</p>
                 )}
@@ -4106,14 +4209,20 @@ export default function ProductLandingPage() {
         </section>
         )}
 
-        {/* Customer Reviews — same compact design. Approved real
-            reviews only; no "Verified Purchase" label (no order link
-            exists to prove it), no invented names/ratings. */}
+        {/* Customer Reviews — compact design (Md, 2026-12-13):
+            total count beside the heading, average + stars + rating
+            breakdown from real approved reviews, Verified Purchase
+            only on order-linked reviews, Helpful with real counts.
+            Write a Review / + Add Review share one line (reviewForm);
+            only verified purchasers can submit, one per order item. */}
         {!lpMode && (
         <section className="mt-3 bg-white px-4 py-3 sm:rounded-2xl">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[17px] font-extrabold leading-snug text-gray-900">
-              Customer Reviews
+            <h2 className="min-w-0 text-[17px] font-extrabold leading-snug text-gray-900">
+              Customer Reviews{" "}
+              <span className="text-[12px] font-bold text-gray-500">
+                ({approvedReviews.length.toLocaleString("en-US")})
+              </span>
             </h2>
             {approvedReviews.length > 3 && (
               <button
@@ -4131,7 +4240,7 @@ export default function ProductLandingPage() {
             <div className="mt-2"><LinesSkeleton lines={3} /></div>
           ) : approvedReviews.length === 0 ? (
             <p className="mt-1.5 text-[12px] text-gray-600">
-              No reviews yet. Be the first to review this product.
+              No reviews yet. Verified purchasers can write the first review.
             </p>
           ) : (
             <>
@@ -4178,10 +4287,10 @@ export default function ProductLandingPage() {
                   );
                 })}
               </div>
-              <ul className="mt-1">
+              <ul className={reviewsAll ? "mt-1 max-h-80 overflow-y-auto pr-1" : "mt-1"}>
                 {(reviewsAll ? approvedReviews : approvedReviews.slice(0, 3)).map((r, i, arr) => (
                   <li
-                    key={i}
+                    key={r.id || i}
                     className={`py-2.5 ${i < arr.length - 1 ? "border-b border-gray-100" : ""}`}
                   >
                     <div className="flex items-center gap-2">
@@ -4192,8 +4301,15 @@ export default function ProductLandingPage() {
                         {(r.customer_name || "?").charAt(0).toUpperCase()}
                       </span>
                       <div className="min-w-0">
-                        <span className="block truncate text-[12px] font-bold leading-snug text-gray-800">
-                          {r.customer_name}
+                        <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                          <span className="max-w-full truncate text-[12px] font-bold leading-snug text-gray-800">
+                            {r.customer_name}
+                          </span>
+                          {r.verified && (
+                            <span className="shrink-0 rounded-full bg-green-100 px-1.5 py-px text-[10px] font-bold text-green-700">
+                              ✓ Verified Purchase
+                            </span>
+                          )}
                         </span>
                         <span className="text-[12px] font-bold leading-none text-amber-500" aria-label={`${r.rating} out of 5 stars`}>
                           {"★".repeat(Math.max(0, Math.min(5, Number(r.rating) || 0)))}
@@ -4210,9 +4326,25 @@ export default function ProductLandingPage() {
                         </span>
                       )}
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-gray-700">
+                    <p className="mt-1.5 whitespace-pre-line break-words text-[12px] leading-relaxed text-gray-700">
                       {r.comment}
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => handleHelpful(r.id)}
+                      disabled={!r.id || helpfulVoted.has(r.id)}
+                      aria-pressed={helpfulVoted.has(r.id)}
+                      className={`mt-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                        helpfulVoted.has(r.id)
+                          ? "border-green-200 bg-green-50 text-green-700"
+                          : "border-gray-200 text-gray-600"
+                      }`}
+                    >
+                      {helpfulVoted.has(r.id) ? "✓ Helpful" : "Helpful"}
+                      {(r.helpful_count ?? 0) > 0
+                        ? ` (${(r.helpful_count ?? 0).toLocaleString("en-US")})`
+                        : ""}
+                    </button>
                   </li>
                 ))}
               </ul>

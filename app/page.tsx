@@ -394,7 +394,7 @@ export default function DarazCloneHomepage() {
   });
 
   const feedCard = (f: FeedCard, idx = 0) => (
-    <article key={f.key} className="mb-2 break-inside-avoid overflow-hidden rounded-lg bg-white shadow-sm">
+    <article key={f.key} className="mb-2 break-inside-avoid overflow-hidden rounded-lg border border-gray-200 bg-white">
       <Link href={f.href} className="block">
         <div className={`relative w-full overflow-hidden ${f.aspect} bg-gray-100`}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -669,7 +669,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {flashProducts.map((f) => (
-              <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="block">
+              <Link key={f.id} href={`/${f.storeSlug}/${f.slug}`} className="block overflow-hidden rounded-lg border border-gray-200 bg-white">
                 <div className="relative">
                   {f.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
@@ -685,7 +685,7 @@ export default function DarazCloneHomepage() {
                     </span>
                   )}
                 </div>
-                <p className="mt-1 text-[13px] font-bold text-gray-900">{formatTaka(f.price)}</p>
+                <p className="px-1.5 pb-1.5 pt-1 text-[13px] font-bold text-gray-900">{formatTaka(f.price)}</p>
               </Link>
             ))}
           </div>
@@ -705,7 +705,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {rankingProducts.map((r, i) => (
-              <Link key={r.id} href={`/${r.storeSlug}/${r.slug}`} className="block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-100">
+              <Link key={r.id} href={`/${r.storeSlug}/${r.slug}`} className="block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white">
                 <p className="truncate bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.categoryName ?? r.storeName}</p>
                 <div className="relative">
                   {r.img ? (
