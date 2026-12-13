@@ -2736,7 +2736,6 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
 
   const deleteProduct = useCallback(
     async (p: ProductRow) => {
-      if (!window.confirm(`Delete "${p.title}"? This cannot be undone.`)) return;
       setProducts((prev) => prev.filter((x) => x.id !== p.id));
       try {
         const supabase = getDashboardSupabase();

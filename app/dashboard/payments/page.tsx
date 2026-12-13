@@ -105,9 +105,7 @@ export default function PaymentsPage() {
     () =>
       d.realOrders.filter(
         (o) =>
-          o.order_status === "confirmed" ||
-          o.order_status === "shipped" ||
-          o.order_status === "delivered"
+          ["confirmed","processing","ready_to_ship","shipped","delivered"].includes(o.order_status)
       ),
     [d.realOrders]
   );
@@ -126,7 +124,7 @@ export default function PaymentsPage() {
     () =>
       productRevenue(
         d.realOrders.filter(
-          (o) => o.order_status === "confirmed" || o.order_status === "shipped"
+          (o) => ["confirmed","processing","ready_to_ship","shipped"].includes(o.order_status)
         )
       ),
     [d.realOrders]

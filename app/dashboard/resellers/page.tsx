@@ -425,8 +425,8 @@ export default function ResellersPage() {
   return (
     <div className="space-y-4 px-3 sm:px-0">
       <PageHeader
-        title="Resellers & Coupons"
-        subtitle="Grow sales through resellers who promote your products, and reward customers with discount codes — both cost 0 credits."
+        title="Coupons"
+        subtitle="Reward customers with discount codes — costs 0 credits."
       />
 
       {showSetupNote && (
@@ -473,6 +473,7 @@ export default function ResellersPage() {
         />
       </div>
 
+      {false && (<>
       {/* ---- Register a reseller ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">
@@ -608,6 +609,7 @@ export default function ResellersPage() {
         </p>
       </Card>
 
+      </>)}
       {/* ---- Coupon maker ---- */}
       <Card className="p-4 sm:p-5">
         <p className="flex items-center gap-1.5 text-[15px] font-extrabold text-gray-900">

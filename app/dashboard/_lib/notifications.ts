@@ -95,7 +95,16 @@ export function buildNotifications(d: NotificationSource): NotifItem[] {
   }
 
   for (const o of d.realOrders) {
-    if (o.order_status === "delivered") {
+    if (["confirmed","processing","ready_to_ship","shipped"].includes(o.order_status)) {
+      list.push({
+        id: `order-${o.order_status}-${o.id}`,
+        type: "order",
+        title: `Order #LB-${o.order_number} ${o.order_status.replace(/_/g, " ")}`,
+        body: `${o.product_title} for ${o.customer_name}.`,
+        minutesAgo: o.minutes_ago,
+        target: "orders",
+      });
+    } else if (o.order_status === "delivered") {
       list.push({
         id: `order-delivered-${o.id}`,
         type: "order",

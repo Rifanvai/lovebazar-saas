@@ -125,7 +125,7 @@ function groupCustomers(orders: OrderRow[]): Customer[] {
       isUnknownBucket: key === "unknown",
       orders: sorted,
       countableOrderCount: countableOrders.length,
-      totalSpent: deliveredOrders.reduce((s, o) => s + o.total_amount, 0),
+      totalSpent: deliveredOrders.reduce((s, o) => s + Math.max(0, o.total_amount - (o.delivery_charge ?? 0)), 0),
       lastOrderAt: latest.created_at,
       /* The bucket may mix several different buyers, so it can never
        * be VIP — VIP needs 2+ orders from ONE known customer. */

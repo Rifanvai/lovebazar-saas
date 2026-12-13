@@ -621,9 +621,7 @@ export default function DarazCloneHomepage() {
             </span>
           </div>
           {dealProducts.length === 0 ? (
-            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">
-              New deals coming soon — sellers are adding products.
-            </p>
+            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">{realLoaded ? "No products yet — sellers are adding products." : ""}</p>
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {dealProducts.map((d) => (
@@ -667,9 +665,7 @@ export default function DarazCloneHomepage() {
             </span>
           </div>
           {flashProducts.length === 0 ? (
-            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">
-              New flash deals coming soon — sellers are adding products.
-            </p>
+            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">{realLoaded ? "No products yet — sellers are adding products." : ""}</p>
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {flashProducts.map((f) => (
@@ -705,9 +701,7 @@ export default function DarazCloneHomepage() {
             </span>
           </div>
           {rankingProducts.length === 0 ? (
-            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">
-              Rankings will appear as sellers add products.
-            </p>
+            <p className="mt-2 py-3 text-center text-[12px] text-gray-500">{realLoaded ? "No products yet — sellers are adding products." : ""}</p>
           ) : (
           <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {rankingProducts.map((r, i) => (

@@ -862,6 +862,7 @@ export default function ProductsPage() {
   const [filter, setFilter] = useState<FilterId>("all");
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
   /* Unsaved-changes guard: a snapshot of the form exactly as it was
@@ -2203,7 +2204,7 @@ export default function ProductsPage() {
                         <Edit size={13} /> Edit
                       </button>
                       <button
-                        onClick={() => void d.deleteProduct(p)}
+                        onClick={() => setDeleteTarget(p)}
                         className="flex items-center justify-center rounded-full bg-red-50 p-2 text-red-500 transition hover:bg-red-100"
                         aria-label={`Delete ${p.title}`}
                       >
@@ -2245,6 +2246,18 @@ export default function ProductsPage() {
         </div>
       )}
 
+      {deleteTarget && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white p-5">
+            <p className="text-[16px] font-extrabold text-gray-900">Delete this product?</p>
+            <p className="mt-2 text-[13px] text-gray-500">&ldquo;{deleteTarget.title}&rdquo; will be permanently deleted. This cannot be undone.</p>
+            <div className="mt-5 flex gap-2">
+              <button onClick={() => setDeleteTarget(null)} className="flex-1 rounded-full border border-gray-300 py-2.5 text-[13px] font-bold">Cancel</button>
+              <button onClick={() => { const t = deleteTarget; setDeleteTarget(null); void d.deleteProduct(t); }} className="flex-1 rounded-full bg-red-500 py-2.5 text-[13px] font-bold text-white">Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Add / Edit product modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-[80] flex items-end justify-center bg-black/50 sm:items-center sm:p-6">

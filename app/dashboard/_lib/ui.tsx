@@ -91,6 +91,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "shipping", label: "Shipping & Courier", href: "/dashboard/shipping", icon: <Truck size={18} /> },
   { key: "reviews", label: "Reviews", href: "/dashboard/reviews", icon: <Star size={18} /> },
   { key: "payments", label: "Payments & Earnings", href: "/dashboard/payments", icon: <CircleDollarSign size={18} /> },
+  { key: "coupons", label: "Coupons", href: "/dashboard/resellers", icon: <Gift size={18} /> },
   { key: "refer", label: "Refer & Earn", href: "/dashboard/refer", icon: <Gift size={18} /> },
   { key: "analytics", label: "Analytics & Reports", href: "/dashboard/analytics", icon: <BarChart3 size={18} /> },
   { key: "links", label: "Store Links", href: "/dashboard/links", icon: <Link2 size={18} /> },

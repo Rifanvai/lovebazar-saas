@@ -582,7 +582,7 @@ export default function AccountPage() {
                     </a>
                     <a href="/demo-store" className="rounded-2xl border bg-white p-4 text-center shadow-sm" style={{ borderColor: "#EAEAEA" }}>
                       <p className="text-xl">🛍️</p>
-                      <p className="mt-1 text-[13px] font-bold text-gray-900">View Demo Store</p>
+                      <p className="mt-1 text-[13px] font-bold text-gray-900">View My Store</p>
                     </a>
                     <a href="/" className="rounded-2xl border bg-white p-4 text-center shadow-sm" style={{ borderColor: "#EAEAEA" }}>
                       <p className="text-xl">🏠</p>

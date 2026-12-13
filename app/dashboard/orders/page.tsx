@@ -987,6 +987,7 @@ function OrderDrawer({
           : "Not shipped yet";
 
   async function handleSaveNote() {
+    if (!noteText.trim()) { d.showToast("Write a note first."); return; }
     setSavingNote(true);
     try {
       await d.saveOrderNote(o, noteText);

@@ -227,6 +227,7 @@ export function code39Svg(data: string): string | null {
 
 /** Order statuses that are NOT sold (D12). Every other status counts. */
 export const SOLD_EXCLUDED_STATUSES = [
+  "pending",
   "cancelled",
   "returned",
   "refunded",
