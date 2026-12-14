@@ -94,18 +94,34 @@ export default function DarazCloneHomepage() {
   }, []);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
+    let inFlight = false;
+    const load = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const rows = await fetchRealProducts(createBrowserClient());
         if (!cancelled) setRealProducts(rows);
       } catch {
-        if (!cancelled) setRealProducts([]);
+        if (!cancelled) setRealProducts((prev) => (prev.length ? prev : []));
       } finally {
+        inFlight = false;
         if (!cancelled) setRealLoaded(true);
       }
-    })();
+    };
+    void load();
+    // A seller uploading a product must see it on the homepage
+    // without a manual reload (Md, 2026-12-14): refetch when the
+    // tab regains focus / becomes visible again.
+    const onFocus = () => void load();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void load();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
   useEffect(() => {
@@ -409,8 +425,12 @@ export default function DarazCloneHomepage() {
           : (r.deliveryInside ?? Number.POSITIVE_INFINITY);
       return dedupeRealProducts([...realProducts].sort((a, b) => charge(a) - charge(b)));
     }
-    return sections.feed;
-  }, [q, tab, quick, voucherMap, realProducts, sections]);
+    // For You feed = the rotation queue while rotating: a product
+    // swapped OUT of a section goes to the back of the queue and
+    // must stay visible in the feed, not vanish from the homepage
+    // until its next turn (Md, 2026-12-14).
+    return rotActive ? rot.queue : sections.feed;
+  }, [q, tab, quick, voucherMap, realProducts, sections, rotActive, rot.queue]);
 
   /* What the feed actually renders: matched products minus any
    * already shown in the sections above (search excepted — the

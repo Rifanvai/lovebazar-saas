@@ -143,19 +143,32 @@ export async function fetchRealProducts(
 
     const rows = products as ProductRow[];
     const ids = rows.map((p) => p.id);
+    const vendorIds = [...new Set(rows.map((p) => p.vendor_id))];
+    const categoryIds = [
+      ...new Set(
+        rows.map((p) => p.category_id).filter((id): id is string => !!id)
+      ),
+    ];
 
     const [storesRes, catsRes, revRes, soldRes] = await Promise.all([
       // Same visibility rule as the store/product pages: BOTH
       // is_active AND is_published, filtered here and not left to
       // the view definition alone (see header note). Only the
-      // public name/slug/flag columns are read.
+      // public name/slug/flag columns are read. Scoped to the
+      // vendors of the products just fetched — an unscoped
+      // limit(500) with no order could leave a NEW seller's store
+      // outside the returned window once the platform grows, and
+      // their product would silently vanish from the homepage
+      // (Md, 2026-12-14: new seller uploaded, homepage empty).
       client
         .from("public_stores")
         .select("id,store_name,store_slug,is_active,is_published")
         .eq("is_active", true)
         .eq("is_published", true)
-        .limit(500),
-      client.from("categories").select("id,name").limit(500),
+        .in("id", vendorIds),
+      categoryIds.length
+        ? client.from("categories").select("id,name").in("id", categoryIds)
+        : Promise.resolve({ data: [], error: null }),
       // Approved reviews only, scoped to these products — a rating is
       // never computed from pending/rejected reviews.
       client

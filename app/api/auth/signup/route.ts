@@ -163,21 +163,33 @@ export async function POST(req: NextRequest) {
       email,
       store_name: storeName,
       store_slug: storeSlug,
+      // A new seller's store is LIVE from day one: explicit true,
+      // never left to a column default. The homepage, storefront
+      // and products RLS all require is_active AND is_published
+      // = true, so a null/false here makes every product the
+      // seller uploads invisible on the homepage (Md, 2026-12-14).
+      // The seller can still unpublish/pause later from the
+      // dashboard — that deliberate choice is never overridden.
+      is_active: true,
+      is_published: true,
     };
     if (referredBy) vendorRow.referred_by = referredBy;
 
     let { error: insertError } = await admin.from("vendors").insert(vendorRow);
 
-    // Fail-safe before migration 0026: if referred_by does not exist
-    // yet, retry the plain insert (referral link simply not recorded).
+    // Fail-safe before migrations 0014/0026: if an optional column
+    // does not exist yet, drop the optional keys and retry the
+    // plain insert (referral simply not recorded; the flags fall
+    // back to the column defaults).
     if (
       insertError &&
-      referredBy &&
       (insertError.code === "42703" ||
         insertError.code === "PGRST204" ||
-        /referred_by/.test(insertError.message ?? ""))
+        /referred_by|is_published|is_active/.test(insertError.message ?? ""))
     ) {
       delete vendorRow.referred_by;
+      delete vendorRow.is_published;
+      delete vendorRow.is_active;
       ({ error: insertError } = await admin.from("vendors").insert(vendorRow));
     }
 
@@ -187,10 +199,20 @@ export async function POST(req: NextRequest) {
         // Idempotent retry: a row already exists for THIS user.
         const { data: existing } = await admin
           .from("vendors")
-          .select("id, created_at")
+          .select("id, created_at, is_active, is_published")
           .eq("id", userId)
           .maybeSingle();
         if (existing) {
+          // Repair NULL visibility flags from an older signup: null
+          // is not a deliberate unpublish/suspend (that is false,
+          // left untouched), but the public filters require true,
+          // so a null flag hides the store and all its products.
+          const flagFix: Record<string, unknown> = {};
+          if (existing.is_active === null) flagFix.is_active = true;
+          if (existing.is_published === null) flagFix.is_published = true;
+          if (Object.keys(flagFix).length > 0) {
+            await admin.from("vendors").update(flagFix).eq("id", userId);
+          }
           // A retry shortly after signup (e.g. first attempt landed
           // before migration 0026) may still record the referrer —
           // only while referred_by is empty and the store is new

@@ -2692,7 +2692,18 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       setProducts((prev) =>
         editingProduct ? prev.map((p) => (p.id === editingProduct.id ? row : p)) : [row, ...prev]
       );
-      showToast(editingProduct ? "Product updated! (0 credits)" : "Product published! (0 credits)");
+      // Honest visibility note: an active product of an UNPUBLISHED
+      // store cannot appear on the homepage/storefront (both flags
+      // must be on). Say so instead of a plain success toast, so a
+      // new seller is never left wondering where the product went
+      // (Md, 2026-12-14). Deliberate unpublish is not overridden.
+      showToast(
+        input.is_active && !isPublished
+          ? "Product saved — but your store is unpublished, so it will not show on the homepage. Publish your store to make it visible."
+          : editingProduct
+            ? "Product updated! (0 credits)"
+            : "Product published! (0 credits)"
+      );
       /* M10 (2026-12-11): Landing Page Settings restored per Md's
        * confirmed decision — when the form has Enable ON + Auto
        * Generate, make sure the product has a primary landing page.
@@ -2710,7 +2721,7 @@ export function DashboardProvider({ children }: { children: React.ReactNode }) {
       }
       return { ok: true, slug };
     },
-    [ensurePrimaryLpForProduct, products, showToast, vendor]
+    [ensurePrimaryLpForProduct, products, showToast, vendor, isPublished]
   );
 
   const toggleProductActive = useCallback(
