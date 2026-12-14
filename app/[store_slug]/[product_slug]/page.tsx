@@ -761,17 +761,20 @@ export default function ProductLandingPage() {
   const touchStartX = useRef<number | null>(null);
 
   /* ---- Load vendor + product ----
-   * Md's loading fix (2026-12-12): this used to run up to EIGHT
-   * Supabase queries strictly one after another (vendor, product,
-   * landing page, category, parent category, category list,
-   * related, 0023 extra) and only then cleared the full-screen
-   * "Loading product..." spinner. Now: vendor -> product (the only
-   * true dependency chain), then ONE parallel batch (landing page,
-   * category row, category list, 0023 extra fields), then the page
-   * paints; the parent-category name and related products stream
-   * in right after. A module cache (productPageCache) makes repeat
-   * / back navigation paint instantly while fresh data revalidates
-   * in the background. Data, sections and checkout are unchanged. */
+   * Instant-open fix (Md, 2026-12-14: tapping a product took
+   * 2-3s). Critical path is now ONE parallel round trip: the
+   * store row and the product-by-slug candidates are fetched
+   * together (the product matching this store wins; a scoped
+   * fallback query covers >20 same-slug products), then the page
+   * paints. Everything else — landing page (only on the /landing
+   * route; it was fetched and discarded on every normal product
+   * view), category names/list, 0023 extra fields, parent
+   * category, related products — streams in behind the paint and
+   * updates in place. A module cache (productPageCache) makes
+   * repeat / back navigation paint instantly while fresh data
+   * revalidates in the background. Data, sections, design and
+   * checkout are unchanged; price/stock are still server-checked
+   * at order time. */
   useEffect(() => {
     // A different product must not inherit the previous one's variant,
     // category or landing page.
@@ -824,27 +827,37 @@ export default function ProductLandingPage() {
     (async () => {
       try {
         const sb = getSupabase();
-        const { data: v, error: vErr } = await sb
-          .from("public_stores")
-          .select(
-            "id, store_name, store_slug, logo_url, phone, fb_pixel_id, tiktok_pixel_id, whatsapp_number, is_active, is_published"
-          )
-          .eq("store_slug", storeSlug)
-          .eq("is_active", true)
-          // M8 (Store Builder V2): the vendor's own publish switch.
-          // BOTH flags must be on for the public product page —
-          // is_active (admin suspend / vendor pause in My Store) and
-          // is_published (vendor publish control in Store Design).
-          // Either one off shows "Store not available".
-          .eq("is_published", true)
-          // limit(1) + maybeSingle, not single(): if duplicate rows
-          // ever share a slug, single() errors and a real homepage
-          // card link lands on "Store not available" / "Product not
-          // found" (Md, 2026-12-13/14). Opening the first match is
-          // the correct customer-facing behaviour.
-          .limit(1)
-          .maybeSingle();
-        if (vErr || !v) {
+        /* ---- ONE parallel round trip: store + product candidates.
+         * The product query is by slug alone (it cannot filter by
+         * vendor_id until the store row arrives); the candidate
+         * whose vendor_id matches this store is the product. ---- */
+        const [vendorRes, candidateRes] = await Promise.all([
+          sb
+            .from("public_stores")
+            .select(
+              "id, store_name, store_slug, logo_url, phone, fb_pixel_id, tiktok_pixel_id, whatsapp_number, is_active, is_published"
+            )
+            .eq("store_slug", storeSlug)
+            .eq("is_active", true)
+            // M8 (Store Builder V2): BOTH flags must be on for the
+            // public product page — is_active and is_published.
+            // Either one off shows "Store not available".
+            .eq("is_published", true)
+            // limit(1) + maybeSingle, not single(): duplicate rows
+            // must never turn a real card link into an error page
+            // (Md, 2026-12-13/14).
+            .limit(1)
+            .maybeSingle(),
+          sb
+            .from("products")
+            .select(PRODUCT_COLUMNS)
+            .eq("slug", productSlug)
+            .eq("is_active", true)
+            .order("created_at", { ascending: false })
+            .limit(20),
+        ]);
+        const v = vendorRes.data;
+        if (vendorRes.error || !v) {
           if (!cancelled && !cached) {
             setLoadError("Store not available.");
             setLoading(false);
@@ -852,38 +865,71 @@ export default function ProductLandingPage() {
           return;
         }
         const vendorRow = v as Vendor;
-        const { data: p, error: pErr } = await sb
-          .from("products")
-          .select(PRODUCT_COLUMNS)
-          .eq("vendor_id", vendorRow.id)
-          .eq("slug", productSlug)
-          .eq("is_active", true)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-        if (pErr || !p) {
-          if (!cancelled && !cached) {
-            setLoadError("Product not found.");
-            setLoading(false);
+        let productRow =
+          ((candidateRes.data ?? []) as Product[]).find(
+            (row) => row.vendor_id === vendorRow.id
+          ) ?? null;
+        if (!productRow) {
+          /* Fallback: more than 20 stores share this slug (or the
+           * candidate query failed) — the old vendor-scoped query. */
+          const { data: p, error: pErr } = await sb
+            .from("products")
+            .select(PRODUCT_COLUMNS)
+            .eq("vendor_id", vendorRow.id)
+            .eq("slug", productSlug)
+            .eq("is_active", true)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          if (pErr || !p) {
+            if (!cancelled && !cached) {
+              setLoadError("Product not found.");
+              setLoading(false);
+            }
+            return;
           }
-          return;
+          productRow = p as Product;
         }
-        const productRow = p as Product;
         const catId = productRow.category_id;
         type CategoryRow = {
           id: string;
           name: string;
           parent_id: string | null;
         };
-        /* ---- Parallel batch: everything that only needs the
-         * product/vendor ids. Each query keeps its old best-effort
-         * semantics — any failure means "absent", never an error
-         * page. (Landing page: Module 6 published primary row.
-         * Category row + list: M7/M8 names + related family.
-         * 0023 extra: separate select so the main product query
-         * keeps working pre-0023.) ---- */
+        /* Keep the cached copy's 0023 fields on first paint (same
+         * product) so brand/highlights do not flash out and back
+         * in during revalidation. */
+        const initialProduct: Product =
+          cached && cached.product.id === productRow.id
+            ? { ...cached.product, ...productRow }
+            : productRow;
+        /* ---- First paint (normal product route): core data is
+         * here after one round trip. The /landing route keeps the
+         * old behaviour — it waits for the landing-page row below
+         * so the standard page never flashes before the LP. ---- */
+        if (!isLandingRoute) {
+          productPageCache.set(cacheKey, {
+            vendor: vendorRow,
+            product: initialProduct,
+            lp: cached?.lp ?? null,
+            categoryName: cached?.categoryName ?? null,
+            subcategoryName: cached?.subcategoryName ?? null,
+            relatedProducts: cached?.relatedProducts ?? [],
+          });
+          if (!cancelled) {
+            setVendor(vendorRow);
+            setProduct(initialProduct);
+            if (!cached) autoSelectVariant(productRow);
+            setLoading(false);
+          }
+        }
+        /* ---- Background batch 1: landing page (landing route
+         * only), category row + list, 0023 extra fields. Each
+         * query keeps its old best-effort semantics — any failure
+         * means "absent", never an error page. ---- */
         const [lpRow, catRow, catList, extraFields] = await Promise.all([
           (async (): Promise<LpPage | null> => {
+            if (!isLandingRoute) return cached?.lp ?? null;
             try {
               const { data: lpData, error: lpErr } = await sb
                 .from("product_landing_pages")
@@ -930,7 +976,8 @@ export default function ProductLandingPage() {
                 .from("products")
                 .select(PRODUCT_0023_COLUMNS)
                 .eq("id", productRow.id)
-                .single();
+                .limit(1)
+                .maybeSingle();
               if (!extraErr && extraRow)
                 return extraRow as Partial<Product>;
             } catch {
@@ -939,16 +986,11 @@ export default function ProductLandingPage() {
             return {};
           })(),
         ]);
-        const fullProduct: Product = { ...productRow, ...extraFields };
+        const fullProduct: Product = { ...initialProduct, ...extraFields };
         const catParentId = catRow?.parent_id ?? null;
-        // Category names: no parent = the row itself is the
-        // Category (known now); with a parent, names resolve in
-        // the background batch below (parent = Category, child =
-        // Subcategory) and stream in — never blocks the page.
         let catName: string | null =
           catRow && !catRow.parent_id ? catRow.name : null;
         let subName: string | null = null;
-        /* ---- First paint: core product data is here. ---- */
         productPageCache.set(cacheKey, {
           vendor: vendorRow,
           product: fullProduct,
@@ -966,7 +1008,7 @@ export default function ProductLandingPage() {
           if (!cached) autoSelectVariant(productRow);
           setLoading(false);
         }
-        /* ---- Background batch: parent-category name + related
+        /* ---- Background batch 2: parent-category name + related
          * products (M8 §5L: same store, same category family,
          * real published products only; fallback = store's newest
          * so the related section never goes empty for a reason the
@@ -1057,7 +1099,7 @@ export default function ProductLandingPage() {
     return () => {
       cancelled = true;
     };
-  }, [storeSlug, productSlug]);
+  }, [storeSlug, productSlug, isLandingRoute]);
 
   /* ---- Pixels: PageView on load (only when the vendor set an ID) ---- */
   useEffect(() => {

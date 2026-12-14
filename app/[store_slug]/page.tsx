@@ -48,16 +48,13 @@ import { ProductGridSkeleton, Skeleton } from "@/components/skeleton";
 
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
+import Link from "next/link";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 
 /* ------------------------------------------------------------------ */
 /* Config                                                              */
 /* ------------------------------------------------------------------ */
 
-// Base URL used for product links. Set NEXT_PUBLIC_SITE_URL to the real
-// domain in production.
-const SITE_URL =
-  process.env.NEXT_PUBLIC_SITE_URL ?? "https://lovebazar-saas.vercel.app";
 
 /** Fixed brand colours (D1): Love Bazar pink + dashboard navy. */
 const PRIMARY = "#2563EB";
@@ -184,13 +181,16 @@ type Lang = keyof typeof STR;
 const POLICY_KEYS = ["About Us", "Privacy Policy", "Terms And Conditions", "Return And Cancellation Policy"];
 
 function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string; lang: Lang }) {
-  const productLink = `${SITE_URL}/${storeSlug}/${p.slug}`;
+  /* Relative next/link (not an absolute <a>): a plain anchor forced
+   * a full page reload on every product tap (2-3s, Md 2026-12-14);
+   * Link prefetches the product route so the tap opens instantly. */
+  const productLink = `/${encodeURIComponent(storeSlug)}/${encodeURIComponent(p.slug)}`;
   const img = p.images?.[0];
   const outOfStock = p.stock_quantity <= 0;
   const price = effectivePrice(p);
   return (
     <article className="flex flex-col overflow-hidden rounded-lg border border-gray-200 bg-white">
-      <a href={productLink} className="relative block">
+      <Link href={productLink} className="relative block">
         {img ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={img} alt={p.title} loading="lazy" className="aspect-square w-full object-cover" />
@@ -199,20 +199,20 @@ function ProductCard({ p, storeSlug, lang }: { p: ProductRow; storeSlug: string;
             No image
           </span>
         )}
-      </a>
+      </Link>
       <div className="flex flex-1 flex-col px-2 pb-2.5 pt-2 text-center">
         <p className="text-[19px] font-semibold leading-tight text-[#111827]">Tk {price.toLocaleString("en-IN")}</p>
-        <a href={productLink}>
+        <Link href={productLink}>
           <h3 className="mt-0.5 line-clamp-2 min-h-[2.5rem] text-[15px] font-normal leading-snug text-[#111827]">{p.title}</h3>
-        </a>
+        </Link>
         {outOfStock ? (
           <button type="button" disabled className="mx-auto mt-2 cursor-not-allowed rounded-lg border border-gray-300 px-3.5 py-1.5 text-center text-[13px] font-semibold text-[#9ca3af]">
             {STR[lang].outStock}
           </button>
         ) : (
-          <a href={productLink} className="mx-auto mt-2 rounded-md border border-blue-600 px-3.5 py-1.5 text-center text-[13px] font-semibold text-blue-600 transition hover:bg-blue-600 hover:text-white">
+          <Link href={productLink} className="mx-auto mt-2 rounded-md border border-blue-600 px-3.5 py-1.5 text-center text-[13px] font-semibold text-blue-600 transition hover:bg-blue-600 hover:text-white">
             {STR[lang].addCart}
-          </a>
+          </Link>
         )}
       </div>
     </article>

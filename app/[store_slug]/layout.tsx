@@ -29,7 +29,7 @@
  */
 
 import type { Metadata, Viewport } from "next";
-import type { ReactNode } from "react";
+import { cache, type ReactNode } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 /** Store top white like reference (Md 2026-12-12): no orange browser bar. */
@@ -53,7 +53,7 @@ type SeoStore = {
 
 /** Published + active store for this slug, or null on any
  * miss/error. Never throws. */
-async function fetchSeoStore(params: RouteParams): Promise<SeoStore | null> {
+async function fetchSeoStoreUncached(params: RouteParams): Promise<SeoStore | null> {
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -68,12 +68,26 @@ async function fetchSeoStore(params: RouteParams): Promise<SeoStore | null> {
       // M8 (Store Builder V2): no SEO metadata for an unpublished
       // store — same two-flag rule as the storefront itself.
       .eq("is_published", true)
-      .single();
+      .limit(1)
+      .maybeSingle();
     if (error || !data) return null;
     return data as SeoStore;
   } catch {
     return null;
   }
+}
+
+/** One store fetch per request — generateMetadata and the layout
+ * both need it, and this layout also wraps every product page, so
+ * the duplicate query sat on the product-tap path too
+ * (Md, 2026-12-14). */
+const fetchSeoStoreCached = cache(
+  (storeSlug: string): Promise<SeoStore | null> =>
+    fetchSeoStoreUncached({ store_slug: storeSlug })
+);
+
+function fetchSeoStore(params: RouteParams): Promise<SeoStore | null> {
+  return fetchSeoStoreCached(params.store_slug);
 }
 
 /** One trimmed string field out of theme_settings, "" when absent

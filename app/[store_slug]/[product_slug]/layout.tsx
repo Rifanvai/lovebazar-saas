@@ -19,7 +19,7 @@
  */
 
 import type { Metadata } from "next";
-import type { ReactNode } from "react";
+import { cache, type ReactNode } from "react";
 import { createClient } from "@supabase/supabase-js";
 
 const SITE_URL =
@@ -68,7 +68,7 @@ type SeoData = {
 
 /** Vendor + product + (when it exists) the published primary landing
  * page's SEO fields. Null on any miss/error. */
-async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
+async function fetchSeoDataUncached(params: RouteParams): Promise<SeoData | null> {
   try {
     const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
     const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -83,7 +83,8 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
       // M8 (Store Builder V2): no SEO metadata for an unpublished
       // store's products — same two-flag rule as the pages.
       .eq("is_published", true)
-      .single();
+      .limit(1)
+      .maybeSingle();
     if (vErr || !v) return null;
 
     const { data: p, error: pErr } = await sb
@@ -94,63 +95,72 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
       .eq("vendor_id", (v as SeoVendor).id)
       .eq("slug", params.product_slug)
       .eq("is_active", true)
-      .single();
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
     if (pErr || !p) return null;
 
-    /* M8: product-level SEO fields — separate best-effort query so
-     * the layout keeps working until Md runs migration 0023
-     * (selecting a column that does not exist yet fails the whole
-     * select, and the metadata would go blank). */
-    let extra: SeoProductExtra | null = null;
-    try {
-      const { data: extraData, error: extraErr } = await sb
-        .from("products")
-        .select(
-          "brand, short_description, seo_title, meta_description, seo_keywords"
-        )
-        .eq("id", (p as SeoProduct).id)
-        .single();
-      if (!extraErr && extraData) extra = extraData as SeoProductExtra;
-    } catch {
-      /* 0023 not run yet — product SEO stays empty, the LP /
-         generated fallbacks below take over. */
-    }
-
-    /* M8: real approved reviews for aggregateRating — anon can read
-     * approved reviews only (migration 0007 reviews_public_read).
-     * Any failure means "no aggregateRating", never a fabricated
-     * one. Capped at 1000 rows, far past any realistic product. */
-    let reviewAgg: SeoData["reviewAgg"] = null;
-    try {
-      const { data: rData, error: rErr } = await sb
-        .from("reviews")
-        .select("rating")
-        .eq("product_id", (p as SeoProduct).id)
-        .eq("status", "approved")
-        .limit(1000);
-      if (!rErr && rData && rData.length > 0) {
-        const rows = rData as { rating: number }[];
-        const sum = rows.reduce((s, r) => s + (Number(r.rating) || 0), 0);
-        reviewAgg = { average: sum / rows.length, count: rows.length };
-      }
-    } catch {
-      /* Reviews unreadable — no aggregateRating. */
-    }
-
-    let lp: SeoLp | null = null;
-    try {
-      const { data: lpData, error: lpErr } = await sb
-        .from("product_landing_pages")
-        .select("seo_title, seo_description, og_image")
-        .eq("product_id", (p as SeoProduct).id)
-        .eq("status", "published")
-        .eq("is_primary", true)
-        .maybeSingle();
-      if (!lpErr && lpData) lp = lpData as SeoLp;
-    } catch {
-      /* Landing-page table missing (migration 0013 not run yet) —
-         SEO falls back to the product. */
-    }
+    /* M8: the three best-effort reads (product SEO fields, real
+     * approved reviews for aggregateRating, landing-page SEO) run
+     * in ONE parallel batch — they used to run one after another,
+     * and generateMetadata + the layout each ran the whole chain,
+     * so a product tap waited on ~10 sequential Supabase round
+     * trips before the screen moved (Md, 2026-12-14). cache()
+     * below dedupes the two callers into one fetch per request.
+     * Each read keeps its old semantics: any failure means
+     * "absent", never fabricated data, never a thrown layout. */
+    const productId = (p as SeoProduct).id;
+    const [extra, reviewAgg, lp] = await Promise.all([
+      (async (): Promise<SeoProductExtra | null> => {
+        try {
+          const { data: extraData, error: extraErr } = await sb
+            .from("products")
+            .select(
+              "brand, short_description, seo_title, meta_description, seo_keywords"
+            )
+            .eq("id", productId)
+            .limit(1)
+            .maybeSingle();
+          if (!extraErr && extraData) return extraData as SeoProductExtra;
+        } catch {
+          /* 0023 not run yet — product SEO stays empty. */
+        }
+        return null;
+      })(),
+      (async (): Promise<SeoData["reviewAgg"]> => {
+        try {
+          const { data: rData, error: rErr } = await sb
+            .from("reviews")
+            .select("rating")
+            .eq("product_id", productId)
+            .eq("status", "approved")
+            .limit(1000);
+          if (!rErr && rData && rData.length > 0) {
+            const rows = rData as { rating: number }[];
+            const sum = rows.reduce((acc, r) => acc + (Number(r.rating) || 0), 0);
+            return { average: sum / rows.length, count: rows.length };
+          }
+        } catch {
+          /* Reviews unreadable — no aggregateRating. */
+        }
+        return null;
+      })(),
+      (async (): Promise<SeoLp | null> => {
+        try {
+          const { data: lpData, error: lpErr } = await sb
+            .from("product_landing_pages")
+            .select("seo_title, seo_description, og_image")
+            .eq("product_id", productId)
+            .eq("status", "published")
+            .eq("is_primary", true)
+            .maybeSingle();
+          if (!lpErr && lpData) return lpData as SeoLp;
+        } catch {
+          /* Landing-page table missing — SEO falls back to product. */
+        }
+        return null;
+      })(),
+    ]);
 
     return {
       vendor: v as SeoVendor,
@@ -162,6 +172,19 @@ async function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
   } catch {
     return null;
   }
+}
+
+/** One SEO fetch per request: generateMetadata and the layout
+ * below both need it — without cache() each ran the full query
+ * chain and the tap waited for both. Keyed on the two slugs
+ * (primitive args, so both callers hit the same entry). */
+const fetchSeoDataCached = cache(
+  (storeSlug: string, productSlug: string): Promise<SeoData | null> =>
+    fetchSeoDataUncached({ store_slug: storeSlug, product_slug: productSlug })
+);
+
+function fetchSeoData(params: RouteParams): Promise<SeoData | null> {
+  return fetchSeoDataCached(params.store_slug, params.product_slug);
 }
 
 /* M8 precedence (documented): product SEO fields > landing-page
