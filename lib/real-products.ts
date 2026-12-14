@@ -14,8 +14,16 @@
  *    below lists ONLY public columns — never buying_cost, never
  *    payment_details (which lives on vendors and is never selected).
  *  - public_stores view (migrations 0015/0016): only id, store_name,
- *    store_slug are selected — never phone, address, pixels or
- *    whatsapp_number.
+ *    store_slug and the two visibility flags are selected — never
+ *    phone, address, pixels or whatsapp_number. The flags are
+ *    filtered HERE (is_active AND is_published), exactly like the
+ *    store/product pages, instead of trusting the view alone: an
+ *    older view definition (0014) filters only is_active, and a
+ *    signed-in seller's own products pass RLS via products_vendor_all
+ *    even when their store is unpublished — that combination put
+ *    cards on the homepage whose links opened "Store not available"
+ *    (Md, 2026-12-13/14). Homepage cards must only ever link to a
+ *    product page that can actually open.
  *  - categories / approved reviews / product_sold_counts: the same
  *    public reads the storefront already uses.
  *
@@ -84,6 +92,8 @@ type StoreRow = {
   id: string;
   store_name: string;
   store_slug: string;
+  is_active: boolean;
+  is_published: boolean;
 };
 
 type CategoryRow = {
@@ -100,6 +110,17 @@ type SoldRow = {
   product_id: string;
   sold_quantity: number;
 };
+
+/**
+ * A slug segment that can actually route to /{store}/{product}:
+ * non-empty, trimmed, and free of path/query/fragment separators
+ * or whitespace/control characters. Anything else would render a
+ * homepage card whose link cannot open the product page.
+ */
+export function isRoutableSlug(slug: string | null | undefined): boolean {
+  if (!slug || slug.trim() !== slug) return false;
+  return !/[\s/?#\\]/.test(slug) && !/[\u0000-\u001f\u007f]/.test(slug);
+}
 
 /**
  * Fetch real published products from live stores, newest first.
@@ -124,9 +145,16 @@ export async function fetchRealProducts(
     const ids = rows.map((p) => p.id);
 
     const [storesRes, catsRes, revRes, soldRes] = await Promise.all([
-      // The view itself only contains live stores (is_active AND
-      // is_published); only the public name/slug columns are read.
-      client.from("public_stores").select("id,store_name,store_slug").limit(500),
+      // Same visibility rule as the store/product pages: BOTH
+      // is_active AND is_published, filtered here and not left to
+      // the view definition alone (see header note). Only the
+      // public name/slug/flag columns are read.
+      client
+        .from("public_stores")
+        .select("id,store_name,store_slug,is_active,is_published")
+        .eq("is_active", true)
+        .eq("is_published", true)
+        .limit(500),
       client.from("categories").select("id,name").limit(500),
       // Approved reviews only, scoped to these products — a rating is
       // never computed from pending/rejected reviews.
@@ -172,12 +200,29 @@ export async function fetchRealProducts(
     }
 
     const out: RealProduct[] = [];
+    const seenLinks = new Set<string>();
     for (const p of rows) {
       // Defensive: the products policy already enforces live stores,
       // but never render a product whose store cannot be resolved to
-      // a public name/slug (its card link would be broken).
+      // a public name/slug (its card link would be broken). The
+      // store must ALSO pass the same is_active + is_published rule
+      // the product page enforces, checked again on the row itself
+      // in case the view ever returns a hidden store.
       const store = storeMap.get(p.vendor_id);
-      if (!store) continue;
+      if (!store || !store.is_active || !store.is_published) continue;
+      // A card link is /{store_slug}/{slug}: both segments must be
+      // present and routable. An empty slug, or one containing a
+      // slash/query/fragment/whitespace, can never open the product
+      // page — skip the card instead of linking to "Product not
+      // found" (Md, 2026-12-13/14).
+      if (!isRoutableSlug(store.store_slug) || !isRoutableSlug(p.slug)) {
+        continue;
+      }
+      // One card per link: if duplicate rows ever share a
+      // store/product slug, keep the first (newest) only.
+      const linkKey = `${store.store_slug}/${p.slug}`;
+      if (seenLinks.has(linkKey)) continue;
+      seenLinks.add(linkKey);
       const offer =
         p.offer_price !== null && p.offer_price < p.regular_price
           ? p.offer_price

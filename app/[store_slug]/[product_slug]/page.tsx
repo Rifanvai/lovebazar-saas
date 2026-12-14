@@ -837,7 +837,13 @@ export default function ProductLandingPage() {
           // is_published (vendor publish control in Store Design).
           // Either one off shows "Store not available".
           .eq("is_published", true)
-          .single();
+          // limit(1) + maybeSingle, not single(): if duplicate rows
+          // ever share a slug, single() errors and a real homepage
+          // card link lands on "Store not available" / "Product not
+          // found" (Md, 2026-12-13/14). Opening the first match is
+          // the correct customer-facing behaviour.
+          .limit(1)
+          .maybeSingle();
         if (vErr || !v) {
           if (!cancelled && !cached) {
             setLoadError("Store not available.");
@@ -852,7 +858,9 @@ export default function ProductLandingPage() {
           .eq("vendor_id", vendorRow.id)
           .eq("slug", productSlug)
           .eq("is_active", true)
-          .single();
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
         if (pErr || !p) {
           if (!cancelled && !cached) {
             setLoadError("Product not found.");

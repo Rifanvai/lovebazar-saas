@@ -483,7 +483,7 @@ export default function DarazCloneHomepage() {
 
   const realToFeed = (r: RealProduct): FeedCard => ({
     key: `real-${r.id}`,
-    href: `/${r.storeSlug}/${r.slug}`,
+    href: `/${encodeURIComponent(r.storeSlug)}/${encodeURIComponent(r.slug)}`,
     img: r.img,
     aspect: "aspect-square",
     badges: [
@@ -809,7 +809,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {dealProducts.map((d, di) => (
-              <Link key={`${d.id}-${di}`} href={`/${d.storeSlug}/${d.slug}`} className="lb-card lb-swap block overflow-hidden rounded-md" style={{ animationDelay: rotTick === 0 ? `${di * 70}ms` : "0ms" }}>
+              <Link key={`${d.id}-${di}`} href={`/${encodeURIComponent(d.storeSlug)}/${encodeURIComponent(d.slug)}`} className="lb-card lb-swap block overflow-hidden rounded-md" style={{ animationDelay: rotTick === 0 ? `${di * 70}ms` : "0ms" }}>
                 <div className="relative overflow-hidden rounded-md">
                   {d.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
@@ -856,7 +856,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 grid grid-cols-3 gap-2">
             {flashProducts.map((f, fi) => (
-              <Link key={`${f.id}-${fi}`} href={`/${f.storeSlug}/${f.slug}`} className="lb-card lb-swap block overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${fi * 70}ms` : "0ms" }}>
+              <Link key={`${f.id}-${fi}`} href={`/${encodeURIComponent(f.storeSlug)}/${encodeURIComponent(f.slug)}`} className="lb-card lb-swap block overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${fi * 70}ms` : "0ms" }}>
                 <div className="relative overflow-hidden">
                   {f.img ? (
                     /* eslint-disable-next-line @next/next/no-img-element */
@@ -893,7 +893,7 @@ export default function DarazCloneHomepage() {
           ) : (
           <div className="mt-2 flex gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {rankingProducts.map((r, i) => (
-              <Link key={`${r.id}-${i}`} href={`/${r.storeSlug}/${r.slug}`} className="lb-card lb-swap block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${i * 70}ms` : "0ms" }}>
+              <Link key={`${r.id}-${i}`} href={`/${encodeURIComponent(r.storeSlug)}/${encodeURIComponent(r.slug)}`} className="lb-card lb-swap block w-[110px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white" style={{ animationDelay: rotTick === 0 ? `${i * 70}ms` : "0ms" }}>
                 <p className="truncate bg-gray-100 px-2 py-1 text-[11px] font-bold text-gray-700">{r.categoryName ?? r.storeName}</p>
                 <div className="relative overflow-hidden">
                   {r.img ? (
